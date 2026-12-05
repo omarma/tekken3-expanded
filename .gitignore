@@ -69,5 +69,3 @@ packaging/macos/icon.png
 packaging/macos/icon.icns
 *.apk
 toolchain.broken
-
-# Savoir technique partage entre sessions, jamais commite

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Convertit un modele 3DMK TTT1 (30 lignes) au format natif Tekken 3 PS1 (27 lignes).
+"""Converts a TTT1 3DMK model (30 rows) to the native Tekken 3 PS1 format (27 rows).
 
-Placement : emplacement PS1 s <- ligne TTT1 S2T[s]. Les lignes PS1 2 et 4 sont
-les seconds maillages du haut du corps et du bassin (comme la 20 pour la tete),
-ce qui accueille les lignes TTT1 2 et 5/6 ; les os d'accessoires 18..23 (lignes
-PS1 21..26) accueillent les lignes TTT1 24..29. Rien n'est supprime.
+Placement: PS1 slot s <- TTT1 row S2T[s]. PS1 rows 2 and 4 are the second
+meshes of the upper body and the pelvis (like row 20 for the head), which hold
+TTT1 rows 2 and 5/6; the accessory bones 18..23 (PS1 rows 21..26) hold TTT1
+rows 24..29. Nothing is removed.
 
-Blocs :
-- normales (mot 0), polygones (mot 1) : format identique, recopies ;
-- textures (mot 2) : materiaux u32 -> u16 (palette | 0x8000 si 8 bits), UV
-  replies dans la bande costume PS1 (page 6 : x 0..63 -> y, x 64..127 -> y+128) ;
-- positions (mot 12, et ses variantes de main) : indices de cache doubles,
-  champs de fin 16 bits -> 9 bits (drapeau = demi-poids), groupe final 2 bits vide ;
-- table des poses de main (mot 13) : pointeurs recalcules.
-Chaque ligne PS1 pointe (mot 12) vers le bloc de positions de la ligne TTT1
-precedant la ligne de l'emplacement suivant : c'est la que le moteur les lit.
+Blocks:
+- normals (word 0), polygons (word 1): same format, copied;
+- textures (word 2): u32 materials -> u16 (palette | 0x8000 if 8-bit), UVs
+  folded into the PS1 costume strip (page 6: x 0..63 -> y, x 64..127 -> y+128);
+- positions (word 12, and its hand variants): cache indices doubled, tail
+  fields 16 bits -> 9 bits (flag = half weight), final 2-bit group empty;
+- hand pose table (word 13): pointers recomputed.
+Each PS1 row points (word 12) to the position block of the TTT1 row preceding
+the row of the next slot: that is where the engine reads them.
 
-Usage : convert.py <entree TTT1 .3dm> <sortie PS1 .3dm> [<sortie .relocs> [<textures TTT1> <sortie textures>]]
+Usage: convert.py <TTT1 input .3dm> <PS1 output .3dm> [<output .relocs> [<TTT1 textures> <output textures>]]
 """
 import sys, os, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,98 +24,96 @@ import simulate as SM
 from fmt import *
 import texpack
 
-# Le moteur PS1 ne dessine que les parties 0..21 (boucle 0x80037A5C : slti 22),
-# soit les lignes 1..24 : les tibias (TTT1 28 / 29, lecteurs du cache seulement)
-# prennent les lignes 23 / 24. Les biceps (TTT1 26 / 27) vont en 25 / 26 et se
-# dessinent comme SECONDS MAILLAGES de leur bras (parties 10 / 14), juste apres
-# lui : leur os rigide est integre aux sommets (BAKE), leurs emprunts au tampon
-# deviennent des emprunts au cache (rewire).
+# The PS1 engine only draws parts 0..21 (loop 0x80037A5C: slti 22), i.e. rows
+# 1..24: the shins (TTT1 28 / 29, cache readers only) take rows 23 / 24. The
+# biceps (TTT1 26 / 27) go to 25 / 26 and are drawn as SECOND MESHES of their arm
+# (parts 10 / 14), right after it: their rigid bone is baked into the vertices
+# (BAKE), their buffer borrows become cache borrows (rewire).
 P2R = [0, 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24]   # 0x8001a05c
 BASE_S2T = {0: 0, 1: 1, 2: 2, 3: 4, 4: 6, **{s: s + 2 for s in range(5, 21)}}
-BASE_SECOND = {1: 2, 2: 4, 17: 20}                      # partie -> ligne dessinee avec elle
-ACC_ROWS, BAKE_ROWS = (21, 22, 23, 24), (25, 26)        # parties 18..21 ; seconds maillages
+BASE_SECOND = {1: 2, 2: 4, 17: 20}                      # part -> row drawn with it
+ACC_ROWS, BAKE_ROWS = (21, 22, 23, 24), (25, 26)        # parts 18..21; second meshes
 NROWS = 27
 HDR = 24 + NROWS * 56
 
-HOSTROW = {}        # ligne PS1 integree -> ligne TTT1 de l'accessoire frere hote (sinon absent)
-KEEP = frozenset()  # lignes TTT1 a garder sur leur propre partie d'accessoire (convert(keep=...))
+HOSTROW = {}        # baked PS1 row -> TTT1 row of the host sibling accessory (absent otherwise)
+KEEP = frozenset()  # TTT1 rows kept on their own accessory part (convert(keep=...))
 
 def set_layout(s2t, second, hosts=None):
     global S2T, SECOND, DRAW, TORDER, BAKED, HOSTROW
     S2T, SECOND, HOSTROW = dict(s2t), dict(second), dict(hosts or {})
     DRAW = [r for p_ in range(1, 22) for r in ([P2R[p_]] + ([SECOND[p_]] if p_ in SECOND else []))]
-    TORDER = [S2T[r] for r in DRAW]                     # ordre de dessin, en lignes TTT1
-    BAKED = [r for r in SECOND.values() if r in BAKE_ROWS]   # lignes PS1 a os integre
+    TORDER = [S2T[r] for r in DRAW]                     # draw order, in TTT1 rows
+    BAKED = [r for r in SECOND.values() if r in BAKE_ROWS]   # PS1 rows with a baked bone
 
 def ttt1_part_row(p):
-    """Partie TTT1 -> ligne TTT1 : 1 poitrine, 2 bassin, 3..17 -> ligne p + 4,
-    puis les os d'accessoires 18.. -> ligne p + 6. Les lignes 22 et 23 ne sont
-    pas des parties : ce sont des maillages de tete supplementaires. Preuve :
-    chez Armor King, la ligne 22 n'existe pas et la cape (24 -> 25 -> 26) a
-    pour parents les parties 18 et 19."""
+    """TTT1 part -> TTT1 row: 1 chest, 2 pelvis, 3..17 -> row p + 4, then the
+    accessory bones 18.. -> row p + 6. Rows 22 and 23 are not parts: they are
+    extra head meshes. Proof: Armor King has no row 22, and the cape
+    (24 -> 25 -> 26) has parts 18 and 19 as parents."""
     return {0: 0, 1: 1, 2: 4}.get(p, p + 4 if p <= 17 else p + 6)
 
 def ps1_part(T, p, s2t, second):
-    """Partie TTT1 p -> partie PS1 qui porte sa ligne (hote si second maillage)."""
+    """TTT1 part p -> PS1 part that carries its row (the host if a second mesh)."""
     t = ttt1_part_row(p)
     s = next((s for s, tt in s2t.items() if tt == t), None)
-    if s is None: raise ValueError(f'partie TTT1 {p} (ligne {t}) non placee')
+    if s is None: raise ValueError(f'TTT1 part {p} (row {t}) not placed')
     if s in P2R: return P2R.index(s)
     return next(q for q, r in second.items() if r == s)
 
 PART_BONE = [0, 1, 11, 12, 13, 14, 15, 16, 17, 3, 4, 5, 6, 7, 8, 9, 10, 2, 18, 19, 20, 21, 22, 23]   # 0x8001a074
 
 def limb_map(T):
-    """Os TTT1 d'accessoire (>= 18, numerote comme sa partie) -> os PS1 de la
-    partie qui porte sa ligne, pour le placement courant (S2T, SECOND)."""
+    """TTT1 accessory bone (>= 18, numbered like its part) -> PS1 bone of the
+    part that carries its row, for the current placement (S2T, SECOND)."""
     out = {}
     for b in range(18, nrows(T) - 6):
         try: out[b] = PART_BONE[ps1_part(T, b, S2T, SECOND)]
         except (ValueError, StopIteration): pass
     return out
 
-PART_OF_ROW = {r: r - 6 for r in range(24, 30)}   # lignes d'accessoires -> parties TTT1 18..
+PART_OF_ROW = {r: r - 6 for r in range(24, 30)}   # accessory rows -> TTT1 parts 18..
 
 def head_extra_rows(T):
-    """Maillages de tete au-dela du second (ligne 23 de Michelle, Devil, Angel) :
-    meme parent et meme decalage que la tete (ligne 21). Le PS1 n'a qu'un second
-    maillage par partie ; ceux-ci prennent une partie d'accessoire rattachee a la
-    tete sans decalage ni rotation, dessinee juste apres elle."""
+    """Head meshes beyond the second (row 23 of Michelle, Devil, Angel): same
+    parent and same offset as the head (row 21). The PS1 has only one second
+    mesh per part; these take an accessory part attached to the head with no
+    offset or rotation, drawn right after it."""
     h = row(T, 21)
     return [t for t in (23,) if t < nrows(T) and row(T, t)[10] and row(T, t)[1] > 2
             and row(T, t)[3:7] == h[3:7] and not any(row(T, t)[7:10])]
 
 def accessory_rows(T):
-    """Lignes TTT1 d'os d'accessoires qui dessinent (24.. ; 21..23 sont la tete)."""
+    """TTT1 accessory bone rows that draw (24..; 21..23 are the head)."""
     return [t for t in range(24, nrows(T)) if row(T, t)[10] and row(T, t)[1] > 2]
 
 def layouts(T):
-    """Placements candidats, du plus simple au plus contraint. Les accessoires
-    prennent les parties 18..21 dans l'ordre ; au-dela de quatre, certains
-    deviennent seconds maillages (os integre) d'une partie qui n'en a pas."""
+    """Candidate placements, from the simplest to the most constrained. The
+    accessories take parts 18..21 in order; beyond four, some become second
+    meshes (baked bone) of a part that has none."""
     from itertools import combinations
     heads = head_extra_rows(T)
-    # Passes, chacune essayee seulement si les precedentes ne donnent rien (les
-    # placements deja valides, Kazuya, ne changent pas) :
-    #  1. hote de meme parent qui suit le meme os (jamais un maillage de tete
-    #     supplementaire pour une piece d'un autre parent : Baek costume 2) ;
-    #  2. hote de la meme chaine rigide (os d'accessoires sans animation jusqu'au
-    #     meme os anime), de preference la ligne dessinee juste avant la piece
-    #     (Michelle costume 2 : la meche 28 dans la partie de la meche 27, ce qui
-    #     libere une partie d'accessoire pour la piece du dos 26) ;
-    #  3. dernier recours : maillage de tete supplementaire pour tout parent.
-    # Pieces a garder (KEEP, convert(keep=...)) : d'abord les placements ou aucune n'est integree
-    # ni n'accueille de piece integree (elle balance seule, comme la borne), puis tous.
+    # Passes, each tried only if the previous ones give nothing (placements
+    # already valid, Kazuya, do not change):
+    #  1. host with the same parent that follows the same bone (never an extra
+    #     head mesh for a piece with another parent: Baek costume 2);
+    #  2. host in the same rigid chain (accessory bones without animation up to
+    #     the same animated bone), preferably the row drawn right before the piece
+    #     (Michelle costume 2: lock 28 in the part of lock 27, which frees an
+    #     accessory part for back piece 26);
+    #  3. last resort: extra head mesh for any parent.
+    # Pieces to keep (KEEP, convert(keep=...)): first the placements where none is
+    # baked nor hosts a baked piece (it swings on its own, as on the arcade), then all.
     keep = KEEP & set(accessory_rows(T))
     for avoid in ((keep, frozenset()) if keep else (frozenset(),)):
         for mode in ('same', 'rigid', 'head'):
             yield from _layouts(T, heads, mode, avoid)
 
 def rigid_root(T, t):
-    """Os anime qui porte la ligne t et la pose de repos de t dans son repere :
-    (partie TTT1, M 12 bits, p). Les os d'accessoires (parties >= 18) n'ont pas
-    de canal d'animation : leur chaine est rigide jusqu'a une partie < 18. Un
-    maillage de tete supplementaire suit la tete (partie 17) sans decalage."""
+    """Animated bone that carries row t and the rest pose of t in its frame:
+    (TTT1 part, 12-bit M, p). Accessory bones (parts >= 18) have no animation
+    channel: their chain is rigid up to a part < 18. An extra head mesh follows
+    the head (part 17) with no offset."""
     if t in head_extra_rows(T): return 17, [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]], [0, 0, 0]
     ident = [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]]
     w = row(T, t); M = bake_matrix(w) if any(w[7:10]) else ident; p = list(w[3:6]); par = w[6]
@@ -131,28 +129,28 @@ def _layouts(T, heads, mode, avoid=frozenset()):
     from itertools import combinations
     acc = heads + accessory_rows(T)
     if len(acc) > len(ACC_ROWS) + len(BAKE_ROWS):
-        raise ValueError(f'{len(acc)} os d accessoires, {len(ACC_ROWS) + len(BAKE_ROWS)} places')
+        raise ValueError(f'{len(acc)} accessory bones, {len(ACC_ROWS) + len(BAKE_ROWS)} places')
     for k in range(max(0, len(acc) - len(ACC_ROWS)), len(BAKE_ROWS) + 1):
         for baked in combinations([t for t in acc if t not in heads], k):
             if avoid & set(baked): continue
             parts = [t for t in acc if t not in baked]
             s2t = dict(BASE_S2T)
             mesh = lambda t: row(T, t)[10] and row(T, t)[1] > 2
-            if mesh(5) and not mesh(6): s2t[4] = 5      # second maillage du bassin en ligne 5 (Baek, Ganryu)
+            if mesh(5) and not mesh(6): s2t[4] = 5      # pelvis second mesh in row 5 (Baek, Ganryu)
             s2t.update(zip(ACC_ROWS, parts)); s2t.update(zip(BAKE_ROWS, baked))
-            # emplacements sans accessoire : lignes TTT1 vides (rien a dessiner,
-            # et la ligne qui les precede n'a pas de positions a transmettre).
-            # Leur propre mot 12 (positions de la ligne suivante) n'y entre pas :
-            # le mot 12 PS1 vient de la ligne de l'emplacement suivant (Michelle
-            # costume 3 : lignes 25 et 28, sans maillage, portent les positions
-            # de 26 et 29). A defaut de ligne entierement vide seulement.
+            # slots without an accessory: empty TTT1 rows (nothing to draw, and
+            # the row before them has no positions to pass on).
+            # Their own word 12 (positions of the next row) does not count: the
+            # PS1 word 12 comes from the row of the next slot (Michelle costume 3:
+            # rows 25 and 28, with no mesh, carry the positions of 26 and 29).
+            # Fully empty rows only if there are none.
             empty = [t for t in range(23, nrows(T)) if not row(T, t)[10]
                      and all(row(T, t)[k] <= 2 for k in (0, 1, 2, 12, 13)) and row(T, t - 1)[12] <= 2]
             empty = empty or [t for t in range(23, nrows(T)) if not row(T, t)[10]
                               and all(row(T, t)[k] <= 2 for k in (0, 1, 2, 13)) and row(T, t - 1)[12] <= 2]
             for s in ACC_ROWS + BAKE_ROWS:
                 if s not in s2t:
-                    if not empty: raise ValueError('aucune ligne TTT1 vide pour combler')
+                    if not empty: raise ValueError('no empty TTT1 row to fill in')
                     s2t[s] = empty.pop(0) if len(empty) > 1 else empty[0]
             second = dict(BASE_SECOND); hosts = {}
             placed = [t for s_, t in s2t.items() if s_ in ACC_ROWS]
@@ -160,29 +158,29 @@ def _layouts(T, heads, mode, avoid=frozenset()):
                 for s, t in zip(BAKE_ROWS, baked):
                     par = row(T, t)[6]
                     if any(row(T, u)[6] == PART_OF_ROW.get(t) for u in acc if u != t):
-                        raise ValueError('parent d un autre accessoire')      # sa transformation se perdrait
+                        raise ValueError('parent of another accessory')      # its transform would be lost
                     q = ps1_part(T, par, s2t, second)
                     if 1 <= q <= 21 and q not in second:
                         second[q] = s; continue
-                    # accessoire frere (meme parent, ou maillage de tete si le parent est la tete).
-                    # Un maillage de tete supplementaire suit l'os de la tete, pas son parent
-                    # TTT1 : pour une piece d'un autre parent, seulement en dernier recours
-                    # (Baek costume 2 : le panneau du milieu du dos, parent poitrine, suivait
-                    # la tete : dos troue, embleme coupe).
+                    # sibling accessory (same parent, or a head mesh if the parent is the head).
+                    # An extra head mesh follows the head bone, not its TTT1 parent:
+                    # for a piece with another parent, only as a last resort
+                    # (Baek costume 2: the middle back panel, parent chest, followed
+                    # the head: hole in the back, emblem cut).
                     head_parent = ps1_part(T, par, s2t, second) == 17
                     if mode == 'rigid':
                         root = rigid_root(T, t)[0]
                         sib = [u for u in placed if u not in baked and rigid_root(T, u)[0] == root]
-                        sib.sort(key=lambda u: (u > t, -u))        # la ligne dessinee juste avant d'abord
+                        sib.sort(key=lambda u: (u > t, -u))        # the row drawn right before first
                     else:
                         sib = [u for u in placed if u not in baked and
                                ((row(T, u)[6] == par and (u not in heads or mode == 'head')) or
                                 (u in heads and head_parent))]
                     if mode == 'head' and not any(u in heads and not head_parent for u in sib):
-                        raise ValueError('deja essaye sans hote de tete')
+                        raise ValueError('already tried without a head host')
                     sib = [u for u in sib if P2R.index(next(k for k, v in s2t.items() if v == u)) not in second
                            and u not in avoid]
-                    if not sib: raise ValueError('aucun hote')
+                    if not sib: raise ValueError('no host')
                     h = sib[0]; hq = P2R.index(next(k for k, v in s2t.items() if v == h))
                     second[hq] = s; hosts[s] = h
             except (ValueError, StopIteration):
@@ -190,7 +188,7 @@ def _layouts(T, heads, mode, avoid=frozenset()):
             yield s2t, second, hosts
 
 set_layout({**BASE_S2T, 21: 24, 22: 25, 23: 28, 24: 29, 25: 26, 26: 27},
-           {**BASE_SECOND, 10: 25, 14: 26})             # Kazuya, pour les outils qui importent ce module
+           {**BASE_SECOND, 10: 25, 14: 26})             # Kazuya, for the tools that import this module
 
 def pack_fields(vals, bits):
     per = {9: 3, 2: 16}[bits]; out = struct.pack('<I', len(vals))
@@ -202,31 +200,31 @@ def pack_fields(vals, bits):
 
 def pad4(b): return b + b'\0' * (-len(b) % 4)
 
-# Allocation des entrees de cache PS1 (0..127) par intervalle de vie, comme des
-# registres : une entree TTT1 est vivante de son depot a sa derniere lecture dans
-# l'ordre de dessin. Les depots jamais relus vont dans l'entree 0 (poubelle).
-ALLOC = {}          # (temps, entree TTT1, 'r'|'w') -> entree PS1
-G2_READS = {}       # evenement de lecture G2 -> (ligne TTT1 lectrice, rang dans G2)
-DROPPED = set()     # soudures G2 retirees : (ligne TTT1 lectrice, rang dans G2)
-SLOTMAP = {}        # ligne TTT1 lectrice -> {ancien emplacement: nouveau} apres retrait
-CUR_T = [0]         # temps de la ligne en cours de conversion
-LEG_ROWS = range(3, 11)   # lignes PS1 du bassin et des deux jambes (parties 2..8) : faces doubles, voir double_sided
-DOUBLE_ROWS = LEG_ROWS    # celles que convert() marque ; aucune pour le loup d'Unknown (B157, convert(double_sided=False))
-WELDS = {}          # ligne TTT1 lectrice -> anciens emplacements dont la soudure (poids 12/4, ...) devient 8/8
-COPIED = []         # soudures devenues copies : (ligne TTT1 lectrice, groupe, rang dans le groupe, poids)
+# Allocation of PS1 cache entries (0..127) by live range, like registers: a
+# TTT1 entry is live from its store to its last read in draw order. Stores never
+# read again go to entry 0 (trash).
+ALLOC = {}          # (time, TTT1 entry, 'r'|'w') -> PS1 entry
+G2_READS = {}       # G2 read event -> (reading TTT1 row, rank in G2)
+DROPPED = set()     # removed G2 welds: (reading TTT1 row, rank in G2)
+SLOTMAP = {}        # reading TTT1 row -> {old slot: new} after removal
+CUR_T = [0]         # time of the row being converted
+LEG_ROWS = range(3, 11)   # PS1 rows of the pelvis and both legs (parts 2..8): double-sided faces, see double_sided
+DOUBLE_ROWS = LEG_ROWS    # the ones convert() marks; none for Unknown's wolf (B157, convert(double_sided=False))
+WELDS = {}          # reading TTT1 row -> old slots whose weld (weight 12/4, ...) becomes 8/8
+COPIED = []         # welds turned into copies: (reading TTT1 row, group, rank in the group, weight)
 def natural_prev(t):
-    """Ligne TTT1 dont la liste occupait le tampon avant t dans l'ordre TTT1."""
+    """TTT1 row whose list occupied the buffer before t in TTT1 order."""
     return max((x for x in TORDER if x < t), default=None)
 
 def list_len(a):
     return len(a['g1']) + len(a['g2']) + len(a['verts'])
 
 def rewired(T, t):
-    """Variantes de positions du lecteur TTT1 t. Si d'autres lignes sont
-    dessinees entre sa ligne TTT1 precedente et lui (ou si celle-ci passe apres
-    lui), les emprunts au tampon (g1) aux cases qu'elles ecrasent sont reroutes
-    vers l'entree de cache que la ligne precedente y avait copiee (g2). Les
-    autres cases du tampon (permanent) restent lisibles."""
+    """Position variants of TTT1 reader t. If other rows are drawn between its
+    previous TTT1 row and itself (or if that row comes after it), the buffer
+    borrows (g1) from the cells they overwrite are rerouted to the cache entry
+    the previous row had copied there (g2). The other buffer cells (permanent)
+    stay readable."""
     vs = SM.variants(block(T, row(T, t - 1)[12]), True)
     nat = natural_prev(t)
     if nat is None or not vs[0]['g1']: return vs
@@ -234,19 +232,19 @@ def rewired(T, t):
     if nat in TORDER[:i_t]:
         between = TORDER[TORDER.index(nat) + 1:i_t]
         if not between: return vs
-        # Cases ecrasees : la liste de chaque ligne intercalee, et les cases ou
-        # elle copie des sommets (groupe 4, Michelle costume 2, Kunimitsu
-        # costume 3) ; les autres restent lisibles. Lues sur la liste brute : le
-        # reroutage ne change ni sa longueur ni le groupe 4, et rewired(x) pourrait
-        # redemander t (accessoires dessines a l'envers de TTT1, 25 avant 24 :
-        # recursion sans fin chez Hwoarang Poing et Julia Pied).
+        # Overwritten cells: the list of each row drawn in between, and the cells
+        # where it copies vertices (group 4, Michelle costume 2, Kunimitsu
+        # costume 3); the others stay readable. Read from the raw list: rerouting
+        # changes neither its length nor group 4, and rewired(x) could ask for t
+        # again (accessories drawn in reverse TTT1 order, 25 before 24: endless
+        # recursion for Hwoarang Punch and Julia Kick).
         over = set()
         for x in between:
             for rx in SM.variants(block(T, row(T, x - 1)[12]), True) if row(T, x - 1)[12] > 2 else []:
                 over |= set(range(list_len(rx)))
                 over |= {(f & 0xff) // 2 - 1 for f in rx['tails'][4]}
     else:
-        over = set(range(128))                           # la ligne precedente n'est pas encore dessinee
+        over = set(range(128))                           # the previous row is not drawn yet
     pa = rewired(T, nat)[0]; n1p = len(pa['g1']); pp = pa.get('perm', {})
     out = []
     for a in vs:
@@ -254,23 +252,23 @@ def rewired(T, t):
         for j, b in enumerate(a['g1']):
             k = b // 2 - 1
             if k not in over: keep.append(j); continue
-            k = pp.get(k, k)                             # case de la liste precedente apres sa propre permutation
-            if not (n1p <= k < n1p + len(pa['g2'])): raise ValueError(f'ligne {t} : emprunt {b // 2 - 1} ecrase et hors cache')
+            k = pp.get(k, k)                             # cell of the previous list after its own permutation
+            if not (n1p <= k < n1p + len(pa['g2'])): raise ValueError(f'row {t}: borrow {b // 2 - 1} overwritten and outside the cache')
             ents.append(pa['g2'][k - n1p]); moved.append(j)
         if not ents: out.append(a); continue
         g1 = list(a['g1'])
         a = dict(a); a['g2'] = ents + list(a['g2']); a['g1'] = [g1[j] for j in keep]
-        # Emprunts mixtes : ceux qui restent au tampon gardent la tete de la
-        # liste, les autres passent au cache juste apres ; convert_positions
-        # compose cette permutation dans SLOTMAP (polygones, liste suivante).
+        # Mixed borrows: those left in the buffer keep the head of the list, the
+        # others move to the cache right after; convert_positions composes this
+        # permutation into SLOTMAP (polygons, next list).
         perm = {j: i for i, j in enumerate(keep + moved) if i != j}
         if perm: a['perm'] = perm
         out.append(a)
     return out
 
 def _buffer_writers(T, order):
-    """Pour chaque ligne de `order` : {case du tampon: ligne qui l'a ecrite en dernier} avant elle.
-    Une ligne ecrit sa liste (cases 0..n-1) puis ses copies du groupe 4."""
+    """For each row of `order`: {buffer cell: row that last wrote it} before it.
+    A row writes its list (cells 0..n-1) then its group 4 copies."""
     buf, seen = {}, {}
     for r in order:
         if row(T, r - 1)[12] <= 2: continue
@@ -281,20 +279,21 @@ def _buffer_writers(T, order):
     return seen
 
 def stale_buffer_reads(T):
-    """Lectures du tampon (emprunts g1 restes au tampon apres rewired, soudures du groupe 3 hors de
-    la liste) dont la case, dans l'ordre de dessin PS1 (TORDER), a ete ecrite par une autre ligne que
-    dans l'ordre TTT1 (lignes croissantes). rewired ne reroute que les cases ecrasees ENTRE le lecteur
-    et sa ligne precedente ; une case laissee par une ligne plus ancienne (copies du groupe 4) que le
-    placement dessine ailleurs n'etait pas vue. B153, Anna Poing / Pied (emplacements 36 / 37) : la
-    piece 24, integree au tibia droit, depose les cases 14..17 que le pan 26 lit (24 -> 25 -> 26 sur la
-    borne) ; dessinee avant les bras, ses cases sont ecrasees et le haut du pan suit l'epaule droite.
-    [(lecteur, 'g1' | 'g3', case, ecrivain TTT1, ecrivain PS1)]."""
+    """Buffer reads (g1 borrows left in the buffer after rewired, group 3 welds outside
+    the list) whose cell, in PS1 draw order (TORDER), was written by a different row
+    than in TTT1 order (rows ascending). rewired only reroutes the cells overwritten
+    BETWEEN the reader and its previous row; a cell left by an older row (group 4
+    copies) that the placement draws elsewhere went unseen. B153, Anna Punch / Kick
+    (slots 36 / 37): piece 24, baked into the right shin, stores cells 14..17 that
+    panel 26 reads (24 -> 25 -> 26 on the arcade); drawn before the arms, its cells are
+    overwritten and the top of the panel follows the right shoulder.
+    [(reader, 'g1' | 'g3', cell, TTT1 writer, PS1 writer)]."""
     ttt, ps1, out = _buffer_writers(T, sorted(TORDER)), _buffer_writers(T, TORDER), []
     for r in TORDER:
         if r not in ps1: continue
         a = SM.variants(block(T, row(T, r - 1)[12]), True)[0]
         try: g1 = rewired(T, r)[0]['g1']
-        except ValueError: g1 = a['g1']          # convert_layout le refusera de toute facon
+        except ValueError: g1 = a['g1']          # convert_layout will reject it anyway
         n = list_len(a)
         reads = [('g1', b // 2 - 1) for b in g1] + [('g3', (f & 0xff) // 2 - 1) for f in a['tails'][2]
                                                     if (f & 0xff) // 2 - 1 >= n]
@@ -303,8 +302,8 @@ def stale_buffer_reads(T):
 
 _SIN = None
 def bake_matrix(w):
-    """Rotation de repos (mots 7..9) comme accessory_rotation() : table de
-    sinus du jeu a 0x8001e8c4, calcul 12 bits."""
+    """Rest rotation (words 7..9) as in accessory_rotation(): the game's sine
+    table at 0x8001e8c4, 12-bit math."""
     global _SIN
     if _SIN is None:
         E = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../disc/SLUS_004.02'), 'rb').read()
@@ -319,13 +318,13 @@ def bake_matrix(w):
             [-sn[1], m12(sn[0], cs[1]), m12(cs[0], cs[1])]]
 
 def bake(T, t, a, host=None):
-    """Sommets propres du lecteur t exprimes dans le repere de sa partie parente,
-    ou de l'accessoire frere `host` (meme parent) : v' = Mh^T (Mt v + pt - ph)."""
+    """Own vertices of reader t expressed in the frame of its parent part, or
+    of the sibling accessory `host` (same parent): v' = Mh^T (Mt v + pt - ph)."""
     w = row(T, t); M = bake_matrix(w); a = dict(a)
     vs = [[(sum(M[i][k] * v[k] for k in range(3)) >> 12) + w[3 + i] for i in range(3)] for v in a['verts']]
     if host is not None:
-        # Repere de l'hote, par la chaine rigide commune (meme parent : Mh, ph de
-        # sa ligne ; maillage de tete supplementaire : identite).
+        # Host frame, through the shared rigid chain (same parent: Mh, ph of its
+        # row; extra head mesh: identity).
         _, Mt, pt = rigid_root(T, t); _, Mh, ph = rigid_root(T, host)
         vs = [[(sum(Mt[i][k] * v[k] for k in range(3)) >> 12) + pt[i] for i in range(3)] for v in a['verts']]
         vs = [[sum(Mh[k][i] * (v[k] - ph[k]) for k in range(3)) >> 12 for i in range(3)] for v in vs]
@@ -344,7 +343,7 @@ def plan_cache(T, order):
             for gi, grp in enumerate(a['tails'][:5]):
                 for j, f in enumerate(grp):
                     e = f & 0xff
-                    if gi == 0: ev += [(tm + 1, e, 'r'), (tm + 1.5, e, 'x')]   # G1 : lit puis reecrit la MEME entree
+                    if gi == 0: ev += [(tm + 1, e, 'r'), (tm + 1.5, e, 'x')]   # G1: reads then rewrites the SAME entry
                     elif gi == 1:
                         ev.append((tm + 1, e, 'r'))
                         if len(vs) == 1: G2_READS[(tm + 1, e, 'r')] = (t, j)
@@ -352,54 +351,54 @@ def plan_cache(T, order):
         tm += 2
     byE = defaultdict(list)
     for x in sorted(set(ev)): byE[x[1]].append(x)
-    ranges = []                                   # (debut, fin, entree, [evenements])
+    ranges = []                                   # (start, end, entry, [events])
     for e, L in byE.items():
         cur = None
         for t_, _, k in L:
             if k == 'w':
                 if cur: ranges.append(cur)
                 cur = [t_, t_, e, [(t_, e, 'w')]]
-            elif k == 'x':                              # reecriture G1 : prolonge l'intervalle courant
+            elif k == 'x':                              # G1 rewrite: extends the current range
                 if cur is None: cur = [t_, t_, e, []]
                 cur[1] = t_; cur[3].append((t_, e, 'x'))
             else:
                 if cur is None: cur = [-1, t_, e, []]
                 cur[1] = t_; cur[3].append((t_, e, 'r'))
         if cur: ranges.append(cur)
-    # Trop d'entrees vivantes au meme instant : on retire des soudures de lissage
-    # (lecture G2 unique, piece hors mains) couvrant le pic, sommet garde propre.
+    # Too many live entries at the same time: remove smoothing welds (single G2
+    # read, piece outside the hands) covering the peak, vertex kept as is.
     def peak_of(rs):
         pts = sorted(set(x for r in rs for x in r[:2]))
         return max(((sum(1 for r in rs if r[0] <= p_ <= r[1]), p_) for p_ in pts), default=(0, 0))
     live = [rg for rg in ranges if any(x[2] == 'r' for x in rg[3])]
-    # L'entree 0 est interdite : le moteur recharge un mot des qu'il ne reste que
-    # des zeros, un champ nul en fin de mot desynchronise tout le bloc (gel en jeu).
+    # Entry 0 is forbidden: the engine reloads a word as soon as only zeros are
+    # left, a null field at the end of a word desyncs the whole block (in-game freeze).
     while peak_of(live)[0] > 127:
         p_ = peak_of(live)[1]
         cands = [rg for rg in live if rg[0] <= p_ <= rg[1] and len([x for x in rg[3] if x[2] == 'r']) == 1
                  and G2_READS.get([x for x in rg[3] if x[2] == 'r'][0])]
-        if not cands: raise ValueError('plus de 128 entrees de cache vivantes, rien a retirer')
+        if not cands: raise ValueError('more than 128 live cache entries, nothing to remove')
         rg = max(cands, key=lambda r: r[1] - r[0])
         rd = [x for x in rg[3] if x[2] == 'r'][0]
         DROPPED.add(G2_READS[rd]); live.remove(rg)
         for x in rg[3]:
-            if x[2] == 'w': ranges.append([x[0], x[0], rg[2], [x]])     # depot devenu mort
+            if x[2] == 'w': ranges.append([x[0], x[0], rg[2], [x]])     # store now dead
         ranges.remove(rg)
-    free_at = {}                                  # registre -> fin d'occupation
+    free_at = {}                                  # register -> end of occupation
     dead = [rg for rg in ranges if not any(x[2] == 'r' for x in rg[3])]
     for rg in sorted(live, key=lambda r: r[0]):
         reg = next((r for r in range(1, 128) if free_at.get(r, -2) < rg[0]), None)
-        if reg is None: raise ValueError('plus de 128 entrees de cache vivantes')
+        if reg is None: raise ValueError('more than 128 live cache entries')
         free_at[reg] = rg[1]
         for x in rg[3]: ALLOC[x] = reg
-    # depots jamais relus : n'importe quel registre libre a cet instant
+    # stores never read again: any register free at that time
     occ = {}
     for rg in live:
         occ.setdefault(ALLOC[rg[3][-1]], []).append((rg[0], rg[1]))
     for rg in dead:
         t_ = rg[0]
         reg = next((r for r in range(1, 128) if all(not (a <= t_ <= b) for a, b in occ.get(r, []))), None)
-        if reg is None: continue          # cache plein : depot jamais relu, retire (convert_positions)
+        if reg is None: continue          # cache full: store never read again, removed (convert_positions)
         for x in rg[3]: ALLOC[x] = reg
     return times
 
@@ -407,20 +406,20 @@ def ps1_entry(e, kind='r', dt=0):
     return ALLOC[(CUR_T[0] + dt, e, kind)]
 
 def remap_slot_byte(b, mp):
-    """octet d'emprunt au tampon (emplacement = b/2 - 1) renumerote."""
+    """buffer borrow byte (slot = b/2 - 1) renumbered."""
     sl = b // 2 - 1
     return 2 * (mp[sl] + 1) if sl in mp else b
 
-HALF = dict(c={}, s={}, moved=0)   # contenu moitie (depot marque) ou entier, par entree TTT1
+HALF = dict(c={}, s={}, moved=0)   # half (marked store) or whole content, per TTT1 entry
 
 def convert_positions(a, reader=None, prev_reader=None, half=None, track=False):
-    """Une liste de positions TTT1 (dict parse_a + tails) -> octets PS1.
+    """One TTT1 position list (dict parse_a + tails) -> PS1 bytes.
 
-    Regle PS1 (0x80036F2C..0x800370E0) : lecture marquee = propre/2 + stocke,
-    depot marque = propre/2. Une soudure marquee n'est donc juste que si la
-    valeur stockee est une MOITIE. Quand la valeur lue est entiere (sommet de la
-    liste precedente, depot plein, reecriture G1), le sommet devient une simple
-    copie : emprunt au tampon (g1) ou au cache (g2), sans calcul de soudure."""
+    PS1 rule (0x80036F2C..0x800370E0): marked read = own/2 + stored, marked
+    store = own/2. A marked weld is therefore only right if the stored value is
+    a HALF. When the value read is whole (vertex of the previous list, full
+    store, G1 rewrite), the vertex becomes a plain copy: a buffer borrow (g1) or
+    a cache borrow (g2), with no weld math."""
     a = dict(a); tails = [list(g) for g in a['tails']]; verts = list(a['verts'])
     hc, hs = half if half else (HALF['c'], HALF['s'])
     pm = SLOTMAP.get(prev_reader, {})
@@ -433,20 +432,20 @@ def convert_positions(a, reader=None, prev_reader=None, half=None, track=False):
         for j, f in enumerate(grp):
             low = f & 0xff; w = (f >> 8) & 0x1f
             if track and w not in (0, 8, 16): WELDS.setdefault(reader, set()).add(s0 + v)
-            dead = gi == 3 and (CUR_T[0] + 1.5, low, 'w') not in ALLOC   # depot jamais relu, cache plein
+            dead = gi == 3 and (CUR_T[0] + 1.5, low, 'w') not in ALLOC   # store never read again, cache full
             if dead: fate[v] = ('drop',)
             elif gi == 1 and j in drops: fate[v] = ('drop',)
             elif gi in (0, 1) and not hc.get(low, False): fate[v] = ('g2', 2 * ps1_entry(low, 'r', 1))
             elif gi == 2 and not hs.get(low, False): fate[v] = ('g1', remap_slot_byte(low, pm))
             if track and v in fate and fate[v][0] != 'drop': COPIED.append((reader, gi, j, w))
-            if gi == 0: new_c[low] = False                 # reecriture G1 (ou copie) : valeur entiere
+            if gi == 0: new_c[low] = False                 # G1 rewrite (or copy): whole value
             elif gi == 3 and not dead: new_c[low] = w < 16
             elif gi == 4: copies[low] = w < 16
-            if (gi == 4 or (gi == 3 and not dead)) and w < 16: halved.append(2 * (s0 + v + 1))   # depot marque : la case propre devient moitie
+            if (gi == 4 or (gi == 3 and not dead)) and w < 16: halved.append(2 * (s0 + v + 1))   # marked store: the own cell becomes a half
             v += 1
     if track:
-        # tampon permanent de 128 cases : la liste n'ecrase que ses propres cases,
-        # le reste garde son etat (copies moitie deposees par des lignes anterieures)
+        # permanent buffer of 128 cells: the list only overwrites its own cells,
+        # the rest keeps its state (half copies stored by earlier rows)
         n_list = s0 + len(verts)
         for k in [k for k in hs if k // 2 - 1 < n_list]: del hs[k]
         hc.clear(); hc.update(new_c)
@@ -469,28 +468,28 @@ def convert_positions(a, reader=None, prev_reader=None, half=None, track=False):
     if mp: SLOTMAP[reader] = mp
     verts = [verts[k] for k in keep + tail_end]
     g1 += add1; g2 += add2
-    # Le moteur remplit la liste SUR PLACE : l'emprunt j ecrit la case j. Un
-    # emprunt qui lit une case k < j lit donc une case deja reecrite. TTT1 evite
-    # ce cas ; la renumerotation de la liste precedente peut le recreer : on
-    # reordonne alors les emprunts (cases lues croissantes) et on renumerote.
+    # The engine fills the list IN PLACE: borrow j writes cell j. A borrow that
+    # reads a cell k < j therefore reads a cell already rewritten. TTT1 avoids
+    # this case; renumbering the previous list can bring it back: the borrows
+    # are then reordered (cells read in ascending order) and renumbered.
     if any(b // 2 - 1 < j for j, b in enumerate(g1)):
         order = sorted(range(len(g1)), key=lambda j: g1[j] // 2 - 1)
         g1 = [g1[j] for j in order]
         if any(b // 2 - 1 < j for j, b in enumerate(g1)):
-            raise ValueError(f'ligne {reader} : emprunts au tampon croises, aucun ordre sur place')
+            raise ValueError(f'row {reader}: crossed buffer borrows, no in-place order')
         pos = {old: new for new, old in enumerate(order)}
         full = {o: mp.get(o, o) for o in range(s0 + len(a['verts']))}
         full = {o: (pos[n] if n < len(g1) else n) for o, n in full.items()}
         mp = {o: n for o, n in full.items() if o != n}
         if mp: SLOTMAP[reader] = mp
         else: SLOTMAP.pop(reader, None)
-    perm = a.get('perm')                              # emprunts mixtes reroutes (rewired)
+    perm = a.get('perm')                              # rerouted mixed borrows (rewired)
     if perm:
         full = {o: mp.get(perm.get(o, o), perm.get(o, o)) for o in range(s0 + len(a['verts']))}
         mp = {o: n for o, n in full.items() if o != n}
         if mp: SLOTMAP[reader] = mp
         else: SLOTMAP.pop(reader, None)
-    if any(b > 255 for b in g1 + g2): raise ValueError('entree de cache > 127')
+    if any(b > 255 for b in g1 + g2): raise ValueError('cache entry > 127')
     head = 2 * (1 + len(g1) + len(g2))
     out = struct.pack('<I', head)
     out += struct.pack('<I', len(g1)) + pad4(bytes(g1))
@@ -503,23 +502,23 @@ def convert_positions(a, reader=None, prev_reader=None, half=None, track=False):
             low = f & 0xff; w = (f >> 8) & 0x1f
             if v in fate: v += 1; continue
             v += 1
-            if gi in (0, 1): byte = 2 * ps1_entry(low, 'r', 1)   # G1 : lecture puis depot, meme entree
+            if gi in (0, 1): byte = 2 * ps1_entry(low, 'r', 1)   # G1: read then store, same entry
             elif gi == 3: byte = 2 * ps1_entry(low, 'w', 1.5)
-            elif gi == 2: byte = remap_slot_byte(low, pm)          # reprise au tampon
-            else: byte = remap_slot_byte(low, mp)                  # copie vers le tampon
-            if byte > 255: raise ValueError('indice de cache > 127')
-            flag = 1 if gi in (0, 1, 2) else (1 if w < 16 else 0)  # lecture : moitie ; depot partiel : moitie
+            elif gi == 2: byte = remap_slot_byte(low, pm)          # taken back from the buffer
+            else: byte = remap_slot_byte(low, mp)                  # copy to the buffer
+            if byte > 255: raise ValueError('cache index > 127')
+            flag = 1 if gi in (0, 1, 2) else (1 if w < 16 else 0)  # read: half; partial store: half
             vals.append((flag << 8) | byte)
         out += pack_fields(vals, 9)
     out += pack_fields([], 2)
     return out
 
 def ps1_uv(page, clut, u, v):
-    """UV TTT1 -> (materiau PS1, UV u | v << 8 dans la bande costume), apres rangement."""
-    mode, cl, X, sub, Y = texpack.remap_uv(page, clut, u, v)   # images hors repli deplacees
+    """TTT1 UV -> (PS1 material, UV u | v << 8 in the costume strip), after packing."""
+    mode, cl, X, sub, Y = texpack.remap_uv(page, clut, u, v)   # images outside the fold moved
     ppw = 4 >> mode
     pm = (cl & 0x7fff) | (0x8000 if mode == 1 else 0)
-    Yf = Y + (128 if X >= 64 else 0); Xf = X % 64                # repli de la bande costume
+    Yf = Y + (128 if X >= 64 else 0); Xf = X % 64                # fold of the costume strip
     return pm, ((Xf * ppw + sub) & 255) | ((Yf & 255) << 8)
 
 def convert_texture(c):
@@ -535,7 +534,7 @@ def convert_texture(c):
             idx.append(uvs.index(e))
         if pm not in mats: mats.append(pm)
         stream.append((k, mats.index(pm), idx)); fam_counts[k] += 1
-    if len(uvs) > 255 or len(mats) > 255: raise ValueError('trop d UV ou de materiaux')
+    if len(uvs) > 255 or len(mats) > 255: raise ValueError('too many UVs or materials')
     uvoff = 2 + 2 * len(mats)
     body = struct.pack('<H', uvoff) + b''.join(struct.pack('<H', m) for m in mats)
     body += struct.pack('<H', 2 + 2 * len(uvs)) + b''.join(struct.pack('<H', e) for e in uvs)
@@ -545,13 +544,13 @@ def convert_texture(c):
             if kk == k: body += bytes([mi] + idx)
     return pad4(body)
 
-DOUBLE_SIDED = 0x01000000   # bit 24 du mot 0 (triangles, 0x8003739C) ou du mot 1 (quadrilateres, 0x8003749C) : dessine meme de dos
+DOUBLE_SIDED = 0x01000000   # bit 24 of word 0 (triangles, 0x8003739C) or of word 1 (quads, 0x8003749C): drawn even when facing away
 
 def double_sided(b, welds):
-    """Marque double face les polygones dont un sommet est une soudure approximee. Le PS1 ne sait
-    melanger qu'a parts egales : une soudure 12/4 devenue 8/8 deplace le sommet, et sur une jambe
-    pliee elle retourne la face ; le moteur ecarte les faces de dos (NCLIP <= 0), d'ou un trou derriere
-    le genou de Lee. Aucun polygone n'utilise ce bit dans les modeles importes."""
+    """Marks as double-sided the polygons with a vertex that is an approximated weld. The PS1 can
+    only blend in equal parts: a 12/4 weld turned 8/8 moves the vertex, and on a bent leg it flips
+    the face; the engine discards back faces (NCLIP <= 0), hence a hole behind Lee's knee. No
+    polygon uses this bit in the imported models."""
     b = bytearray(b); p = 0
     for k in range(4):
         n = struct.unpack_from('<I', b, p)[0]; p += 4; st = 12 if k == 3 else 8
@@ -559,18 +558,18 @@ def double_sided(b, welds):
             w = struct.unpack_from('<I', b, p + i * st)[0]
             sh = (0, 7, 14) if k in (0, 2) else (0, 7, 14, 23)
             if any(((w >> s) & 0x1fc) // 4 in welds for s in sh):
-                at = p + i * st + (4 if k in (1, 3) else 0)      # le mot 0 d'un quadrilatere porte le 4e sommet jusqu'au bit 31
+                at = p + i * st + (4 if k in (1, 3) else 0)      # word 0 of a quad carries the 4th vertex up to bit 31
                 struct.pack_into('<I', b, at, struct.unpack_from('<I', b, at)[0] | DOUBLE_SIDED)
         p += n * st
     return bytes(b)
 
-LEG_ONLY = range(5, 11)   # lignes PS1 des deux jambes (parties 3..8), sans le bassin (lignes 3 et 4)
+LEG_ONLY = range(5, 11)   # PS1 rows of both legs (parts 3..8), without the pelvis (rows 3 and 4)
 
 def weld_partners(T):
-    """{(ligne TTT1 lectrice, sommet de sa liste): lignes TTT1 de l'autre cote de la soudure}, dans
-    l'ordre TTT1. Lecture du cache (groupes 1, 2) : la ligne qui a ecrit l'entree ; lecture du
-    tampon (groupe 3) : la ligne dont la liste ou le depot occupe la case ; depot (groupes 4, 5) :
-    les lignes qui le lisent. Sommets numerotes comme WELDS (emprunts g1, g2, puis groupes 1..5)."""
+    """{(reading TTT1 row, vertex of its list): TTT1 rows on the other side of the weld}, in
+    TTT1 order. Cache read (groups 1, 2): the row that wrote the entry; buffer read (group 3):
+    the row whose list or store occupies the cell; store (groups 4, 5): the rows that read
+    it. Vertices numbered as in WELDS (g1, g2 borrows, then groups 1..5)."""
     lists = {r: SM.variants(block(T, row(T, r - 1)[12]), True)[0] for r in range(1, nrows(T)) if row(T, r - 1)[12] > 2}
     buf, cache, out = {}, {}, {}
     for r in sorted(lists):
@@ -594,10 +593,10 @@ def weld_partners(T):
     return out
 
 def leg_welds(T, t, s, welds, partners, t2s):
-    """Soudures approximees de la ligne t (ligne PS1 s) qui touchent une jambe : toutes sur une
-    jambe ; sur le bassin, celles des hanches seulement. Celles de la taille (bassin <-> torse, ou
-    entre les deux maillages du bassin) ne plient pas comme un genou : leurs faces doubles, dessinees
-    a leur rang de profondeur, passaient devant le ventre (B160, Hwoarang Poing)."""
+    """Approximated welds of row t (PS1 row s) that touch a leg: all of them on a leg; on
+    the pelvis, only the hip ones. The waist ones (pelvis <-> torso, or between the two
+    pelvis meshes) do not bend like a knee: their double-sided faces, drawn at their depth
+    rank, showed in front of the belly (B160, Hwoarang Punch)."""
     if s in LEG_ONLY: return welds
     return {v for v in welds if any(t2s.get(p) in LEG_ONLY for p in partners.get((t, v), ()))}
 
@@ -616,32 +615,31 @@ def remap_prims(b, mp):
     return bytes(b)
 
 def unplaced(T):
-    """Lignes TTT1 qui portent un maillage mais n'ont aucune place PS1 (ex. le
-    troisieme maillage de tete de Michelle, ligne 23) : perdues, a signaler."""
+    """TTT1 rows that carry a mesh but have no PS1 slot (e.g. Michelle's third
+    head mesh, row 23): lost, to be reported."""
     return [t for t in range(nrows(T)) if row(T, t)[10] and row(T, t)[1] > 2 and t not in S2T.values()
             and t not in FOLDED and t not in MERGED and t not in MOVED]
 
-# Soudures sur un sommet entier. TTT1 soude un sommet propre V a la valeur lue (case du tampon,
-# groupe 3, ou entree du cache, groupe 2) avec les poids 16 (valeur entiere) et w :
-# (16 P + w V) / (16 + w). Le PS1 ne sait que propre/2 + valeur stockee, juste si la valeur est une
-# moitie : convert_positions en fait une copie de P, le sommet suit l'autre os en entier (haut des
-# cuisses de Michelle costume 3 : l'ourlet du short reste sur le bassin). Ici, avant la conversion,
-# la ligne qui a ecrit P recoit un sommet auxiliaire (memes coordonnees) qui en depose la moitie
-# (groupe 4, poids 8) dans une entree libre du cache, et le lecteur lit cette moitie (groupe 2 ; un
-# lecteur du tampon y passe) : soudure 8/8. Par le cache seulement : le tampon n'a que 110 cases
-# (0x80036CAC : SXY en 0x1F800000 + 4 k, SZ en 0x1F8001B8 + 2 k ; au-dela, la case 110 ecrase les
-# profondeurs, d'ou des pointes en jeu) et les hanches les occupent deja. Seulement si
-# w >= HALF_WELD_MIN : la part de P est 16/(16+w), 76 % pour w = 5, a mi-chemin de la copie (100 %)
-# et de la moitie ; la moitie seule fait plier le short (entrejambe et ourlet : poids 5). En dessous,
-# la copie est plus juste.
+# Welds on a whole vertex. TTT1 welds an own vertex V to the value read (buffer cell, group 3,
+# or cache entry, group 2) with weights 16 (whole value) and w: (16 P + w V) / (16 + w). The PS1
+# can only do own/2 + stored value, right only if the value is a half: convert_positions turns it
+# into a copy of P, and the vertex follows the other bone entirely (top of the thighs of Michelle
+# costume 3: the hem of the shorts stays on the pelvis). Here, before conversion, the row that
+# wrote P gets an auxiliary vertex (same coordinates) that stores half of it (group 4, weight 8)
+# in a free cache entry, and the reader reads that half (group 2; a buffer reader switches to it):
+# 8/8 weld. Through the cache only: the buffer has only 110 cells (0x80036CAC: SXY at
+# 0x1F800000 + 4 k, SZ at 0x1F8001B8 + 2 k; beyond that, cell 110 overwrites the depths, hence
+# in-game spikes) and the hips already use them. Only if w >= HALF_WELD_MIN: P's share is
+# 16/(16+w), 76 % for w = 5, halfway between the copy (100 %) and the half; the half alone makes
+# the shorts bend (crotch and hem: weight 5). Below that, the copy is closer.
 HALF_WELDS = True
-BUFFER_TOP = 109    # derniere case du tampon (110 cases), aussi la plus haute des modeles TTT1
+BUFFER_TOP = 109    # last buffer cell (110 cells), also the highest in TTT1 models
 HALF_WELD_MIN = 5
-HALF_DONE = []      # soudures rendues : (ligne ecrivain, ligne lectrice, groupe, poids)
-HALF_SKIPPED = []   # soudures w >= HALF_WELD_MIN restees copies : (raison, ligne lectrice, poids)
+HALF_DONE = []      # welds done: (writer row, reading row, group, weight)
+HALF_SKIPPED = []   # welds w >= HALF_WELD_MIN left as copies: (reason, reading row, weight)
 
 def list_bytes(a):
-    """Liste de positions TTT1 (parse_a + tails) -> octets, l'inverse de SM.variants."""
+    """TTT1 position list (parse_a + tails) -> bytes, the inverse of SM.variants."""
     out = struct.pack('<I', 2 * (1 + len(a['g1']) + len(a['g2'])))
     for g in (a['g1'], a['g2']):
         out += struct.pack('<I', len(g)) + pad4(bytes(g))
@@ -656,10 +654,10 @@ def list_bytes(a):
     return out
 
 def rebuild(T, new, added=None, words=None):
-    """Modele TTT1 avec des blocs remplaces ({decalage: octets}) ou ajoutes ({(ligne, mot): octets}),
-    et des mots de ligne poses ({(ligne, mot): valeur, ou ('bloc', ancien decalage)}), decalages des
-    lignes recalcules. Les blocs a variantes (tables de poses, mot 13) ne sont jamais remplaces par un
-    bloc d'une autre taille : leurs pointeurs internes restent justes avec le decalage du bloc."""
+    """TTT1 model with blocks replaced ({offset: bytes}) or added ({(row, word): bytes}),
+    and row words set ({(row, word): value, or ('bloc', old offset)}), row offsets
+    recomputed. Blocks with variants (pose tables, word 13) are never replaced by a
+    block of another size: their internal pointers stay right with the block's offset."""
     so = offsets(T); out = bytearray(T[:so[0]]); at = {}
     for o in so[:-1]:
         at[o] = len(out); out += pad4(new.get(o, block(T, o)))
@@ -682,34 +680,33 @@ def rebuild(T, new, added=None, words=None):
                 o = max(x for x in so[:-1] if x <= e); struct.pack_into('<I', out, p + 4 * i, at[o] + e - o)
     return bytes(out)
 
-# Soudures a poids libres. TTT1 soude au genou (et aux autres articulations) un sommet propre V du
-# lecteur a la case du tampon ou l'ecrivain a depose son sommet U avec les poids w et 16 - w :
-# (pw U + w V) / 16 a l'ecran. Le PS1 ne sait que V/2 + U/2 : 14/2 devenu 8/8 tirait le mollet de
-# Devil de 6/16 vers la cuisse (B145, 45 a 78 unites), 12/4 le poussait de 4/16 vers le tibia. Si
-# le lecteur est l'enfant de l'ecrivain (ou son parent), l'articulation est l'origine de l'enfant :
-# le point o (decalage de l'enfant) dans le repere du parent, 0 dans le sien. Mettre chaque sommet a
-# l'echelle autour d'elle, enfant v -> v w / 8, parent u -> o + (u - o) pw / 8, rend la soudure 8/8
-# exacte dans toute pose (les deux os passent par o). Seulement pour un depot lu par ce seul lecteur,
-# dans l'ordre TTT1 comme dans l'ordre PS1, et qu'aucun polygone de l'ecrivain ne dessine.
-# Meme regle pour les soudures du cache (B176) : le groupe 2 (lecture du cache, liste B du rendu de la
-# borne, func_8010DC94) melange le sommet propre V du lecteur au depot du groupe 4 (liste C) d'un sommet
-# U de l'ecrivain, poids w et 16 - w. Xiaoyu Poing (84 / 14) : la cuisse droite (ligne 10) prend ainsi
-# ses sommets du haut a 12/4 et 4/12 sur les maillages du bassin (lignes 5 et 6) ; devenus 8/8, le
-# dos de la cuisse restait colle au bassin quand la jambe passait en arriere (aplati). Les maillages
-# secondaires (2, 3 de la poitrine ; 5, 6 du bassin ; 22, 23 de la tete) portent l'os de leur hote
-# (decalage et rotation nuls) : la soudure entre l'un d'eux et l'enfant de l'hote est traitee comme
-# celle de l'hote.
+# Welds with free weights. At the knee (and the other joints) TTT1 welds an own vertex V of the
+# reader to the buffer cell where the writer stored its vertex U, with weights w and 16 - w:
+# (pw U + w V) / 16 on screen. The PS1 can only do V/2 + U/2: 14/2 turned 8/8 pulled Devil's calf
+# 6/16 towards the thigh (B145, 45 to 78 units), 12/4 pushed it 4/16 towards the shin. If the
+# reader is the writer's child (or its parent), the joint is the child's origin: the point o (the
+# child's offset) in the parent's frame, 0 in its own. Scaling each vertex around it, child
+# v -> v w / 8, parent u -> o + (u - o) pw / 8, makes the 8/8 weld exact in every pose (both bones
+# pass through o). Only for a store read by this single reader, in TTT1 order as in PS1 order,
+# and that no polygon of the writer draws.
+# Same rule for cache welds (B176): group 2 (cache read, list B of the arcade renderer,
+# func_8010DC94) blends the reader's own vertex V with the group 4 store (list C) of a writer
+# vertex U, weights w and 16 - w. Xiaoyu Punch (84 / 14): the right thigh (row 10) takes its top
+# vertices that way at 12/4 and 4/12 on the pelvis meshes (rows 5 and 6); turned 8/8, the back of
+# the thigh stayed stuck to the pelvis when the leg went back (flattened). Secondary meshes (2, 3
+# of the chest; 5, 6 of the pelvis; 22, 23 of the head) carry their host's bone (zero offset and
+# rotation): the weld between one of them and the host's child is handled like the host's.
 EXACT_WELDS = True
-EXACT_CACHE_WELDS = True   # B176 : aussi les soudures du cache (groupe 2 sur un depot du groupe 4)
-EXACT_DONE = []     # soudures rendues exactes : (ligne lectrice, ligne ecrivain, poids lecteur, poids ecrivain)
-SECOND_HOST = {2: 1, 3: 1, 5: 4, 6: 4, 22: 21, 23: 21}   # maillage secondaire -> ligne qui porte son os
-EXACT_CACHE = []    # soudures du cache rendues exactes : (ligne lectrice, 1, rang dans le groupe 2)
+EXACT_CACHE_WELDS = True   # B176: also the cache welds (group 2 on a group 4 store)
+EXACT_DONE = []     # welds made exact: (reading row, writer row, reader weight, writer weight)
+SECOND_HOST = {2: 1, 3: 1, 5: 4, 6: 4, 22: 21, 23: 21}   # secondary mesh -> row that carries its bone
+EXACT_CACHE = []    # cache welds made exact: (reading row, 1, rank in group 2)
 
 def exact_welds(T, order, skip=frozenset()):
-    """Modele TTT1 ou les soudures du groupe 3 (et du groupe 2, EXACT_CACHE_WELDS) a poids
-    complementaires autres que 8/8 sont mises a l'echelle autour de l'articulation et passent a 8/8.
-    `order` : ordre de dessin PS1 (TORDER). skip : soudures du cache (ligne, 1, rang) a laisser
-    (convert : la conversion en a fait des copies, le sommet mis a l'echelle serait copie tel quel)."""
+    """TTT1 model where the group 3 welds (and group 2, EXACT_CACHE_WELDS) with complementary
+    weights other than 8/8 are scaled around the joint and become 8/8.
+    `order`: PS1 draw order (TORDER). skip: cache welds (row, 1, rank) to leave alone
+    (convert: the conversion made them copies, the scaled vertex would be copied as is)."""
     lists = {r: SM.variants(block(T, row(T, r - 1)[12]), True) for r in range(1, nrows(T)) if row(T, r - 1)[12] > 2}
     one = {r: dict(vs[0], tails=[list(g) for g in vs[0]['tails']], verts=[list(v) for v in vs[0]['verts']])
            for r, vs in lists.items() if len(vs) == 1}
@@ -718,14 +715,14 @@ def exact_welds(T, order, skip=frozenset()):
         for g in a['tails'][:5]: b.append(b[-1] + len(g))
         return b
     def reads(order):
-        """Lectures du tampon et du cache : (lecteur, groupe 3 | 'g1' | groupe 1 ou 2 | 'g2', rang) ->
-        ecrivain (ligne, sommet propre, poids, groupe de son depot (4 tampon, 3 cache), rang dans ce
-        groupe) ou None (case de liste, reecriture du groupe 1, ligne a poses)."""
+        """Buffer and cache reads: (reader, group 3 | 'g1' | group 1 or 2 | 'g2', rank) ->
+        writer (row, own vertex, weight, group of its store (4 buffer, 3 cache), rank in that
+        group) or None (list cell, group 1 rewrite, row with poses)."""
         cur, ccur, out = {}, {}, {}
         for r in order:
             if r not in one:
                 for p in range(max(len(a['g1']) + len(a['g2']) + len(a['verts']) for a in lists[r])): cur[p] = None
-                for vi, a in enumerate(lists[r]):     # ses lectures du cache comptent (un depot lu deux fois reste)
+                for vi, a in enumerate(lists[r]):     # its cache reads count (a store read twice stays)
                     for j, e in enumerate(a['g2']): out[(r, 'g2', (vi, j))] = ccur.get(e)
                     for gi in (0, 1):
                         for j, f in enumerate(a['tails'][gi]): out[(r, gi, (vi, j))] = ccur.get(f & 0xff)
@@ -736,11 +733,11 @@ def exact_welds(T, order, skip=frozenset()):
             a = one[r]; b = bounds(a)
             for j, f in enumerate(a['tails'][2]): out[(r, 2, j)] = cur.get((f & 0xff) // 2 - 1)
             for j, x in enumerate(a['g1']): out[(r, 'g1', j)] = cur.get(x // 2 - 1)
-            # le cache tel qu'avant la ligne (liste B ; la liste A et les emprunts g2 relisent aussi un depot)
+            # the cache as it was before the row (list B; list A and the g2 borrows also read a store again)
             for j, e in enumerate(a['g2']): out[(r, 'g2', j)] = ccur.get(e)
             for gi in (0, 1):
                 for j, f in enumerate(a['tails'][gi]): out[(r, gi, j)] = ccur.get(f & 0xff)
-            s0 = len(a['g1']) + len(a['g2'])        # case de la liste : ('L', ligne, sommet propre)
+            s0 = len(a['g1']) + len(a['g2'])        # list cell: ('L', row, own vertex)
             for p in range(s0 + len(a['verts'])): cur[p] = ('L', r, p - s0, None, None) if p >= s0 else None
             for j, f in enumerate(a['tails'][4]): cur[(f & 0xff) // 2 - 1] = (r, b[4] + j, (f >> 8) & 0x1f, 4, j)
             for f in a['tails'][0]: ccur[f & 0xff] = None
@@ -750,21 +747,21 @@ def exact_welds(T, order, skip=frozenset()):
     readers = {}
     for k, wr in rt.items():
         if wr: readers.setdefault(wr[:2], []).append(k)
-    def drawn(r, i):                            # sommet propre i de la ligne r dessine par un de ses polygones
+    def drawn(r, i):                            # own vertex i of row r drawn by one of its polygons
         a = one[r]; s = len(a['g1']) + len(a['g2']) + i
         return any(s in prim_verts(k, p) for k, fl in enumerate(parse_b(block(T, row(T, r)[1]))) for p in fl) if row(T, r)[1] > 2 else False
-    def host(r):                                # ligne qui porte l'os de r (maillage secondaire sans decalage)
+    def host(r):                                # row that carries r's bone (secondary mesh with no offset)
         h = SECOND_HOST.get(r)
         return h if h is not None and not any(row(T, r)[3:6]) and not any(row(T, r)[7:10]) else r
     part = lambda r: next((p for p in range(nrows(T)) if ttt1_part_row(p) == host(r)), None)
     changed = set()
-    # groupe du lecteur -> groupe du depot qu'il lit (3 : tampon, groupe 5 ; 2 : cache, groupe 4)
+    # reader's group -> group of the store it reads (3: buffer, group 5; 2: cache, group 4)
     kinds = {2: 4, **({1: 3} if EXACT_CACHE_WELDS else {})}
-    # une piece integree a une autre partie (BAKED : accessoire sur l'os d'un frere ou de son parent) ne
-    # tourne plus autour de son articulation au PS1 : ses soudures du cache restent 8/8 (Michelle 1, ligne 26)
+    # a piece baked into another part (BAKED: accessory on a sibling's or its parent's bone) no
+    # longer turns around its joint on the PS1: its cache welds stay 8/8 (Michelle 1, row 26)
     baked = {S2T[b] for b in BAKED}
-    # un depot du cache laisse aussi sa valeur ponderee dans sa case de la liste : un emprunt de cette
-    # case (g1, soudure du groupe 3) lirait le sommet mis a l'echelle
+    # a cache store also leaves its weighted value in its list cell: a borrow of that cell
+    # (g1, group 3 weld) would read the scaled vertex
     in_list = {wr[1:3] for wr in list(rt.values()) + list(rp.values()) if wr and wr[0] == 'L'}
     for (r, g, j), wr in rt.items():
         if g not in kinds or r not in one or not wr or rp.get((r, g, j)) != wr or wr[3] != kinds[g]: continue
@@ -773,8 +770,8 @@ def exact_welds(T, order, skip=frozenset()):
         if w in (0, 8, 16) or pw + w != 16 or readers[wr[:2]] != [(r, g, j)] or drawn(x, u): continue
         if g == 1 and (r in baked or x in baked or (r, g, j) in skip or (x, u) in in_list): continue
         R, W = row(T, r), row(T, x)
-        if R[6] == part(x): o, (cs, ps), (cw, pp) = R[3:6], (w, False), (pw, True)        # lecteur enfant
-        elif W[6] == part(r): o, (cs, ps), (cw, pp) = W[3:6], (w, True), (pw, False)      # ecrivain enfant
+        if R[6] == part(x): o, (cs, ps), (cw, pp) = R[3:6], (w, False), (pw, True)        # reader is the child
+        elif W[6] == part(r): o, (cs, ps), (cw, pp) = W[3:6], (w, True), (pw, False)      # writer is the child
         else: continue
         scale = lambda v, c, parent: [round(o[k] + (v[k] - o[k]) * c / 8) if parent else round(v[k] * c / 8) for k in range(3)]
         V, U = scale(a['verts'][i], cs, ps), scale(one[x]['verts'][u], cw, pp)
@@ -791,12 +788,12 @@ def exact_welds(T, order, skip=frozenset()):
     return rebuild(T, new) if new else T
 
 def half_welds(T, order):
-    """Modele TTT1 ou les soudures que convert_positions vient de changer en copies (COPIED, passe
-    a blanc sur T) lisent une moitie deposee dans le cache par un sommet auxiliaire. `order` : ordre
-    de dessin PS1 (TORDER) ; une case deplacee doit survivre dans cet ordre et dans l'ordre TTT1."""
+    """TTT1 model where the welds convert_positions just turned into copies (COPIED, dry run
+    on T) read a half stored in the cache by an auxiliary vertex. `order`: PS1 draw order
+    (TORDER); a moved cell must survive in this order and in TTT1 order."""
     lists = {r: SM.variants(block(T, row(T, r - 1)[12]), True) for r in range(1, nrows(T)) if row(T, r - 1)[12] > 2}
     lists = {r: [dict(a, tails=[list(g) for g in a['tails']], g1=list(a['g1'])) for a in vs] for r, vs in lists.items()}
-    def bounds(a):                              # debuts des groupes 1..5 puis des sommets sans groupe
+    def bounds(a):                              # starts of groups 1..5 then of the vertices without a group
         b = [0]
         for g in a['tails'][:5]: b.append(b[-1] + len(g))
         return b
@@ -804,9 +801,9 @@ def half_welds(T, order):
         b = bounds(a); g = next((k for k in range(5) if b[k] <= i < b[k + 1]), 5)
         return g, (a['tails'][g][i - b[g]] if g < 5 else None)
     def simulate(order):
-        """Lectures (temps, lecteur, variante, 'g1'|groupe, rang, case, ecrivain) et vies des valeurs du
-        tampon. Ecrivain : (ligne, sommet propre) pour une case de sa liste, (ligne, sommet, poids) pour
-        un depot (groupe 5 au tampon, groupe 4 au cache), None pour un emprunt ou une reecriture."""
+        """Reads (time, reader, variant, 'g1'|group, rank, cell, writer) and lifetimes of the buffer
+        values. Writer: (row, own vertex) for a cell of its list, (row, vertex, weight) for a store
+        (group 5 to the buffer, group 4 to the cache), None for a borrow or a rewrite."""
         cur, ccur, reads, life = {}, {}, [], {}
         for tm, r in enumerate(order):
             for vi, a in enumerate(lists[r]):
@@ -832,31 +829,31 @@ def half_welds(T, order):
     used = {f & 0xff for vs in lists.values() for a in vs for gi in (0, 1, 3) for f in a['tails'][gi]}
     used |= {b for vs in lists.values() for a in vs for b in a['g2']}
     free_entries = [e for e in range(255, 0, -1) if e not in used]
-    want = {}                                   # (ecrivain, sommet propre) -> [(lecteur, groupe, rang, poids)]
+    want = {}                                   # (writer, own vertex) -> [(reader, group, rank, weight)]
     for r, gi, j, w in COPIED:
         if w < HALF_WELD_MIN: continue
         skip = lambda why: HALF_SKIPPED.append((why, r, w))
-        if gi not in (1, 2) or r not in lists or len(lists[r]) > 1: skip('groupe 1 ou poses'); continue
+        if gi not in (1, 2) or r not in lists or len(lists[r]) > 1: skip('group 1 or poses'); continue
         wr = next(x for x in sims[0][0] if x[1] == r and x[3] == gi and x[4] == j)[6]
-        if not wr or wr[0] == r or len(lists[wr[0]]) > 1: skip('valeur empruntee'); continue
+        if not wr or wr[0] == r or len(lists[wr[0]]) > 1: skip('borrowed value'); continue
         x, i = wr[0], wr[1]
         g, f = group_of(lists[x][0], i)
-        if gi == 1 and (len(wr) < 3 or wr[2] != 16): skip('valeur reecrite'); continue   # depot entier du groupe 4 seulement
-        if gi == 2 and (g in (0, 1, 2) or (g in (3, 4) and (f >> 8) & 0x1f != 16)): skip('valeur soudee'); continue
-        if any(t.get(x, 1e9) >= t.get(r, -1) for t in times): skip('ordre'); continue
+        if gi == 1 and (len(wr) < 3 or wr[2] != 16): skip('rewritten value'); continue   # whole group 4 store only
+        if gi == 2 and (g in (0, 1, 2) or (g in (3, 4) and (f >> 8) & 0x1f != 16)): skip('welded value'); continue
+        if any(t.get(x, 1e9) >= t.get(r, -1) for t in times): skip('order'); continue
         want.setdefault((x, i), []).append((r, gi, j, w))
     for key in list(want)[len(free_entries):]:
-        HALF_SKIPPED.extend(('cache plein', r, w) for r, gi, j, w in want.pop(key))
+        HALF_SKIPPED.extend(('cache full', r, w) for r, gi, j, w in want.pop(key))
     ents = {key: free_entries[n] for n, key in enumerate(want)}
 
-    def live_across(s, t0, t1, k):              # une valeur du tampon ecrite avant t1 et lue apres t0
+    def live_across(s, t0, t1, k):              # a buffer value written before t1 and read after t0
         return any(b0 < t1 and b1 > t0 for b0, b1 in sims[k][1].get(s, []) + taken[k].get(s, []))
     def plan(q, helpers, conv):
-        """Places des sommets de la ligne q : auxiliaires (sommets propres `helpers`) en fin de groupe 4,
-        sommets du groupe 3 de rangs `conv` en fin de groupe 2 ; les autres restent ou ils sont autant que
-        possible (un decalage d'ensemble enverrait des sommets lus plus tard dans des cases deja ecrasees).
-        Rend (blocs dans le nouvel ordre, {case: nouvelle case}, {rang du groupe 5: nouvelle case}) ou la
-        raison de l'echec."""
+        """Positions of the vertices of row q: auxiliaries (own vertices `helpers`) at the end of
+        group 4, group 3 vertices of ranks `conv` at the end of group 2; the others stay where they
+        are as much as possible (shifting everything would send vertices read later into cells
+        already overwritten). Returns (blocks in the new order, {cell: new cell}, {group 5 rank:
+        new cell}) or the reason for the failure."""
         a = lists[q][0]; s0 = len(a['g1']) + len(a['g2']); b = bounds(a); V = len(a['verts'])
         n3 = b[3] - b[2]
         blocks = [[('v', i) for i in range(b[0], b[1])],
@@ -874,39 +871,39 @@ def half_welds(T, order):
             for it, p in zip(rest, [p for p in rng if p not in kept]): place[it] = p
             ordered.append(sorted(blk, key=lambda it: place[it])); start += len(blk)
         L0, L1 = s0 + V, s0 + start
-        if L1 > BUFFER_TOP + 1: return 'liste trop longue'   # 110 cases (Eddy Poing, ligne 23 : 108 + 5)
+        if L1 > BUFFER_TOP + 1: return 'list too long'   # 110 cells (Eddy Punch, row 23: 108 + 5)
         mp = {s0 + it[1]: s0 + p for it, p in place.items() if it[0] == 'v' and it[1] != p}
         if any(live_across(s, times[k][q], times[k][q], k) for s in range(L0, L1) for k in (0, 1)):
-            return 'liste agrandie'             # la liste agrandie ecraserait une valeur encore lue
-        # Le moteur range tous les sommets de la liste avant les soudures : une lecture du groupe 3 de q
-        # dans la partie ajoutee relirait un sommet de q (sonde, Bruce costume 1 : bassin 62 -> 70,
-        # lectures 63..69, pointes). TTT1 les tient toujours au-dela de la liste.
+            return 'list enlarged'             # the enlarged list would overwrite a value still read
+        # The engine stores all the list's vertices before the welds: a group 3 read of q in the
+        # added part would read back a vertex of q (probe, Bruce costume 1: pelvis 62 -> 70, reads
+        # 63..69, spikes). TTT1 always keeps them beyond the list.
         if any(L0 <= (f & 0xff) // 2 - 1 < L1 for v in lists[q] for f in v['tails'][2]):
-            return 'liste agrandie'
+            return 'list enlarged'
         moved, keep = {}, {(f & 0xff) // 2 - 1 for f in a['tails'][4]}
-        for j5, f in enumerate(a['tails'][4]):  # depots du groupe 5 que la liste agrandie recouvrirait
+        for j5, f in enumerate(a['tails'][4]):  # group 5 stores the enlarged list would cover
             t = (f & 0xff) // 2 - 1
             if t >= L1: continue
             wrt = (q, b[4] + j5, (f >> 8) & 0x1f)
             last = [max([x[0] for x in sims[k][0] if x[6] == wrt and x[5] == t], default=times[k][q]) for k in (0, 1)]
             s = next((s for s in range(BUFFER_TOP, L1 - 1, -1) if s not in keep and s not in moved.values()
                       and not any(live_across(s, times[k][q], last[k], k) for k in (0, 1))), None)
-            if s is None: return 'pas de case libre'
+            if s is None: return 'no free cell'
             moved[j5] = s
             for k in (0, 1): taken[k].setdefault(s, []).append((times[k][q], last[k]))
-        def overwritten(s, r, k):               # case s ecrite entre q et le lecteur r ?
+        def overwritten(s, r, k):               # cell s written between q and reader r?
             if r not in times[k]: return False
             tq, tr = times[k][q], times[k][r]
             return any(tq < b0 < tr for b0, _ in sims[k][1].get(s, [])) or any(b0 < tr and b1 > tq for b0, b1 in taken[k].get(s, []))
         if any(overwritten(mp[x[5]], x[1], k) for x in sims[0][0] if x[6] and len(x[6]) == 2 and x[6][0] == q
                and x[5] in mp and x[3] != 1 for k in (0, 1)):
-            return 'sommet deplace ecrase'
+            return 'moved vertex overwritten'
         return ordered, mp, moved
 
     def spare_row(q):
-        """Ligne TTT1 du second maillage de la partie dont q est le maillage principal, si elle est
-        vide et dessinee juste apres q (bassin : ligne 6, poitrine : ligne 2) : elle peut porter les
-        auxiliaires de q dans une liste a elle, sans toucher a celle de q."""
+        """TTT1 row of the second mesh of the part whose main mesh is q, if it is empty and
+        drawn right after q (pelvis: row 6, chest: row 2): it can carry q's auxiliaries in a
+        list of its own, without touching q's."""
         s = next((s for s, t in S2T.items() if t == q and s in P2R), None)
         s2 = SECOND.get(P2R.index(s)) if s is not None else None
         if s2 is None: return None
@@ -915,7 +912,7 @@ def half_welds(T, order):
         if template(q) is None: return None
         return t2 if t2 in order and order.index(t2) == order.index(q) + 1 else None
     def template(q):
-        """Un triangle de q et sa texture : (famille, enregistrement, materiau, UV), ou None."""
+        """A triangle of q and its texture: (family, record, material, UVs), or None."""
         w = row(T, q)
         if w[1] <= 2 or w[2] <= 2: return None
         fams, prims = parse_b(block(T, w[1])), parse_c_ttt1(block(T, w[2]))
@@ -923,14 +920,14 @@ def half_welds(T, order):
             tex = [x for x in prims if x[0] == k]
             if fams[k] and tex and len(tex) == len(fams[k]): return k, fams[k][0], tex[0][1], tex[0][2]
         return None
-    while True:                                 # retire les soudures d'une ligne qui ne se replace pas
+    while True:                                 # removes the welds of a row that cannot be rearranged
         helpers, conv = {}, {}
         for (x, i), rds in want.items():
             helpers.setdefault(x, []).append(i)
             for r, gi, j, w in rds:
                 if gi == 2: conv.setdefault(r, set()).add(j)
         taken = ({}, {}); plans = {}; spares = {}; bad = None
-        for q, hs in helpers.items():           # liste du second maillage : cases 0..h-1 ecrasees
+        for q, hs in helpers.items():           # second mesh list: cells 0..h-1 overwritten
             t2 = spare_row(q)
             if t2 and not any(live_across(s, times[k][q] + .5, times[k][q] + .5, k) for s in range(len(hs)) for k in (0, 1)):
                 spares[q] = t2
@@ -943,8 +940,8 @@ def half_welds(T, order):
         for key in [k for k, rds in want.items() if k[0] == q or any(r == q for r, *_ in rds)]:
             HALF_SKIPPED.extend((why, r, w) for r, gi, j, w in want.pop(key))
         if not want: return T
-    # 1. lectures des sommets et depots deplaces, puis soudures dirigees vers le cache, sur les listes
-    #    d'origine (rangs des champs inchanges a ce stade)
+    # 1. reads of the moved vertices and stores, then welds redirected to the cache, on the
+    #    original lists (field ranks unchanged at this stage)
     for q, (ordered, mp, moved) in plans.items():
         b4 = bounds(lists[q][0])[4]
         for tm, r, vi, grp, j, s, wr in sims[0][0]:
@@ -959,17 +956,17 @@ def half_welds(T, order):
         for r, gi, j, w in rds:
             f = lists[r][0]['tails'][gi][j]; lists[r][0]['tails'][gi][j] = (f & ~0xff) | ents[(x, i)]
             HALF_DONE.append((x, r, gi, w))
-    # 2. listes des seconds maillages (auxiliaires seuls : sommets du maillage principal, depots
-    #    moitie dans le cache), puis chaque ligne replacee : sommets et champs (deja recables) dans
-    #    le nouvel ordre
+    # 2. lists of the second meshes (auxiliaries only: vertices of the main mesh, half stores
+    #    in the cache), then each rearranged row: vertices and fields (already rewired) in the
+    #    new order
     added, words = {}, {}
     for q, t2 in spares.items():
         hs = helpers[q]
         added[(t2 - 1, 12)] = list_bytes(dict(g1=[], g2=[], verts=[lists[q][0]['verts'][i] for i in hs],
                                               tails=[[], [], [], [ents[(q, i)] | 8 << 8 for i in hs], [], []]))
-        # Le runtime n'arme un second maillage d'invite qu'avec des polygones et le drapeau de maillage
-        # (mot 10) : un triangle de surface nulle (trois fois le sommet 0, ecarte par NCLIP), materiau,
-        # UV et normales repris d'un triangle de q.
+        # The runtime only arms a guest second mesh with polygons and the mesh flag (word 10):
+        # a zero-area triangle (vertex 0 three times, discarded by NCLIP), with material, UVs
+        # and normals taken from a triangle of q.
         w = row(T, q); k, rec, mat, uv = template(q)
         polys = b''.join(struct.pack('<I', n) for n in ([1] if k == 0 else [0, 0, 1]))
         polys = polys + struct.pack('<II', 0, struct.unpack_from('<I', rec, 4)[0])
@@ -984,7 +981,7 @@ def half_welds(T, order):
         a = lists[q][0]; b = bounds(a)
         for j5, s in moved.items(): a['tails'][4][j5] = (a['tails'][4][j5] & ~0xff) | 2 * (s + 1)
         def field(it):
-            if it[0] == 'h': return ents[(q, it[1])] | 8 << 8   # depot moitie dans le cache
+            if it[0] == 'h': return ents[(q, it[1])] | 8 << 8   # half store in the cache
             return group_of(a, it[1])[1]
         verts = [a['verts'][it[1]] for blk in ordered for it in blk]
         tails = [[field(it) for it in blk] for blk in ordered[:5]] + [list(a['tails'][5])]
@@ -995,28 +992,27 @@ def half_welds(T, order):
         if bts != block(T, o)[:len(bts)]: new[o] = bts
     return rebuild(T, new, added, words) if new or added else T
 
-# Pieces repliees (F32). Le PS1 a six places pour les accessoires et les maillages de tete en plus
-# (parties 18..21, lignes 25 / 26 a os integre) ; les anciens costumes de Hwoarang et de Julia
-# (emplacements TTT1 12 et 21) en ont sept : un troisieme maillage de tete (ligne 23) et six os
-# d'accessoires. Comme F26 (to_ps1 : les pieces en trop repliees dans leur parent au repos), une piece
-# B passe dans une piece A de la meme chaine rigide : sommets et normales dans le repere de A (bake,
-# hote A), liste, normales, polygones et textures a la suite de ceux de A ; la ligne B devient vide.
-# Seulement pour une feuille sans effet sur le reste : B ne lit ni n'ecrit le tampon, n'ecrit pas le
-# cache, ne porte aucune piece ; A n'ecrit rien ; aucune ligne apres A ne lit les cases (positions,
-# couleurs) que la liste agrandie recouvre. B suit A rigidement : si A balance (ressort), B balance
-# avec elle, au repos par rapport a elle.
-FOLDED = {}         # ligne TTT1 repliee -> ligne TTT1 qui l'accueille (dernier convert)
-COLOUR_LIMIT = 90   # couleurs d'une piece : 0x1F800290 + 4 (k + 1), sous le tampon des profondeurs
+# Folded pieces (F32). The PS1 has six slots for the accessories and the extra head meshes
+# (parts 18..21, rows 25 / 26 with a baked bone); the old costumes of Hwoarang and Julia (TTT1
+# slots 12 and 21) have seven: a third head mesh (row 23) and six accessory bones. Like F26
+# (to_ps1: the extra pieces folded into their parent at rest), a piece B goes into a piece A of the
+# same rigid chain: vertices and normals in A's frame (bake, host A), list, normals, polygons and
+# textures appended to A's; row B becomes empty. Only for a leaf with no effect on the rest: B
+# neither reads nor writes the buffer, does not write the cache, carries no piece; A writes
+# nothing; no row after A reads the cells (positions, colours) the enlarged list covers. B follows
+# A rigidly: if A swings (spring), B swings with it, at rest relative to it.
+FOLDED = {}         # folded TTT1 row -> TTT1 row that holds it (last convert)
+COLOUR_LIMIT = 90   # a piece's colours: 0x1F800290 + 4 (k + 1), below the depth buffer
 
 def colour_fields(fam, ws):
-    """Octets des couleurs d'un polygone (800361A8 : couleur k a SCR_COL + 4 (k + 1))."""
+    """Colour bytes of a polygon (800361A8: colour k at SCR_COL + 4 (k + 1))."""
     if fam == 0: return [ws[1]]
     if fam == 1: return [ws[1] & 0x1fc]
     if fam == 2: return [ws[1] & 0x1fc, (ws[1] >> 7) & 0x1fc, ws[1] >> 16]
     return [ws[1] & 0x1fc, ws[2] & 0x1fc, (ws[2] >> 7) & 0x1fc, ws[2] >> 16]
 
 def remap_polygon(fam, rec, slots, colours):
-    """Enregistrement de polygone aux cases (positions) et couleurs renumerotees."""
+    """Polygon record with its cells (positions) and colours renumbered."""
     ws = list(struct.unpack_from(f'<{len(rec) // 4}I', rec))
     w = ws[0]
     for sh in ((0, 7, 14) if fam in (0, 2) else (0, 7, 14, 23)):
@@ -1032,7 +1028,7 @@ def remap_polygon(fam, rec, slots, colours):
     return struct.pack(f'<{len(ws)}I', *[x & 0xffffffff for x in ws])
 
 def texture_bytes(prims):
-    """Bloc c TTT1 (l'inverse de parse_c_ttt1) : [(famille, materiau, [(u, v)...])] par famille."""
+    """TTT1 block c (the inverse of parse_c_ttt1): [(family, material, [(u, v)...])] per family."""
     mats, uvs, fam = [], [], [[] for _ in range(4)]
     for k, mat, uv in prims:
         if mat not in mats: mats.append(mat)
@@ -1041,59 +1037,59 @@ def texture_bytes(prims):
             if u | v << 8 not in uvs: uvs.append(u | v << 8)
             idx.append(uvs.index(u | v << 8))
         fam[k].append(bytes([mats.index(mat)] + idx))
-    if len(mats) > 255 or len(uvs) > 255 or any(len(f) > 255 for f in fam): raise ValueError('textures trop grandes')
+    if len(mats) > 255 or len(uvs) > 255 or any(len(f) > 255 for f in fam): raise ValueError('textures too large')
     out = struct.pack('<I', 4 + 4 * len(mats)) + b''.join(struct.pack('<I', m) for m in mats)
     out += struct.pack('<H', 2 + 2 * len(uvs)) + b''.join(struct.pack('<H', e) for e in uvs)
     for f in fam: out += bytes([len(f)]) + b''.join(f)
     return pad4(out)
 
 def normal_bytes(a):
-    """Bloc de normales sans depot de couleurs (deux groupes vides), comme parse_a le lit."""
+    """Normal block without colour stores (two empty groups), as parse_a reads it."""
     out = struct.pack('<I', 4 * (1 + len(a['g1']) + len(a['g2'])))
     for g in (a['g1'], a['g2']): out += struct.pack('<I', len(g)) + pad4(bytes(g))
     out += struct.pack('<I', len(a['verts'])) + b''.join(struct.pack('<4h', *v) for v in a['verts'])
     return out + b'\0' * 8
 
 def fold_rows(T, A, B):
-    """Modele TTT1 ou la piece B est repliee dans la piece A (voir FOLDED), ou ValueError."""
-    if not (A < B and {A, B} <= set(accessory_rows(T))): raise ValueError('pas deux accessoires')
+    """TTT1 model where piece B is folded into piece A (see FOLDED), or ValueError."""
+    if not (A < B and {A, B} <= set(accessory_rows(T))): raise ValueError('not two accessories')
     if row(T, A - 1)[13] > 2 or row(T, B - 1)[13] > 2 or row(T, A - 1)[12] <= 2 or row(T, B - 1)[12] <= 2:
-        raise ValueError('table de poses ou liste absente')
-    if any(row(T, u)[6] == PART_OF_ROW[B] for u in range(nrows(T)) if u != B): raise ValueError('B porte une piece')
-    if rigid_root(T, A)[0] != rigid_root(T, B)[0]: raise ValueError('chaines rigides differentes')
+        raise ValueError('pose table or missing list')
+    if any(row(T, u)[6] == PART_OF_ROW[B] for u in range(nrows(T)) if u != B): raise ValueError('B carries a piece')
+    if rigid_root(T, A)[0] != rigid_root(T, B)[0]: raise ValueError('different rigid chains')
     vA, vB = (SM.variants(block(T, row(T, r - 1)[12]), True) for r in (A, B))
-    if len(vA) > 1 or len(vB) > 1: raise ValueError('variantes')
+    if len(vA) > 1 or len(vB) > 1: raise ValueError('variants')
     LA, LB = vA[0], vB[0]
-    if any(LA['tails'][g] for g in (0, 3, 4)): raise ValueError('A ecrit')
-    if LB['g1'] or any(LB['tails'][g] for g in (0, 2, 3, 4)): raise ValueError('B lit le tampon ou ecrit')
+    if any(LA['tails'][g] for g in (0, 3, 4)): raise ValueError('A writes')
+    if LB['g1'] or any(LB['tails'][g] for g in (0, 2, 3, 4)): raise ValueError('B reads the buffer or writes')
     between = [u for u in range(A + 1, B) if row(T, u - 1)[12] > 2]
     written = {f & 0xff for u in between for a in SM.variants(block(T, row(T, u - 1)[12]), True)
                for g in (0, 3) for f in a['tails'][g]}
-    if written & (set(LB['g2']) | {f & 0xff for f in LB['tails'][1]}): raise ValueError('cache de B reecrit avant B')
+    if written & (set(LB['g2']) | {f & 0xff for f in LB['tails'][1]}): raise ValueError('B cache rewritten before B')
     NA, NB = (parse_a(block(T, row(T, r)[0])) for r in (A, B))
     for r, N in ((A, NA), (B, NB)):
-        if block(T, row(T, r)[0])[N['used']:] != b'\0' * 8: raise ValueError('depots de couleurs')
+        if block(T, row(T, r)[0])[N['used']:] != b'\0' * 8: raise ValueError('colour stores')
     if NB['g2'] and any(block(T, row(T, u)[0])[parse_a(block(T, row(T, u)[0]))['used']:].strip(b'\0')
                         for u in between if row(T, u)[0] > 2):
-        raise ValueError('couleurs de B reecrites avant B')
+        raise ValueError('B colours rewritten before B')
     nA, nB = list_len(LA), list_len(LB)
     cA = len(NA['g1']) + len(NA['g2']) + len(NA['verts'])
     cB = len(NB['g1']) + len(NB['g2']) + len(NB['verts'])
     nM, cM = nA + nB, cA + cB - len(NB['g1'])
-    if nM > BUFFER_TOP + 1 or cM > COLOUR_LIMIT: raise ValueError('liste trop longue')
-    if NB['g1'] and B != A + 1: raise ValueError('couleurs empruntees par B')
-    if any(not (0 <= b // 2 - 1 < cA) for b in NB['g1']): raise ValueError('couleurs empruntees hors de A')
-    for u in range(A + 1, nrows(T)):                 # lecteurs apres A : tampon et couleurs
+    if nM > BUFFER_TOP + 1 or cM > COLOUR_LIMIT: raise ValueError('list too long')
+    if NB['g1'] and B != A + 1: raise ValueError('colours borrowed by B')
+    if any(not (0 <= b // 2 - 1 < cA) for b in NB['g1']): raise ValueError('colours borrowed outside A')
+    for u in range(A + 1, nrows(T)):                 # readers after A: buffer and colours
         if u == B: continue
         if row(T, u - 1)[12] > 2:
             for a in SM.variants(block(T, row(T, u - 1)[12]), True):
                 if any(b // 2 - 1 < nM for b in a['g1']) or any((f & 0xff) // 2 - 1 < nM for f in a['tails'][2]):
-                    raise ValueError(f'ligne {u} lit les cases de la liste agrandie')
+                    raise ValueError(f'row {u} reads the cells of the enlarged list')
         if row(T, u)[0] > 2 and any(b // 2 - 1 < cM for b in parse_a(block(T, row(T, u)[0]))['g1']):
-            raise ValueError(f'ligne {u} lit les couleurs de la piece agrandie')
-    # Liste agrandie : emprunts de A, cache de A puis de B, sommets groupe par groupe (A puis B)
+            raise ValueError(f'row {u} reads the colours of the enlarged piece')
+    # Enlarged list: A's borrows, A's then B's cache, vertices group by group (A then B)
     LBb = bake(T, B, LB, host=A)
-    def starts(a):                                   # premiere case de chaque groupe, puis fin de liste
+    def starts(a):                                   # first cell of each group, then end of list
         b = [len(a['g1']) + len(a['g2'])]
         for g in a['tails'][:5]: b.append(b[-1] + len(g))
         return b + [b[0] + len(a['verts'])]
@@ -1107,13 +1103,13 @@ def fold_rows(T, A, B):
                 m[i] = at; at += 1; verts.append(L['verts'][i - s[0]])
     M = dict(g1=list(LA['g1']), g2=list(LA['g2']) + list(LB['g2']), verts=verts,
              tails=[list(LA['tails'][g]) + list(LB['tails'][g]) for g in range(6)])
-    for r, L, n, m in ((A, LA, nA, mA), (B, LB, nB, mB)):  # cases hors liste : seulement au-dela de la liste agrandie
+    for r, L, n, m in ((A, LA, nA, mA), (B, LB, nB, mB)):  # cells outside the list: only beyond the enlarged list
         for k, fl in enumerate(parse_b(block(T, row(T, r)[1]))):
             for p in fl:
                 for sl in prim_verts(k, p):
-                    if sl >= n and (r == B or sl < nM): raise ValueError(f'ligne {r} dessine une case hors liste')
+                    if sl >= n and (r == B or sl < nM): raise ValueError(f'row {r} draws a cell outside the list')
                     if sl >= n: m[sl] = sl
-    # Normales : emprunts de A, cache de A puis de B, normales de A puis de B (tournees vers A)
+    # Normals: A's borrows, A's then B's cache, A's then B's normals (turned towards A)
     _, Mt, _ = rigid_root(T, B); _, Mh, _ = rigid_root(T, A)
     turn = lambda v: tuple(sum(Mh[k][i] * (sum(Mt[k][j] * v[j] for j in range(3)) >> 12) for k in range(3)) >> 12
                            for i in range(3)) + (0,)
@@ -1130,8 +1126,8 @@ def fold_rows(T, A, B):
             fams[k] += [remap_polygon(k, p, m, cm) for p in fl]
     polys = b''.join(struct.pack('<I', len(f)) + b''.join(f) for f in fams)
     tex = parse_c_ttt1(block(T, row(T, A)[2])) + parse_c_ttt1(block(T, row(T, B)[2]))
-    tex = texture_bytes(sorted(tex, key=lambda x: x[0]))          # stable : A puis B dans chaque famille
-    # Lignes : A recoit les nouveaux blocs, B devient une ligne vide (sans maillage ni liste)
+    tex = texture_bytes(sorted(tex, key=lambda x: x[0]))          # stable: A then B in each family
+    # Rows: A gets the new blocks, B becomes an empty row (no mesh, no list)
     mine = {(A - 1, 12), (A, 0), (A, 1), (A, 2), (B - 1, 12), (B, 0), (B, 1), (B, 2)}
     old = {row(T, r)[k] for r, k in mine}
     others = {row(T, r)[k] for r in range(nrows(T)) for k in (0, 1, 2, 12, 13) if (r, k) not in mine}
@@ -1142,8 +1138,8 @@ def fold_rows(T, A, B):
     return rebuild(T, new, added, words)
 
 def fold_accessories(T):
-    """Replie des pieces (fold_rows) tant qu'il y en a plus que de places PS1. Preference : B enfant
-    de A, puis meme parent, puis meme chaine rigide ; a egalite, la plus petite liste agrandie."""
+    """Folds pieces (fold_rows) while there are more than PS1 slots. Preference: B child
+    of A, then same parent, then same rigid chain; on a tie, the smallest enlarged list."""
     FOLDED.clear()
     while len(head_extra_rows(T) + accessory_rows(T)) > len(ACC_ROWS) + len(BAKE_ROWS):
         acc = accessory_rows(T); best = None
@@ -1156,42 +1152,42 @@ def fold_accessories(T):
                         list_len(SM.variants(block(T, row(T, A - 1)[12]), True)[0]) +
                         list_len(SM.variants(block(T, row(T, B - 1)[12]), True)[0]))
                 if best is None or rank < best[0]: best = (rank, A, B, T2)
-        if best is None: break                       # _layouts dira combien de pieces pour combien de places
+        if best is None: break                       # _layouts will tell how many pieces for how many slots
         _, A, B, T = best; FOLDED[B] = A
     return T
 
-# Troisiemes maillages de la poitrine et du bassin (F32). TTT1 dessine jusqu'a trois maillages par
-# partie : poitrine 1 / 2 / 3, bassin 4 / 5 / 6 (meme os, sans decalage). Le PS1 n'en a que deux
-# (lignes 1 / 2 et 3 / 4) : les lignes 3 et 5 etaient perdues, et la ligne suivante empruntait au
-# tampon des sommets qu'elles n'avaient pas ranges (17 natifs : Yoshimitsu, Xiaoyu, Eddy, Tiger, Jin,
-# Hwoarang, Gun Jack, Lei). Les parties 18..21 se dessinent apres la tete, loin des lignes 4..7 qui
-# lisent ce que 3 et 5 laissent dans le tampon et le cache. Deux voies, essayees dans l'ordre :
-# - fusion (merge_rows) : B est fondue dans la piece A dessinee juste avant elle sur le meme os
-#   (2 + 3, 5 + 6 ou 4 + 5), une seule liste : emprunts de A, cache de A puis de B, sommets groupe
-#   par groupe (A puis B), polygones a la suite. Les emprunts de B disparaissent : ses polygones
-#   lisent les valeurs la ou elles sont ;
-# - place d'accessoire (move_row), si la liste fondue depasse 110 cases (Gun Jack, Lei) : B se
-#   dessine apres la tete, rattachee a la poitrine sans decalage ; ses sommets lus par d'autres lignes
-#   restent calcules a leur rang, dans la liste de A (ou de la ligne 1).
-# Le modele est repris par provenance (ir_build) : chaque emprunt, soudure au tampon et coin de
-# polygone designe la valeur qu'il lit, pas une case ; emit repasse les lignes dans l'ordre TTT1 et
-# place chaque lecture la ou sa valeur se trouve. Le tampon est plein (Yoshimitsu Poing : cases 39 a
-# 109 occupees apres la ligne 3) : une valeur que la liste plus longue ecraserait passe par le cache
-# (_to_cache : son depot ecrit une entree neuve, ses lecteurs l'y lisent ; _reroute si l'entree est
-# reprise avant la lecture). Meme chose pour les couleurs (tampon SCR_COL, table globale).
-# Verifie hors jeu : memes coins (simulateur TTT1, 6 poses), memes couleurs, memes textures.
-MERGED = {}         # ligne TTT1 fondue -> ligne TTT1 qui l'accueille (dernier convert)
-EXTRA_MESHES = ((2, 3), (5, 6), (4, 5))   # fusions (A, B) candidates, dans l'ordre (voir merge_extra_meshes)
+# Third meshes of the chest and the pelvis (F32). TTT1 draws up to three meshes per part: chest
+# 1 / 2 / 3, pelvis 4 / 5 / 6 (same bone, no offset). The PS1 has only two (rows 1 / 2 and 3 / 4):
+# rows 3 and 5 were lost, and the next row borrowed from the buffer vertices they had not stored
+# (17 natives: Yoshimitsu, Xiaoyu, Eddy, Tiger, Jin, Hwoarang, Gun Jack, Lei). Parts 18..21 are
+# drawn after the head, far from rows 4..7 which read what 3 and 5 leave in the buffer and the
+# cache. Two ways, tried in order:
+# - merge (merge_rows): B is merged into piece A drawn right before it on the same bone
+#   (2 + 3, 5 + 6 or 4 + 5), a single list: A's borrows, A's then B's cache, vertices group by
+#   group (A then B), polygons appended. B's borrows disappear: its polygons read the values
+#   where they are;
+# - accessory slot (move_row), if the merged list exceeds 110 cells (Gun Jack, Lei): B is drawn
+#   after the head, attached to the chest with no offset; its vertices read by other rows are
+#   still computed at their rank, in A's list (or row 1's).
+# The model is rebuilt by provenance (ir_build): each borrow, buffer weld and polygon corner names
+# the value it reads, not a cell; emit replays the rows in TTT1 order and places each read where
+# its value is. The buffer is full (Yoshimitsu Punch: cells 39 to 109 used after row 3): a value
+# the longer list would overwrite goes through the cache (_to_cache: its store writes a new entry,
+# its readers read it there; _reroute if the entry is taken again before the read). Same for the
+# colours (SCR_COL buffer, global table).
+# Checked offline: same corners (TTT1 simulator, 6 poses), same colours, same textures.
+MERGED = {}         # merged TTT1 row -> TTT1 row that holds it (last convert)
+EXTRA_MESHES = ((2, 3), (5, 6), (4, 5))   # candidate merges (A, B), in order (see merge_extra_meshes)
 
-def _own(r, j): return ('L', r, j)          # sommet propre j (case j de la liste) de la ligne r
+def _own(r, j): return ('L', r, j)          # own vertex j (cell j of the list) of row r
 
 def pos_flow(T, rename=None):
-    """Provenance du tampon (128 cases) et du cache des positions, lignes dans l'ordre TTT1.
-    Etiquettes : ('L', r, j) valeur de la case j de la liste de r (un emprunt porte l'etiquette de ce
-    qu'il recopie), ('D', e, w) depot partiel, ('C3', e, w) depot partiel au cache, ('V', r) ligne a
-    poses, ('P', k) / ('PC', e) etat initial. Rend (etats du tampon avant / apres chaque ligne, cache
-    avant / apres, lectures). Lecture : (ligne, variante, sorte, rang, case ou entree, etiquette) ;
-    sortes 'g1', 'g2' (emprunts), 0 / 1 / 2 (soudures), ('poly', famille, rang, coin) hors liste."""
+    """Provenance of the buffer (128 cells) and of the position cache, rows in TTT1 order.
+    Tags: ('L', r, j) value of cell j of r's list (a borrow carries the tag of what it copies),
+    ('D', e, w) partial store, ('C3', e, w) partial store to the cache, ('V', r) row with poses,
+    ('P', k) / ('PC', e) initial state. Returns (buffer states before / after each row, cache
+    before / after, reads). Read: (row, variant, kind, rank, cell or entry, tag); kinds 'g1',
+    'g2' (borrows), 0 / 1 / 2 (welds), ('poly', family, rank, corner) outside the list."""
     rename = rename or {}
     sc = [('P', k) for k in range(128)]; ca = {}; reads = []; pre, post, cpre, cpost = {}, {}, {}, {}
     cg = lambda c, e: c.get(e, ('PC', e))
@@ -1235,7 +1231,7 @@ def pos_flow(T, rename=None):
     return pre, post, cpre, cpost, reads
 
 def colour_list(T, r):
-    """Bloc de normales de la ligne r : parse_a et les deux groupes de renvois (cache global, tampon)."""
+    """Normal block of row r: parse_a and the two groups of references (global cache, buffer)."""
     b = block(T, row(T, r)[0]); N = parse_a(b); p = N['used']; dep = []
     for _ in range(2):
         n = struct.unpack_from('<I', b, p)[0] if p + 4 <= len(b) else 0; p += 4
@@ -1248,9 +1244,9 @@ def colour_bytes(N, dep):
     return out
 
 def colour_flow(T, rename=None):
-    """Provenance des couleurs (char_render_model, etape 2) : tampon SCR_COL (case k = octet 2k + 2
-    des emprunts et des renvois, 4k + 4 des polygones), table globale. Etiquettes ('K', r, j) ou
-    ('PK', k) / ('PG', e). Rend comme pos_flow ; lectures 'g1', 'g2', ('poly', famille, rang, champ)."""
+    """Provenance of the colours (char_render_model, step 2): SCR_COL buffer (cell k = byte 2k + 2
+    of the borrows and references, 4k + 4 of the polygons), global table. Tags ('K', r, j) or
+    ('PK', k) / ('PG', e). Returns as pos_flow; reads 'g1', 'g2', ('poly', family, rank, field)."""
     rename = rename or {}
     sc = [('PK', k) for k in range(128)]; gt = {}; reads = []; pre, post, gpre, gpost = {}, {}, {}, {}
     gg = lambda g, e: g.get(e, ('PG', e))
@@ -1276,13 +1272,13 @@ def colour_flow(T, rename=None):
     return pre, post, gpre, gpost, reads
 
 KINDS = ('pos', 'col')
-DEP_GROUP = {'pos': 4, 'col': 1}               # groupe des depots au tampon
+DEP_GROUP = {'pos': 4, 'col': 1}               # group of the buffer stores
 LIST_TOP = {'pos': BUFFER_TOP + 1, 'col': COLOUR_LIMIT}
 
 def _items(T, r, kind):
-    """Liste de la ligne r : (g1, g2, sommets propres [(sommet, groupe, champ)]), groupes dans l'ordre
-    du flux. Positions : groupes 0..4 des soudures, 5 (champ 8 bits), 6 (sans champ) ; couleurs :
-    0 (renvoi au cache global), 1 (renvoi au tampon), 2 (rien)."""
+    """List of row r: (g1, g2, own vertices [(vertex, group, field)]), groups in flow order.
+    Positions: groups 0..4 of the welds, 5 (8-bit field), 6 (no field); colours: 0 (reference
+    to the global cache), 1 (reference to the buffer), 2 (nothing)."""
     if kind == 'pos':
         a = SM.variants(block(T, row(T, r - 1)[12]), True)[0]; it = []; i = 0
         for g in range(6):
@@ -1298,9 +1294,9 @@ def _items(T, r, kind):
 def _set_slot(f, s): return (f & ~0xff) | 2 * (s + 1)
 
 class Lost(Exception):
-    """Valeur introuvable pendant l'emission (flux, etiquette, ligne, sorte, etats)."""
+    """Value not found during emission (flow, tag, row, kind, states)."""
     def __init__(self, kind, tag, r, how, pre, cache, post=None, lst=None):
-        super().__init__(f'{kind} : ligne {r} ({how}) : valeur {tag} perdue')
+        super().__init__(f'{kind}: row {r} ({how}): value {tag} lost')
         self.kind, self.tag, self.r, self.how, self.pre, self.cache, self.post, self.lst = kind, tag, r, how, pre, cache, post, lst
 
 def _find(state, t, k):
@@ -1308,11 +1304,11 @@ def _find(state, t, k):
     return next((i for i in range(128) if state[i] == t), None)
 
 def ir_build(T):
-    """Lignes de T par provenance : chaque emprunt, soudure au tampon et coin de polygone designe la
-    valeur qu'il lit (etiquette de pos_flow / colour_flow) et la case d'origine, preferee a l'emission.
-    ir[r] = dict(pos, col, raw, polys) ; pos / col : dict(g1 [(etiquette, case)], g2 [(entree,
-    etiquette attendue)], own [dict(v, g, f, id, ...)]) ; raw : lectures d'une ligne a poses ;
-    polys : par famille [(enregistrement, [(etiquette, case)] positions, [(etiquette, case)] couleurs)]."""
+    """Rows of T by provenance: each borrow, buffer weld and polygon corner names the value it
+    reads (tag from pos_flow / colour_flow) and the original cell, preferred at emission.
+    ir[r] = dict(pos, col, raw, polys); pos / col: dict(g1 [(tag, cell)], g2 [(entry, expected
+    tag)], own [dict(v, g, f, id, ...)]); raw: reads of a row with poses; polys: per family
+    [(record, [(tag, cell)] positions, [(tag, cell)] colours)]."""
     pre, post, cpre, cpost, reads = pos_flow(T)
     kpre, kpost, gpre, gpost, _ = colour_flow(T)
     ir = {}
@@ -1351,15 +1347,15 @@ def ir_build(T):
     return ir
 
 def _value(kind, d):
-    """Etiquette de la valeur que le sommet propre d depose (tampon ou cache), ou None."""
+    """Tag of the value own vertex d stores (buffer or cache), or None."""
     if kind == 'pos':
         if d['g'] in (3, 4): w = (d['f'] >> 8) & 0x1f; return d['id'] if w == 16 else ('D', d['id'], w)
         return d['id'] if d['g'] == 0 else None
     return d['id'] if d['g'] in (0, 1) else None
 
 def emit(T, ir, rows_new=None):
-    """Repasse les lignes dans l'ordre TTT1 en placant chaque lecture la ou sa valeur se trouve ;
-    rend {(ligne, mot): octets} des blocs changes, ou leve Lost. Verifie les lectures du cache."""
+    """Replays the rows in TTT1 order, placing each read where its value is; returns
+    {(row, word): bytes} of the changed blocks, or raises Lost. Checks the cache reads."""
     sc = [('P', k) for k in range(128)]; ca = {}; ks = [('PK', k) for k in range(128)]; kg = {}
     out = {}
     for r in range(1, nrows(T)):
@@ -1398,11 +1394,11 @@ def emit(T, ir, rows_new=None):
                     c[f & 0xff] = d['id']
                 elif g == 1:
                     if c0.get(f & 0xff, ('PC', f & 0xff)) != d['exp']: raise Lost('pos', d['exp'], r, 'cache', pre, c0)
-                elif g == 2:                     # le PS1 range toute la liste avant les soudures : la
-                    t_, s_ = d['src']            # valeur lue doit etre au-dela (engine_rules)
+                elif g == 2:                     # the PS1 stores the whole list before the welds: the
+                    t_, s_ = d['src']            # value read must lie beyond it (engine_rules)
                     nl = len(g1) + len(P['g2']) + len(own)
-                    # la case d'un depot marque garde sa moitie (voir plus bas) : une soudure la lit
-                    # comme avant (convert_positions la sait moitie : soudure 8/8)
+                    # the cell of a marked store keeps its half (see below): a weld reads it
+                    # as before (convert_positions knows it is a half: 8/8 weld)
                     ok = lambda x: x[0] == 'Hd' and x[1] == t_
                     ns = next((i for i in [s_] * (s_ >= nl) + list(range(nl, 128)) if pre[i] == t_), None)
                     if ns is None: ns = s_ if s_ >= nl and ok(pre[s_]) else next((i for i in range(nl, 128) if ok(pre[i])), None)
@@ -1413,13 +1409,13 @@ def emit(T, ir, rows_new=None):
                 fields.append(f)
             lst = [pre[b // 2 - 1] for b in g1] + [c0.get(e, ('PC', e)) for e, _ in P['g2']] + [d['id'] for d in own]
             n = len(lst)
-            if n > LIST_TOP['pos']: raise ValueError(f'ligne {r} : liste de {n} sommets')
+            if n > LIST_TOP['pos']: raise ValueError(f'row {r}: list of {n} vertices')
             sc[:n] = lst
-            # Regle PS1 (0x80036CAC), pas TTT1 : apres la liste, les groupes passent dans l'ordre et sur
-            # place ; un depot marque (poids < 16, groupes 3 et 4) ne laisse que la moitie dans sa propre
-            # case, et une copie (groupe 4) recopie la case telle qu'elle est a ce moment (une copie
-            # precedente a pu la recouvrir). Lue comme entiere, cette moitie tirait des pointes vers le
-            # coin haut gauche de l'ecran (Eddy 87 / 17, lignes 3 / 5 fondues).
+            # PS1 rule (0x80036CAC), not TTT1: after the list, the groups run in order and in
+            # place; a marked store (weight < 16, groups 3 and 4) leaves only the half in its own
+            # cell, and a copy (group 4) copies the cell as it is at that moment (an earlier copy
+            # may have covered it). Read as whole, that half pulled spikes towards the top-left
+            # corner of the screen (Eddy 87 / 17, rows 3 / 5 merged).
             s0 = len(g1) + len(P['g2'])
             for i, d in enumerate(own):
                 if d['g'] not in (3, 4): continue
@@ -1441,7 +1437,7 @@ def emit(T, ir, rows_new=None):
                 if g0.get(e, ('PG', e)) != t: raise Lost('col', t, r, 'cache', kpre_, g0)
             own = sorted(K['own'], key=lambda d: d['g'])
             klst = [kpre_[b // 2 - 1] for b in g1] + [g0.get(e, ('PG', e)) for e, _ in K['g2']] + [d['id'] for d in own]
-            if len(klst) > LIST_TOP['col']: raise ValueError(f'ligne {r} : {len(klst)} couleurs')
+            if len(klst) > LIST_TOP['col']: raise ValueError(f'row {r}: {len(klst)} colours')
             ks[:len(klst)] = klst
             for d in own:
                 if d['g'] == 0: kg[d['f'] & 0xff] = d['id']
@@ -1481,11 +1477,11 @@ def _fresh(ir, kind):
     return next(e for e in range(254, 1, -2) if e not in used and e not in (0,))
 
 def _to_cache(ir, kind, t, T=None):
-    """La valeur t ne passe plus par le tampon : son depot (ou le sommet qui la porte) l'ecrit dans le
-    cache, et ses lecteurs l'y lisent (emprunt au cache, soudure au cache). ValueError si impossible."""
+    """Value t no longer goes through the buffer: its store (or the vertex that carries it) writes
+    it into the cache, and its readers read it there (cache borrow, cache weld). ValueError if impossible."""
     base = t[1] if t[0] == 'D' else t
     hit = [(r, d) for r, R in ir.items() if R[kind] for d in R[kind]['own'] if d['id'] == base]
-    if not hit: raise ValueError(f'{kind} : valeur {t} sans sommet')
+    if not hit: raise ValueError(f'{kind}: value {t} without a vertex')
     r0, d = hit[0]
     if _value(kind, d) == t and (kind == 'pos' and d['g'] in (0, 3) or kind == 'col' and d['g'] == 0):
         e = d['f'] & 0xff
@@ -1494,11 +1490,11 @@ def _to_cache(ir, kind, t, T=None):
         d['g'], d['f'] = 3, (w << 8) | e; d.pop('slot', None)
     elif kind == 'col' and d['g'] in (1, 2) and t == base:
         e = _fresh(ir, 'col'); d['g'], d['f'], d['slot'] = 0, e, None
-    else: raise ValueError(f'{kind} : valeur {t} soudee, ni deposee')
+    else: raise ValueError(f'{kind}: value {t} welded, not stored')
     for r, R in ir.items():
         X = R[kind]
         if R['raw'] and kind == 'pos' and any(tt == t for _, k, _, _, tt in R['raw'] if k in ('g1', 2)):
-            raise ValueError(f'ligne a poses {r} lit {t}')
+            raise ValueError(f'row with poses {r} reads {t}')
         if not X: continue
         if any(tt == t for tt, _ in X['g1']):
             X['g1'] = [(tt, s) for tt, s in X['g1'] if tt != t]; X['g2'].append((e, t))
@@ -1509,27 +1505,27 @@ def _to_cache(ir, kind, t, T=None):
     return e
 
 def _reroute(ir, kind, t):
-    """La valeur t, ecrasee dans son entree du cache avant d'etre lue, passe par une entree neuve :
-    son depot (groupe 4 des positions, renvoi global des couleurs) et ses lecteurs changent d'entree."""
+    """Value t, overwritten in its cache entry before being read, goes through a new entry: its
+    store (group 4 of the positions, global reference of the colours) and its readers change entry."""
     hit = [d for R in ir.values() if R[kind] for d in R[kind]['own']
            if _value(kind, d) == t and d['g'] == (3 if kind == 'pos' else 0)]
-    if not hit: raise ValueError(f'{kind} : entree du cache de {t} ecrasee, sans depot a deplacer')
+    if not hit: raise ValueError(f'{kind}: cache entry of {t} overwritten, no store to move')
     d = hit[0]; old = d['f'] & 0xff; e = _fresh(ir, kind); d['f'] = (d['f'] & ~0xff) | e
     for R in ir.values():
         X = R[kind]
         if R['raw'] and kind == 'pos' and any(tt == t for _, k, _, _, tt in R['raw'] if k in ('g2', 0, 1)):
-            raise ValueError(f'ligne a poses : lit {t} au cache')
+            raise ValueError(f'row with poses: reads {t} from the cache')
         if not X: continue
         X['g2'] = [(e if (ee, tt) == (old, t) else ee, tt) for ee, tt in X['g2']]
         for o in X['own']:
             if kind == 'pos' and o['g'] in (0, 1) and o.get('exp') == t and o['f'] & 0xff == old:
-                if o['g'] == 0: raise ValueError(f'{kind} : {t} relu et reecrit au cache (groupe 1)')
+                if o['g'] == 0: raise ValueError(f'{kind}: {t} read again and rewritten in the cache (group 1)')
                 o['f'] = (o['f'] & ~0xff) | e
 
 def _split(ir, t):
-    """La valeur entiere t est celle d'un depot marque : au PS1 sa case n'en garde que la moitie (emit).
-    Un sommet simple aux memes coordonnees, ajoute a la fin de sa ligne, porte la valeur entiere ; les
-    lecteurs de t le lisent. Rend False si t n'est pas un tel depot (ou deja dedouble)."""
+    """Whole value t is that of a marked store: on the PS1 its cell keeps only half of it (emit).
+    A plain vertex with the same coordinates, added at the end of its row, carries the whole value;
+    the readers of t read it. Returns False if t is not such a store (or is already split)."""
     hit = [R['pos'] for R in ir.values() if R['pos'] for d in R['pos']['own']
            if d['id'] == t and d['g'] in (3, 4) and (d['f'] >> 8) & 0x1f < 16]
     new = ('S', t)
@@ -1538,7 +1534,7 @@ def _split(ir, t):
     X['own'].append(dict(v=d['v'], g=6, f=None, id=new))
     rn = lambda x: new if x == t else x
     for R in ir.values():
-        if R['raw'] and any(tt == t for *_, tt in R['raw']): raise ValueError(f'ligne a poses lit {t}')
+        if R['raw'] and any(tt == t for *_, tt in R['raw']): raise ValueError(f'row with poses reads {t}')
         if R['pos']:
             R['pos']['g1'] = [(rn(tt), s) for tt, s in R['pos']['g1']]
             for o in R['pos']['own']:
@@ -1548,7 +1544,7 @@ def _split(ir, t):
     return True
 
 def _fix(ir, L):
-    """Une correction pour la perte L, ou ValueError."""
+    """One fix for loss L, or ValueError."""
     if L.kind == 'pos' and L.how != 'cache' and _split(ir, L.tag): return
     if L.how == 'cache': return _reroute(ir, L.kind, L.tag)
     X = ir[L.r][L.kind]
@@ -1556,7 +1552,7 @@ def _fix(ir, L):
     if L.how == 'poly' and X:
         if L.tag in L.pre: X['g1'].append((L.tag, L.pre.index(L.tag))); return
         if cache_has is not None: X['g2'].append((cache_has, L.tag)); return
-        if L.tag in L.lst:                       # valeur de la liste ecrasee par un depot de la ligne
+        if L.tag in L.lst:                       # list value overwritten by a store of the row
             p = L.lst.index(L.tag)
             d = next((d for d in X['own'] if d.get('slot') == p and d['g'] == DEP_GROUP[L.kind]), None)
             if d is not None: _to_cache(ir, L.kind, _value(L.kind, d)); return
@@ -1570,9 +1566,9 @@ def _fix(ir, L):
     _to_cache(ir, L.kind, L.tag)
 
 def ir_merge(T, ir, A, B):
-    """Ligne A de ir = A puis B (meme os) : emprunts de A, cache de A puis de B (sauf valeurs de A),
-    sommets groupe par groupe, polygones a la suite ; les emprunts de B au tampon disparaissent (ses
-    polygones lisent les valeurs la ou elles sont). Ligne B vide."""
+    """Row A of ir = A then B (same bone): A's borrows, A's then B's cache (except A's values),
+    vertices group by group, polygons appended; B's buffer borrows disappear (its polygons read
+    the values where they are). Row B empty."""
     _, _, cpre, _, _ = pos_flow(T); _, _, gpre, _, _ = colour_flow(T)
     RA, RB = ir[A], ir[B]
     for kind, cp, P in (('pos', cpre, 'PC'), ('col', gpre, 'PG')):
@@ -1581,28 +1577,28 @@ def ir_merge(T, ir, A, B):
         g2 = list(XA['g2'])
         for e, t in XB['g2']:
             if t == cp[A].get(e, (P, e)): g2.append((e, t))
-            elif t not in mine: raise ValueError(f'{kind} : ligne {B} : cache {e} : depot partiel de A')
+            elif t not in mine: raise ValueError(f'{kind}: row {B}: cache {e}: partial store of A')
         RA[kind] = dict(g1=list(XA['g1']), g2=g2, own=[dict(d) for d in XA['own']] + [dict(d) for d in XB['own']])
     RA['polys'] = [a + b for a, b in zip(RA['polys'], RB['polys'])]
     ir[B] = dict(pos=None, col=None, raw=None, polys=None)
 
 def merge_rows(T, A, B):
-    """Modele TTT1 ou la piece B est fondue dans la piece A (voir MERGED), ou ValueError."""
+    """TTT1 model where piece B is merged into piece A (see MERGED), or ValueError."""
     wa, wb = row(T, A), row(T, B)
-    if wa[3:10] != wb[3:10] or any(wa[3:6]) or any(wa[7:10]): raise ValueError('pas le meme os')
+    if wa[3:10] != wb[3:10] or any(wa[3:6]) or any(wa[7:10]): raise ValueError('not the same bone')
     for r in (A, B):
         if not (row(T, r)[10] and row(T, r)[1] > 2 and row(T, r)[2] > 2 and row(T, r)[0] > 2):
-            raise ValueError(f'ligne {r} sans maillage')
-        if row(T, r - 1)[12] <= 2 or row(T, r - 1)[13] > 2: raise ValueError(f'ligne {r} : liste absente ou a poses')
-        if len(SM.variants(block(T, row(T, r - 1)[12]), True)) > 1: raise ValueError('variantes')
+            raise ValueError(f'row {r} without a mesh')
+        if row(T, r - 1)[12] <= 2 or row(T, r - 1)[13] > 2: raise ValueError(f'row {r}: list missing or with poses')
+        if len(SM.variants(block(T, row(T, r - 1)[12]), True)) > 1: raise ValueError('variants')
     pre, post, cpre, cpost, _ = pos_flow(T)
     LA, LB = (SM.variants(block(T, row(T, r - 1)[12]), True)[0] for r in (A, B))
-    # Lectures de B qui verraient l'etat d'avant A une fois fondues : refusees si A a change la valeur
+    # Reads of B that would see the state before A once merged: rejected if A changed the value
     wA0 = {f & 0xff for f in LA['tails'][0]}; wA3 = {f & 0xff for f in LA['tails'][3]}
-    if {f & 0xff for f in LB['tails'][0]} & wA3: raise ValueError('cache : depot de A relu ou recouvert par B (groupe 1)')
-    if {f & 0xff for f in LB['tails'][1]} & (wA0 | wA3): raise ValueError('cache : soudure de B sur une valeur de A')
+    if {f & 0xff for f in LB['tails'][0]} & wA3: raise ValueError('cache: store of A read again or covered by B (group 1)')
+    if {f & 0xff for f in LB['tails'][1]} & (wA0 | wA3): raise ValueError('cache: weld of B on a value of A')
     if any(post[A][(f & 0xff) // 2 - 1] != pre[A][(f & 0xff) // 2 - 1] for f in LB['tails'][2]):
-        raise ValueError('tampon : soudure de B sur une valeur de A')
+        raise ValueError('buffer: weld of B on a value of A')
     ir = ir_build(T); ir_merge(T, ir, A, B)
     tex = parse_c_ttt1(block(T, row(T, A)[2])) + parse_c_ttt1(block(T, row(T, B)[2]))
     return _assemble(T, ir, B, [A], {(A, 2): texture_bytes(sorted(tex, key=lambda x: x[0]))}, {})
@@ -1617,11 +1613,11 @@ def _solve(T, ir):
             _fix(ir, L)
 
 def route_stale(T, stale):
-    """Modele T ou chaque valeur lue perimee au tampon (stale_buffer_reads) passe par le cache :
-    son depot (copie du groupe 4) devient un depot au cache (groupe 4 PS1, meme poids), ses
-    emprunts g1 des emprunts au cache, ses soudures au tampon des soudures au cache (_to_cache).
-    Le cache, alloue par intervalle de vie dans l'ordre de dessin (plan_cache), la garde jusqu'au
-    lecteur. ValueError si une valeur ne peut pas y passer."""
+    """Model T where each stale value read from the buffer (stale_buffer_reads) goes through the
+    cache: its store (group 4 copy) becomes a cache store (PS1 group 4, same weight), its g1
+    borrows cache borrows, its buffer welds cache welds (_to_cache). The cache, allocated by
+    live range in draw order (plan_cache), keeps it until the reader. ValueError if a value
+    cannot go through it."""
     pre = pos_flow(T)[0]
     ir = ir_build(T)
     for t in dict.fromkeys(pre[r][k] for r, _, k, _, _ in stale):
@@ -1637,8 +1633,8 @@ def route_stale(T, stale):
     return rebuild(T, new, added, {})
 
 def _assemble(T, ir, B, rebuilt, added, words):
-    """Modele final : blocs emis (ceux des lignes `rebuilt`, et des lignes sans bloc, ajoutes),
-    ligne B vide."""
+    """Final model: emitted blocks (those of the `rebuilt` rows, and of the rows without a block,
+    added), row B empty."""
     out = _solve(T, ir)
     mine = {(r - 1, 12) for r in rebuilt + [B]} | {(r, k) for r in rebuilt + [B] for k in (0, 1, 2)}
     old = {row(T, r)[k] for r, k in mine}
@@ -1655,34 +1651,34 @@ def _assemble(T, ir, B, rebuilt, added, words):
              **{(B, k): v for k, v in zip(range(3, 10), (0, 0, 0, -1, 0, 0, 0))}, **words}
     return rebuild(T, new, added, words)
 
-# Si la liste fondue depasse le tampon (Gun Jack, Lei : 111 a 121 cases), B garde sa liste mais se
-# dessine dans une place d'accessoire libre D (24..29), rattachee a la partie de A sans decalage ni
-# rotation (meme os), apres la tete. Ses sommets que d'autres lignes lisent (sorties) restent calcules
-# a leur place d'origine dans l'ordre : ils passent dans la liste d'une ligne hote du meme os dessinee
-# avant B (A, sinon la ligne 1). Ces sommets doivent etre bruts (aucune soudure). Ses emprunts et ses
-# polygones retrouvent leurs valeurs comme pour la fusion (cache au besoin).
-MOVED = {}          # ligne TTT1 deplacee -> place d'accessoire (dernier convert)
+# If the merged list exceeds the buffer (Gun Jack, Lei: 111 to 121 cells), B keeps its list but is
+# drawn in a free accessory slot D (24..29), attached to A's part with no offset or rotation (same
+# bone), after the head. Its vertices that other rows read (outputs) are still computed at their
+# original place in the order: they move into the list of a host row on the same bone drawn before
+# B (A, otherwise row 1). These vertices must be raw (no weld). Its borrows and polygons find their
+# values as for the merge (cache if needed).
+MOVED = {}          # moved TTT1 row -> accessory slot (last convert)
 
 def move_row(T, B, host):
-    """Modele TTT1 ou la piece B se dessine en place d'accessoire (voir MOVED), ou ValueError."""
+    """TTT1 model where piece B is drawn in an accessory slot (see MOVED), or ValueError."""
     if row(T, host)[3:10] != row(T, B)[3:10] or any(row(T, B)[3:6]) or any(row(T, B)[7:10]):
-        raise ValueError('pas le meme os')
+        raise ValueError('not the same bone')
     for r in {host, B}:
         if row(T, r - 1)[12] <= 2 or row(T, r - 1)[13] > 2 or len(SM.variants(block(T, row(T, r - 1)[12]), True)) > 1:
-            raise ValueError(f'ligne {r} : liste absente ou a poses')
-    if not (row(T, B)[10] and row(T, B)[1] > 2 and row(T, B)[2] > 2 and row(T, B)[0] > 2): raise ValueError(f'ligne {B} sans maillage')
+            raise ValueError(f'row {r}: list missing or with poses')
+    if not (row(T, B)[10] and row(T, B)[1] > 2 and row(T, B)[2] > 2 and row(T, B)[0] > 2): raise ValueError(f'row {B} without a mesh')
     D = next((d for d in range(24, nrows(T)) if not row(T, d)[10] and all(row(T, d)[k] <= 2 for k in (0, 1, 2))
               and row(T, d - 1)[12] <= 2 and row(T, d - 1)[13] <= 2), None)
-    if D is None: raise ValueError('aucune place d accessoire libre')
+    if D is None: raise ValueError('no free accessory slot')
     read = {k: {x[5] for x in f(T)[4] if x[0] != B} for k, f in (('pos', pos_flow), ('col', colour_flow))}
     ir = ir_build(T); RB = ir[B]; RH = ir[host]; moved = 0
     for kind in KINDS:
         outs = [d for d in RB[kind]['own'] if d['id'] in read[kind] or _value(kind, d) in read[kind]]
-        if kind == 'pos' and any(d['g'] in (0, 1, 2) for d in outs): raise ValueError('sortie de B soudee')
+        if kind == 'pos' and any(d['g'] in (0, 1, 2) for d in outs): raise ValueError('output of B welded')
         RB[kind]['own'] = [d for d in RB[kind]['own'] if d not in outs]
         RH[kind]['own'] = RH[kind]['own'] + [dict(d) for d in outs]; moved += len(outs)
     ir[D] = dict(RB); ir[B] = dict(pos=None, col=None, raw=None, polys=None)
-    part = 1 if B <= 3 else 2                         # poitrine (lignes 1..3) ou bassin (4..6)
+    part = 1 if B <= 3 else 2                         # chest (rows 1..3) or pelvis (4..6)
     words = {(D, 2): ('bloc', row(T, B)[2]), (D, 10): row(T, B)[10], (D, 11): row(T, B)[11],
              **{(D, k): v for k, v in zip(range(3, 10), (0, 0, 0, part, 0, 0, 0))}}
     out = _assemble(T, ir, B, [], {}, words)
@@ -1690,48 +1686,47 @@ def move_row(T, B, host):
     return out
 
 def merge_extra_meshes(T):
-    """Fond les troisiemes maillages de la poitrine et du bassin (merge_rows) tant qu'une ligne 3 ou 5
-    porte un maillage sans place PS1. Les modeles sans ces lignes ne changent pas."""
+    """Merges the third meshes of the chest and the pelvis (merge_rows) while row 3 or 5 carries
+    a mesh with no PS1 slot. Models without these rows do not change."""
     MERGED.clear(); MOVED.clear()
     mesh = lambda t: row(T, t)[10] and row(T, t)[1] > 2
-    # (ligne perdue, second maillage qui garde sa place, essais : fusion (A, B) ou deplacement (B, hote))
-    for lost, second, tries in ((3, 2, (('fond', 2, 3), ('place', 3, 2), ('place', 3, 1))),
-                                (5, 6, (('fond', 5, 6), ('fond', 4, 5), ('place', 5, 4)))):
-        if not (mesh(lost) and mesh(second)): continue      # sans second maillage, 5 en prend la place
+    # (lost row, second mesh that keeps its slot, tries: merge (A, B) or move (B, host))
+    for lost, second, tries in ((3, 2, (('merge', 2, 3), ('place', 3, 2), ('place', 3, 1))),
+                                (5, 6, (('merge', 5, 6), ('merge', 4, 5), ('place', 5, 4)))):
+        if not (mesh(lost) and mesh(second)): continue      # without a second mesh, 5 takes its slot
         why = []
         for how, x, y in tries:
             try:
-                if how == 'fond': T2 = merge_rows(T, x, y); MERGED[y] = x
+                if how == 'merge': T2 = merge_rows(T, x, y); MERGED[y] = x
                 else: T2 = move_row(T, x, y)
             except (ValueError, StopIteration, KeyError) as e:
-                why.append(f'{how} {x} {y} : {e}'); continue
+                why.append(f'{how} {x} {y}: {e}'); continue
             T = T2; break
-        else: print(f'ligne {lost} sans place : ' + ' ; '.join(why))
+        else: print(f'row {lost} without a slot: ' + '; '.join(why))
     return T
 
 def convert(src, keep=(), double_sided=True):
-    """Essaie les placements candidats dans l'ordre ; le premier qui se convertit gagne. keep :
-    lignes TTT1 d'accessoires que la borne balance avec une borne (mode 1 de son solveur,
-    tools/ttt1/accessories.py keep_rows) ; quand il faut integrer une piece (plus de pieces que de
-    parties 18..21), une autre qu'elles l'est, et pas sur elles, si un placement se convertit (Heihachi
-    LK / RK : son pan droit, borne par la cuisse droite, suivait le pan gauche et entrait dans la
-    cuisse ; F32). Sans keep, les placements de toujours. Avec
-    EXACT_WELDS, les soudures a poids libres sont d'abord rendues exactes (exact_welds). Avec
-    HALF_WELDS, le placement est converti deux fois : a blanc (soudures perdues, COPIED), puis sur
-    le modele aux soudures moitie (half_welds) ; la conversion a blanc reste si la seconde echoue.
-    Plus de pieces que de places PS1 : certaines sont d'abord repliees (fold_accessories).
-    double_sided=False : aucune face double (double_sided) ; le loup d'Unknown, dont les lignes 3..10
-    sont le bassin et les cuisses d'un torse que le moteur dessine dans l'ordre de ses listes : ses
-    faces arriere passaient devant le ventre (B157)."""
+    """Tries the candidate placements in order; the first that converts wins. keep: TTT1
+    accessory rows that the arcade swings with a bound (mode 1 of its solver,
+    tools/ttt1/accessories.py keep_rows); when a piece must be baked (more pieces than parts
+    18..21), another one is, and not onto them, if a placement converts (Heihachi LK / RK: his
+    right panel, bounded by the right thigh, followed the left panel and went into the thigh;
+    F32). Without keep, the usual placements. With EXACT_WELDS, the free-weight welds are first
+    made exact (exact_welds). With HALF_WELDS, the placement is converted twice: dry run (lost
+    welds, COPIED), then on the model with half welds (half_welds); the dry-run conversion stays
+    if the second fails. More pieces than PS1 slots: some are folded first (fold_accessories).
+    double_sided=False: no double-sided face (double_sided); Unknown's wolf, whose rows 3..10 are
+    the pelvis and the thighs of a torso the engine draws in the order of its lists: its back
+    faces showed in front of the belly (B157)."""
     global KEEP, DOUBLE_ROWS
     DOUBLE_ROWS = LEG_ROWS if double_sided else ()
     errors = []; HALF_DONE.clear(); HALF_SKIPPED.clear(); KEEP = frozenset(keep)
     src = fold_accessories(merge_extra_meshes(src))
-    # Lectures perimees du tampon (stale_buffer_reads, B153). Trois passages, chacun seulement si les
-    # precedents ne donnent rien : 'clean', les placements qui n'en ont pas (le choix d'avant B153
-    # quand il en etait un : rien ne change pour eux) ; 'routed', ceux dont les valeurs perimees
-    # passent par le cache (route_stale ; Anna Poing / Pied, un seul placement possible) ; 'any', tous,
-    # tels quels, comme avant B153.
+    # Stale buffer reads (stale_buffer_reads, B153). Three passes, each only if the previous ones
+    # give nothing: 'clean', the placements without any (the pre-B153 choice when there was one:
+    # nothing changes for them); 'routed', those whose stale values go through the cache
+    # (route_stale; Anna Punch / Kick, a single possible placement); 'any', all of them, as is,
+    # as before B153.
     for mode in ('clean', 'routed', 'any'):
         for s2t, second, hosts in layouts(src):
             set_layout(s2t, second, hosts)
@@ -1744,22 +1739,22 @@ def convert(src, keep=(), double_sided=True):
                 except ValueError as e:
                     left = [str(e)]
                 if left:
-                    errors.append(f'{sorted(s2t.items())[21:]} : tampon perime {left[:4]}'); continue
-            elif mode == 'routed': continue                 # deja essaye au premier passage
-            def redo(skip, routed=bool(stale)):      # B176 : soudures du cache laissees 8/8
+                    errors.append(f'{sorted(s2t.items())[21:]}: stale buffer {left[:4]}'); continue
+            elif mode == 'routed': continue                 # already tried in the first pass
+            def redo(skip, routed=bool(stale)):      # B176: cache welds left at 8/8
                 T2 = exact_welds(src, TORDER, skip)
                 return route_stale(T2, stale_buffer_reads(T2)) if routed else T2
             out = _convert_placed(T, s2t, errors, redo if EXACT_WELDS else None)
             if out is not None: return out
-    raise ValueError('aucun placement ne se convertit :\n' + '\n'.join(errors))
+    raise ValueError('no placement converts:\n' + '\n'.join(errors))
 
 def _convert_placed(T, s2t, errors, redo=None):
-    """Conversion du placement courant (set_layout) ; None s'il ne se convertit pas. redo(skip) : le
-    modele refait sans les soudures du cache `skip` rendues exactes (B176)."""
+    """Conversion of the current placement (set_layout); None if it does not convert. redo(skip):
+    the model redone without the cache welds `skip` made exact (B176)."""
     try:
         out = convert_layout(T)
-        # Une soudure du cache rendue exacte que la conversion change en copie (valeur lue entiere au
-        # PS1 : Ganryu, son tablier) copierait le sommet mis a l'echelle : elle reste 8/8 (B176).
+        # A cache weld made exact that the conversion turns into a copy (value read whole on the
+        # PS1: Ganryu, his apron) would copy the scaled vertex: it stays 8/8 (B176).
         skip = set()
         while redo is not None:
             lost = ({(r, 1, j) for r, gi, j, _ in COPIED if gi == 1} | {(r, 1, j) for r, j in DROPPED}) & set(EXACT_CACHE)
@@ -1768,16 +1763,16 @@ def _convert_placed(T, s2t, errors, redo=None):
             EXACT_DONE.clear(); EXACT_CACHE.clear(); T = redo(frozenset(skip))
             out = convert_layout(T)
     except ValueError as e:
-        errors.append(f'{sorted(s2t.items())[21:]} : {e}'); return None
+        errors.append(f'{sorted(s2t.items())[21:]}: {e}'); return None
     if HALF_WELDS:
         dropped = len(DROPPED); T2 = half_welds(T, TORDER)
         if T2 is not T:
             try:
                 out2 = convert_layout(T2)
                 if len(DROPPED) <= dropped: return out2
-                e = 'cache plein, soudures de lissage retirees'
+                e = 'cache full, smoothing welds removed'
             except ValueError as err: e = err
-            print(f'soudures moitie abandonnees ({e})')
+            print(f'half welds abandoned ({e})')
             HALF_SKIPPED.extend(('conversion', r, w) for _, r, _, w in HALF_DONE)
             HALF_DONE.clear(); out = convert_layout(T)
     return out
@@ -1787,18 +1782,33 @@ REGULAR_POSES = 17        # TTT1's open -> fist progression; some characters hav
 
 
 def hand_steps(ents, n):
-    """Table des poses de main. Le moteur PS1 n'utilise que les indices 0..3 (ouverte,
-    deux demi-poses, poing ferme ; 4 et plus = poses speciales, la pose 0 chez Jin). TTT1
-    range 17 poses en progression reguliere ouvert -> poing : recopiees telles quelles,
-    l'indice 3 n'etait qu'a un quart de la fermeture et les mains restaient ouvertes.
-    Les quatre premiers indices prennent donc les poses 0, 1/3, 2/3 et 16 (0, 5, 11, 16) ;
-    les suivants la pose 0, comme les natifs. Les listes de sommets ne changent pas.
-    Baek, Lee et Ganryu ont une 18e pose, Armor King une 18e et une 19e : des poses a part
-    apres la progression, la derniere plus ouverte que la pose 0 (main a plat). Le poing
-    est donc la pose 16, pas la derniere."""
-    if n < 8: return ents
+    """Hand pose table. The PS1 engine only uses indices 0..3 (open, two half poses,
+    closed fist; 4 and above = special poses, pose 0 for Jin). TTT1 stores 17 poses in a
+    regular open -> fist progression: copied as is, index 3 was only a quarter of the way
+    to closed and the hands stayed open. The first four indices therefore take poses 0,
+    1/3, 2/3 and 16 (0, 5, 11, 16); the next ones pose 0, like the natives. The vertex
+    lists do not change. Baek, Lee and Ganryu have an 18th pose, Armor King an 18th and a
+    19th: separate poses after the progression, the last one more open than pose 0 (flat
+    hand). The fist is therefore pose 16, not the last one.
+    A long table is kept as it is: one already laid out as the engine reads it, entries 0..3 the four
+    levels, 4..9 the native special poses (the open hand of level 0), and from 10 on the poses a moveset
+    asks for by their index (a model built with one list per pose). No TTT1 table has
+    that shape: its entries 4..9 are steps of the closing, each its own list."""
+    if n < 8 or long_table(ents): return ents
     steps = [round(i * (min(n, REGULAR_POSES) - 1) / 3) for i in range(4)]
     return [ents[s] for s in steps] + [ents[0]] * (len(ents) - 4)
+
+
+def long_table(ents):
+    return len(ents) > 10 and all(x == ents[0] for x in ents[4:10]) and any(x != ents[0] for x in ents[10:])
+
+
+def hand_poses(e, n):
+    """The number of poses of the progression at the head of the table: up to the last entry that
+    differs from pose 0. TTT1 Jin: 17, as many as lists. A model that stores one list in two (9) keeps
+    the table of 17 poses: counting the lists would make the fist (index 3) the list of pose 8, half
+    closed."""
+    return max(n, 1 + max((k for k in range(len(e)) if e[k] != e[0]), default=0))
 
 
 def convert_layout(src):
@@ -1808,9 +1818,9 @@ def convert_layout(src):
     blocks = bytearray(); rows = {}; relocs = [16]
     def put(b):
         off = HDR + len(blocks); blocks.extend(pad4(b)); return off
-    # blocs de positions : une entree par ligne TTT1 porteuse (avec ses variantes)
+    # position blocks: one entry per TTT1 row that carries them (with its variants)
     pos_off = {}
-    for t in [rd - 1 for rd in TORDER]:                  # ordre de DESSIN : etat moitie / entier
+    for t in [rd - 1 for rd in TORDER]:                  # DRAW order: half / whole state
         w = row(T, t)
         if w[12] <= 2: continue
         if t + 1 not in times: continue
@@ -1820,20 +1830,20 @@ def convert_layout(src):
             vs = [bake(T, t + 1, a, HOSTROW.get(sb)) for a in vs]
         CUR_T[0] = times[t + 1]
         rd = t + 1; od = TORDER
-        prev_rd = natural_prev(rd)                          # la liste que ses emprunts designent
+        prev_rd = natural_prev(rd)                          # the list its borrows point to
         snap = (dict(HALF['c']), dict(HALF['s']))
         pos_off[t] = [put(convert_positions(a, rd, prev_rd, half=(dict(snap[0]), dict(snap[1])))) for a in vs]
-        convert_positions(vs[0], rd, prev_rd, track=True)       # etat moitie / entier apres la ligne
+        convert_positions(vs[0], rd, prev_rd, track=True)       # half / whole state after the row
     partners, t2s = weld_partners(T), {t: s for s, t in S2T.items()}
     for s in range(NROWS):
         t = S2T[s]; w = list(row(T, t)); new = [0] * 14
         new[3:12] = w[3:12]
-        if s >= 21 and w[6] >= 0: new[6] = ps1_part(T, w[6], S2T, SECOND)   # parent en parties PS1
-        if s >= 21 and t in head_extra_rows(T): new[3:10] = [0, 0, 0, 17, 0, 0, 0]  # os = la tete
+        if s >= 21 and w[6] >= 0: new[6] = ps1_part(T, w[6], S2T, SECOND)   # parent in PS1 parts
+        if s >= 21 and t in head_extra_rows(T): new[3:10] = [0, 0, 0, 17, 0, 0, 0]  # bone = the head
         if s in BAKED:
-            new[3:6] = [0, 0, 0]; new[7:10] = [0, 0, 0]   # os integre aux sommets
-            new[6] = next(q for q, r in SECOND.items() if r == s)   # partie hote (mot 6, lu par le runtime)
-        if w[0] > 2: new[0] = put(block(T, w[0]))          # normales : recopiees
+            new[3:6] = [0, 0, 0]; new[7:10] = [0, 0, 0]   # bone baked into the vertices
+            new[6] = next(q for q, r in SECOND.items() if r == s)   # host part (word 6, read by the runtime)
+        if w[0] > 2: new[0] = put(block(T, w[0]))          # normals: copied
         prims = double_sided(block(T, w[1]), leg_welds(T, t, s, WELDS.get(t, set()), partners, t2s)) \
             if s in DOUBLE_ROWS and w[1] > 2 else block(T, w[1]) if w[1] > 2 else b''
         if w[1] > 2: new[1] = put(remap_prims(prims, SLOTMAP.get(t, {})))
@@ -1842,11 +1852,11 @@ def convert_layout(src):
         src_t = (nxt - 1) if nxt is not None else t
         if src_t in pos_off: new[12] = pos_off[src_t][0]
         elif row(T, src_t)[12] == 2: new[12] = 2
-        tab = row(T, src_t)[13]                              # la table va avec les positions qu'elle choisit
-        if tab > 2 and src_t in pos_off:                     # table des poses (mains, ailes)
+        tab = row(T, src_t)[13]                              # the table goes with the positions it selects
+        if tab > 2 and src_t in pos_off:                     # pose table (hands, wings)
             e = struct.unpack_from(f'<{len(block(T, tab)) // 4}I', block(T, tab))
             olds = [x for x in SM.variants(block(T, row(T, src_t)[12]), True)]
-            # decalages TTT1 des variantes -> decalages convertis
+            # TTT1 offsets of the variants -> converted offsets
             p = row(T, src_t)[12]; starts = []
             for a in olds:
                 starts.append(p)
@@ -1856,7 +1866,7 @@ def convert_layout(src):
                 p += q
             remap = dict(zip(starts, pos_off[src_t]))
             ents = [remap.get(x, pos_off[src_t][0]) for x in e]
-            if s in HAND_ROWS: ents = hand_steps(ents, len(olds))     # not the wings
+            if s in HAND_ROWS: ents = hand_steps(ents, hand_poses(e, len(olds)))     # not the wings
             new[13] = put(b''.join(struct.pack('<I', x) for x in ents))
             relocs += [new[13] + 4 * i for i in range(len(e))]
         rows[s] = new
@@ -1867,13 +1877,16 @@ def convert_layout(src):
 
 if __name__ == '__main__':
     src = load(sys.argv[1])
-    if len(sys.argv) > 5:                                    # textures : rangement avant les UV
+    if len(sys.argv) > 5:                                    # textures: packing before the UVs
         tex = open(sys.argv[4], 'rb').read()
-        print('textures :', texpack.plan(tex, src))
+        # face images (x,y,w,h;...) the game copies onto the first: each one stays a whole image
+        faces = [tuple(int(v) for v in f.split(',')) for f in sys.argv[6].split(';')] if len(sys.argv) > 6 else []
+        print('textures:', texpack.plan(tex, src, faces))
+        if faces: print('face:', ';'.join('%d,%d' % p if p else 'removed' for p in (texpack.face_at(*f) for f in faces)))
     out, rel = convert(src)
     open(sys.argv[2], 'wb').write(out)
     if len(sys.argv) > 3: open(sys.argv[3], 'wb').write(struct.pack(f'<{len(rel)}I', *rel))
     if len(sys.argv) > 5:
         open(sys.argv[5], 'wb').write(texpack.repack(tex))
-        print('textures reagencees ->', sys.argv[5])
-    print(f'{sys.argv[1]} -> {sys.argv[2]} : {len(out)} o, {len(rel)} relocalisations, {HALF["moved"]} soudures devenues copies')
+        print('textures repacked ->', sys.argv[5])
+    print(f'{sys.argv[1]} -> {sys.argv[2]}: {len(out)} bytes, {len(rel)} relocations, {HALF["moved"]} welds turned into copies')

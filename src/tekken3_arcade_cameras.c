@@ -3,8 +3,8 @@
  * the arcade's routines and changed constants and a few choices; its
  * cameras come nearer and turn where the arcade's stages,
  * made for the arcade's cameras, have slits and empty cells (older frames on
- * screen: T3 never clears it). Measured in MAME and in the game (workspace
- * notes, B87 cams/REPORT.md; TIPS, B87):
+ * screen: T3 never clears it). Measured in MAME and in the game
+ * (B87):
  *
  *   winner's pose  the arcade always takes shot A (0x801A511C / 0x801A52A8),
  *                  never shot B; the PS1 alternates them. Shot A starts at
@@ -18,13 +18,13 @@
  *                  from 2 x z * 8.2475 to z * 8.2475 (PS1: 0x2B1A to 0x113D).
  *
  * The view of the loser (YOU LOSE, CONTINUE?, GAME OVER; 0x8006875C /
- * 0x8006895C) stays the PS1's on every stage (B110, GH#156, the user's
+ * 0x8006895C) stays the PS1's on every stage (B110, GH#156, design
  * choice of 2026-10-25): the arcade's, its fixed view z * 8000 / 955 up
  * instead of 0x1EAD, came nearer on the T3 arcade stages only.
  *
  * z, the arcade's zoom of the stage (H, 0x8017AB04: 550 to 800 on a screen
  * 512 wide), becomes the PS1's 500 on its 368: 500 x 512 / 368, the same
- * framing with the PS1's perspective (the user's choice, 2026-10-23). The
+ * framing with the PS1's perspective (design choice, 2026-10-23). The
  * game's own draws stay as the PS1 makes them, the same count and order
  * (rand, ai_rand_range, lcg_seed): the arcade's values are taken from them,
  * and shot B's three further steps of lcg_seed are made when shot A takes its
@@ -35,8 +35,8 @@
 #include "tekken3_arcade_cameras.h"
 #include "mod_plugins.h"
 #include "tekken3_arcade_stages.h"
+#include "tekken3_game.h"
 
-#define SCREEN    0x800AE204u    /* 8: a fight */
 #define LCG_SEED  0x800A912Cu
 #define REPLAY    0x800A04C8u    /* s32 distance, u8 side +4, active +5, restart +6, spare +7, s16 yaw +8, angle +0xE, target +0x10 */
 #define REPLAY_ARCADE 0xA7u      /* +7: this replay's angles are the arcade's, at a quarter scale */
@@ -54,7 +54,7 @@ static uint32_t s_cap[ARCCAP_COUNT];
 static unsigned s_cap_mask;
 
 static int stage(void) {
-    if ((int16_t)psx_mod_read_half(SCREEN) != 8) return -1;
+    if ((int16_t)psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_FIGHT) return -1;
     int st = tekken3_arcade_stages_t3_stage();
     return st >= 0 && st < 13 ? st : -1;
 }

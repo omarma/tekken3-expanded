@@ -1,9 +1,9 @@
-"""Textures : espace VRAM virtuel (TTT1 : TIM concatenes ; PS1 : capture VRAM),
-et rendu d'une page 256x256 pour un materiau (page<<16 | clut)."""
+"""Textures: virtual VRAM space (TTT1: concatenated TIMs; PS1: VRAM dump),
+and rendering of a 256x256 page for a material (page<<16 | clut)."""
 import struct
 from PIL import Image
 W,H=1024,512
-PAL_Y=448   # TTT1 : palettes rangees a part, sinon les pixels poses en (0,0) les ecrasent
+PAL_Y=448   # TTT1: palettes stored apart, otherwise the pixels placed at (0,0) overwrite them
 def vram_from_tims(t,pal_y=PAL_Y):
     v=[[0]*W for _ in range(H)]; p=0
     while p+8<=len(t):
@@ -36,8 +36,8 @@ def page_image(v,page,clut,pal_y=0):
             pix[u,y]=rgba(v[cy][(cx+i)%W])
     return im
 def vram_from_costume_record(b, start=48):
-    """TIM d'un enregistrement costume PS1 (141, 145...) poses comme le jeu :
-    pixels repliés dans la bande x=384.., palettes a y=504+."""
+    """TIMs of a PS1 costume record (141, 145...) placed as the game does:
+    pixels folded into the x=384.. band, palettes at y=504+."""
     v=[[0]*W for _ in range(H)]; p=start; n=0
     while p+8<=len(b):
         mg,fl=struct.unpack_from('<II',b,p)

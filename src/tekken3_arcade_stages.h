@@ -1,6 +1,6 @@
 /* The stage engine (src/tekken3_arcade_stages.c): Tekken 3 arcade's stages
  * and Tekken Tag Tournament arcade's, drawn in place of the PS1 stage.
- * Entries for the cinematics (TTT Stages S3, TIPS.md section 112), on the
+ * Entries for the cinematics (TTT Stages S3), on the
  * emulation thread (a cinematic's per-frame code, a function hook). */
 #ifndef TEKKEN3_ARCADE_STAGES_H
 #define TEKKEN3_ARCADE_STAGES_H
@@ -30,6 +30,9 @@ int tekken3_stage_high_vram_used(int x, int y, int w, int h);
  * puts them back before it draws again (the pack is not loaded again for
  * the same arena). */
 void tekken3_stage_high_vram_disturbed(void);
+/* The stage frames drawn so far, and the folder of the Tekken 3 arcade pack. */
+unsigned tekken3_stage_draws(void);
+const char *tekken3_arcade_stages_dir(void);
 
 /* Stage 4's storm: a lightning flash of `type` 0..5 (0-2 lit clouds, 3-5 a
  * visible bolt; 4 runs into 5) starting at this frame (the stage's next

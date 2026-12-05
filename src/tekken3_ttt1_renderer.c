@@ -1,4 +1,7 @@
 #include "psx_runtime.h"
+#include "tekken3_game.h"
+#include "tekken3_ttt1_combat.h"
+#include "tekken3_ttt1_mod.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -8,20 +11,21 @@
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_ttt1_ps2_laser.h"
 #include "tekken3_ttt1_ps2_weapons.h"
+#include "tekken3_cine.h"
+#include "tekken3_cine_props.h"
 
 extern void __real_func_80036CAC(CPUState *cpu);
-extern void tekken3_cine_near_begin(uint32_t packets);
 
-/* Sonde TEKKEN3_NATIVE_PROBE=<fichier>, chemin NATIF uniquement.
+/* Probe TEKKEN3_NATIVE_PROBE=<file>, NATIVE path only.
  *
- * Pour chaque appel au transformeur de sommets natif pendant un combat, on
- * enregistre les arguments, les registres GTE a l'entree (la matrice que le
- * moteur projette reellement) et, au retour, le scratchpad entier et les deux
- * caches permanents. C'est la verite de terrain sur la numerotation des
- * emplacements de sommets, que la lecture statique n'a pas su etablir.
+ * For each call to the native vertex transformer during a fight, it records
+ * the arguments, the GTE registers on entry (the matrix the engine really
+ * projects with) and, on return, the whole scratchpad and the two permanent
+ * caches. This is the ground truth on how the vertex slots are numbered,
+ * which reading the code statically could not establish.
  *
- * On enregistre NATIVE_PROBE_CALLS appels consecutifs par combinaison de
- * modeles chargee (J1, J2), une fois le combat installe, puis on se tait. */
+ * It records NATIVE_PROBE_CALLS consecutive calls per pair of loaded models
+ * (P1, P2), once the fight is set up, then stays silent. */
 #define NATIVE_PROBE_CALLS 400u
 static FILE *native_probe;
 static void native_probe_record(CPUState *cpu, const uint32_t in[4],
@@ -34,14 +38,15 @@ static void native_probe_record(CPUState *cpu, const uint32_t in[4],
         state=path && *path && (native_probe=fopen(path,"wb"))!=NULL;
     }
     if(!state) return;
-    if(psx_mod_read_word(0x800ae204u)!=8) { seen=0; return; }
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { seen=0; return; }
     uint32_t m1=psx_mod_read_word(0x8009bd28u), m2=psx_mod_read_word(0x8009bd2cu);
     if(!m1 || !m2) return;
     uint32_t k=psx_mod_read_word(m1+80)-m1+(psx_mod_read_word(m2+80)-m2)*65536u;
     for(unsigned i=0;i<ndone;i++) if(done_keys[i]==k) return;
     if(k!=key) { key=k; seen=0; }
-    if(++seen<600) return;                       /* laisser le combat demarrer */
-    /* PROB : chemin natif ; PROG : renderer arcade de l'invite (TTT1). */
+    static unsigned skip; if(!skip){const char *e=getenv("TEKKEN3_NATIVE_PROBE_SKIP");skip=e&&*e?(unsigned)atoi(e):600;}
+    if(++seen<skip) return;                      /* let the fight start */
+    /* PROB: native path; PROG: the guest's arcade renderer (TTT1). */
     uint32_t hdr[8]={guest?0x474F5250u:0x424F5250u, seen, m1, m2, in[0], in[1], in[2], in[3]};
     fwrite(hdr,4,8,native_probe);
     fwrite(gte_ctrl,4,32,native_probe);
@@ -53,16 +58,16 @@ static void native_probe_record(CPUState *cpu, const uint32_t in[4],
     fwrite(buf,4,256,native_probe);
     for(unsigned i=0;i<256;i++) buf[i]=psx_mod_read_word(0x8009CD4Cu+i*4);
     fwrite(buf,4,256,native_probe);
-    /* Zone de travail du renderer arcade (cache de sommets a 8009D550). */
+    /* The arcade renderer's work area (vertex cache at 8009D550). */
     for(unsigned b=0;b<4;b++) {
         for(unsigned i=0;i<256;i++) buf[i]=psx_mod_read_word(0x8009D000u+b*1024+i*4);
         fwrite(buf,4,256,native_probe);
     }
-    if(seen>=600+NATIVE_PROBE_CALLS) {
+    if(seen>=skip+NATIVE_PROBE_CALLS) {
         fflush(native_probe);
-        /* Instantane RAM + VRAM du meme combat, a cote du fichier de sonde :
-         * les textures du costume y sont posees exactement comme le jeu les
-         * utilise, ce que les TIM du disque ne donnent pas directement. */
+        /* A RAM + VRAM snapshot of the same fight, next to the probe file:
+         * the costume's textures sit there exactly as the game uses them,
+         * which the disc's TIMs do not give directly. */
         {
             char path[1024];
             snprintf(path,sizeof path,"%s.%u.ram",getenv("TEKKEN3_NATIVE_PROBE"),ndone);
@@ -73,20 +78,19 @@ static void native_probe_record(CPUState *cpu, const uint32_t in[4],
             if(f) { for(int y=0;y<512;y++) for(int x=0;x<1024;x++){uint16_t p=gpu_vram_peek(x,y);fwrite(&p,2,1,f);} fclose(f); }
         }
         if(ndone<8) done_keys[ndone++]=k;
-        fprintf(stderr,"native probe: %u appels enregistres pour J1=%08X J2=%08X\n",
+        fprintf(stderr,"native probe: %u calls recorded for P1=%08X P2=%08X\n",
                 NATIVE_PROBE_CALLS,m1,m2);
     }
     (void)cpu;
 }
 
 
-/* Rayon laser visible (Devil / Angel). Le jeu TTT1 le dessine par son propre
- * systeme d'effets ; ici, juste apres la tete de l'invite (ligne 19), le rayon
- * calcule par le combat (tekken3_laser_beam) est ramene dans le repere de la
- * tete, projete avec l'etat GTE de la tete (meme camera que le modele), puis
- * emis en paquet GPU : mode additif, halo large puis coeur fin, en degrade,
- * chaine au premier plan de la table d'ordre (double tampon comme le jeu). */
-extern int tekken3_laser_beam(unsigned p,int32_t v[6],int *fade);
+/* The visible laser beam (Devil / Angel). TTT1 draws it with its own effect
+ * system; here, right after the guest's head (row 19), the beam computed by
+ * the fight (tekken3_laser_beam) is brought into the head's frame, projected
+ * with the head's GTE state (the same camera as the model), then emitted as a
+ * GPU packet: additive mode, a wide halo then a thin core, as a gradient,
+ * linked at the front of the ordering table (double-buffered as the game). */
 static void project_beam(const uint32_t *ctrl,uint32_t actor,const int32_t w[3],double out[3]) {
     uint32_t bone=actor+0x8f4+2*68;
     double m[9],d[3],l[3],c[3];
@@ -99,21 +103,21 @@ static void project_beam(const uint32_t *ctrl,uint32_t actor,const int32_t w[3],
     double h=(double)(ctrl[26]&0xffff),z=c[2]<1?1:c[2];
     out[0]=(int32_t)ctrl[24]/65536.0+h*c[0]/z; out[1]=(int32_t)ctrl[25]/65536.0+h*c[1]/z; out[2]=c[2];
 }
-/* Etincelles au sol. L'arcade (801171B8) en lance une toutes les 8 images
- * ou la pointe du rayon touche le sol (80118128, un peu sous la pointe) ;
- * ici, un eclat additif de six trainees qui s'ecartent et s'eteignent en
- * 8 images, avance a chaque image du jeu (compteur d'images de l'acteur). */
+/* Sparks on the floor. The arcade (801171B8) starts one every 8 frames
+ * where the beam's tip touches the floor (80118128, a little under the tip);
+ * here, an additive burst of six trails that spread and fade out over
+ * 8 frames, advanced on each game frame (the actor's frame counter). */
 #define SPARKS 4
 #define SPARK_LIFE 8
-/* Nees eteintes : a zero, quatre etincelles "vivantes" en (0,0,0), entre
- * les deux combattants, au premier combat apres le demarrage (issue #86) ;
- * elles ne vieillissent qu'avec l'image de l'acteur, que le moteur de
- * cinematiques tient : une etoile en bas de l'ecran toute la scene, et des
- * traits a travers l'ecran quand la camera passait pres de l'origine. */
+/* Born dead: at zero, four "living" sparks at (0,0,0), between the two
+ * fighters, in the first fight after start-up (issue #86); they only age
+ * with the actor's frame, which the cinematic engine holds: a star at the
+ * bottom of the screen for the whole scene, and streaks across the screen
+ * when the camera passed near the origin. */
 static struct { int32_t x,y,z; int age; unsigned turn; } sparks[2][SPARKS]={[0 ... 1]={[0 ... SPARKS-1]={.age=SPARK_LIFE}}};
 static void tick_sparks(unsigned p,const int32_t *tip) {
     static int last[2]={-1,-1}; static unsigned floor_frames[2];
-    uint32_t actor=0x800a9228+p*0x188c;
+    uint32_t actor=tekken3_actor(p);
     int frame=(int)psx_mod_read_half(actor+0x58);
     if(frame==last[p]) return;
     last[p]=frame;
@@ -132,9 +136,9 @@ static void draw_sparks(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     enum { BYTES=4+4+SPARKS*6*32 };
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(BYTES,16); buf[1]=psx_mod_alloc_gpu_dma_memory(BYTES,16); }
     if(!buf[0] || !buf[1]) return;
-    uint32_t actor=0x800a9228+p*0x188c;
+    uint32_t actor=tekken3_actor(p);
     uint32_t pkt=buf[(ot>>12)&1],o=pkt+4;
-    psx_mod_write_word(o,0xE1000000u|(1u<<5)|(1u<<9)|(1u<<10)); o+=4;     /* additif */
+    psx_mod_write_word(o,0xE1000000u|(1u<<5)|(1u<<9)|(1u<<10)); o+=4;     /* additive */
     int any=0;
     #define XY(x,y) ((((uint32_t)(int32_t)(y))&0xffff)<<16|(((uint32_t)(int32_t)(x))&0xffff))
     for(unsigned i=0;i<SPARKS;i++) {
@@ -168,17 +172,16 @@ static void draw_sparks(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     psx_mod_write_word(pkt,(psx_mod_read_word(slot)&0xffffffu)|(words<<24));
     psx_mod_write_word(slot,pkt&0xffffffu);
 }
-/* The PS2's beam (TTT PS2, measured on PCSX2, TIPS.md section 164): the orb
+/* The PS2's beam (TTT PS2, measured on PCSX2): the orb
  * at the start, image t on the t-th frame of the active window (t = 0..14),
  * a square of 900 units facing the camera, not faded; then the beam cut into
  * N = floor(length / 500) equal segments (none under 500), each a whole
  * 64 x 32 image, U from the tip (0) to the start (1): from the tip, B[c],
  * then A[c - 2] and A[c] in turn (A[c + 1] for the ninth), c = (t + 3) mod 7
  * (the PS2's frame counter, B6 on t = 3). Each quad faces the camera, centred
- * w / 6 under the beam. Kept from the arcade's: the width (50 + 100 f, the
- * user's choice) and the fade on the vertex colour (0x80 x f). All additive,
+ * w / 6 under the beam. Kept from the arcade's: the width (50 + 100 f, a
+ * design choice) and the fade on the vertex colour (0x80 x f). All additive,
  * in one packet, the orb first. Returns 0 to draw the arcade's beam. */
-extern int tekken3_laser_age(unsigned p,int32_t s[3]);
 static int draw_ps2_laser(const uint32_t *ctrl,uint32_t ot,unsigned p,const int32_t *v,int fade) {
     const Tekken3Ps2LaserImage *img;
     uint32_t pkt;
@@ -186,7 +189,7 @@ static int draw_ps2_laser(const uint32_t *ctrl,uint32_t ot,unsigned p,const int3
     if(!tekken3_ps2_effects_on()) return 0;                 /* off or no pack: nothing called */
     int age=tekken3_laser_age(p,s);
     if(age<0 || !tekken3_ps2_laser_frame(p,(ot>>12)&1,&img,&pkt)) return 0;
-    uint32_t actor=0x800a9228+p*0x188c,o=pkt+4;
+    uint32_t actor=tekken3_actor(p),o=pkt+4;
     double h=(double)(ctrl[26]&0xffff);
     enum { MOST=(TEKKEN3_PS2_LASER_PACKET_BYTES-4)/36-1 };              /* segments after the orb */
     #define XY(x,y) ((((uint32_t)(int32_t)lround(y))&0xffff)<<16|(((uint32_t)(int32_t)lround(x))&0xffff))
@@ -234,7 +237,81 @@ static int draw_ps2_laser(const uint32_t *ctrl,uint32_t ot,unsigned p,const int3
     #undef QUAD
     #undef XY
     if(o==pkt+4) return 1;
-    uint32_t words=(o-pkt-4)/4, slot=ot+4;                                  /* pres de l'avant */
+    uint32_t words=(o-pkt-4)/4, slot=ot+4;                                  /* near the front */
+    psx_mod_write_word(pkt,(psx_mod_read_word(slot)&0xffffffu)|(words<<24));
+    psx_mod_write_word(slot,pkt&0xffffffu);
+    return 1;
+}
+/* A DR character's own laser (tekken3_dr_laser_frame), as DR draws Devil
+ * Jin's 1+2 (GE dumps of 2026-10-29): the star, one of 28 images a frame,
+ * square on the beam's start, 1200 units wide: beside the head as DR's (its
+ * glow is about 1.5 heads; filmed against DR at 720, 1200 and 1440; TEKKEN3_DR_LASER_STAR
+ * for the bench, half the side); DR shows it 8
+ * frames before the beam, so the beam's first frame takes star 8. The ribbon:
+ * equal segments of about 485 units (DR: one each 512 of its units, 2 to 17
+ * as the beam grows), each one whole 32 x 16 image, the same image for the
+ * whole beam, the next one each frame (the first frame takes image 1), a
+ * width in the world, thinner to the tip as DR's, no drop under the line.
+ * DR's is 11 pixels of 272 at the head, but the PSP's filtering spreads its
+ * two bright rows of 16: WIDTH gives ours the same look beside the head
+ * (TEKKEN3_DR_LASER_WIDTH for the bench). Vertex colour 0x80 on the star, 0x80 x the fade on
+ * the ribbon; additive, one packet, the star first. 0: not a DR laser. */
+static int draw_dr_laser(const uint32_t *ctrl,uint32_t ot,unsigned p,const int32_t *v,int fade) {
+    const Tekken3Ps2LaserImage *img;
+    uint32_t pkt;
+    int32_t s[3];
+    int age=tekken3_laser_age(p,s);
+    if(age<0 || !tekken3_dr_laser_frame(p,(ot>>12)&1,&img,&pkt)) return 0;
+    enum { LEAD=8, STAR=600, SEGMENT=485, WIDTH=330, MOST=(TEKKEN3_PS2_LASER_PACKET_BYTES-4)/36-1 };
+    uint32_t actor=tekken3_actor(p),o=pkt+4;
+    double h=(double)(ctrl[26]&0xffff);
+    #define XY(x,y) ((((uint32_t)(int32_t)lround(y))&0xffff)<<16|(((uint32_t)(int32_t)lround(x))&0xffff))
+    #define QUAD(color,m,w,hgt,x0,y0,x1,y1,x2,y2,x3,y3) do { \
+        psx_mod_write_word(o,0x2E000000u|(color)); \
+        psx_mod_write_word(o+4,XY(x0,y0)); psx_mod_write_word(o+8,(uint32_t)(m).clut<<16|(uint32_t)(m).v<<8|(m).u); \
+        psx_mod_write_word(o+12,XY(x1,y1)); psx_mod_write_word(o+16,(uint32_t)(m).tpage<<16|(uint32_t)(m).v<<8|((m).u+(w))); \
+        psx_mod_write_word(o+20,XY(x2,y2)); psx_mod_write_word(o+24,(uint32_t)((m).v+(hgt))<<8|(m).u); \
+        psx_mod_write_word(o+28,XY(x3,y3)); psx_mod_write_word(o+32,(uint32_t)((m).v+(hgt))<<8|((m).u+(w))); \
+        o+=36; } while(0)
+    if(age+LEAD<TEKKEN3_DR_LASER_STARS) {
+        static double half=-1;
+        if(half<0) { const char *e=getenv("TEKKEN3_DR_LASER_STAR"); half=e && atof(e)>0?atof(e):STAR; }
+        double c[3];
+        project_beam(ctrl,actor,s,c);
+        if(c[2]>0) {
+            double r=half*h/c[2];
+            QUAD(0x808080u,img[age+LEAD],31,31,c[0]-r,c[1]-r,c[0]+r,c[1]-r,c[0]-r,c[1]+r,c[0]+r,c[1]+r);
+        }
+    }
+    if(v) {
+        static double width=-1;
+        if(width<0) { const char *e=getenv("TEKKEN3_DR_LASER_WIDTH"); width=e && atof(e)>0?atof(e):WIDTH; }
+        unsigned g=(unsigned)(0x80*(fade/4096.0));
+        uint32_t color=g<<16|g<<8|g;
+        const Tekken3Ps2LaserImage *m=&img[TEKKEN3_DR_LASER_RIBBON+(age+1)%8];
+        double dx=v[3]-v[0],dy=v[4]-v[1],dz=v[5]-v[2],length=sqrt(dx*dx+dy*dy+dz*dz);
+        int n=(int)(length/SEGMENT);
+        if(n<1) n=1;
+        if(n>MOST) n=MOST;
+        for(int i=0;i<n;i++) {                                    /* i from the start */
+            int32_t a3[3],b3[3];
+            for(unsigned k=0;k<3;k++) {
+                a3[k]=(int32_t)(v[k]+(v[3+k]-v[k])*i/(double)n);
+                b3[k]=(int32_t)(v[k]+(v[3+k]-v[k])*(i+1)/(double)n);
+            }
+            double a[3],b[3];
+            project_beam(ctrl,actor,a3,a); project_beam(ctrl,actor,b3,b);
+            if(a[2]<=0 || b[2]<=0) continue;
+            double ex=b[0]-a[0],ey=b[1]-a[1],len=sqrt(ex*ex+ey*ey);
+            if(len<1) continue;
+            double px=-ey/len,py=ex/len,wa=0.5*width*h/a[2],wb=0.5*width*h/b[2];
+            QUAD(color,*m,31,15,a[0]-px*wa,a[1]-py*wa,b[0]-px*wb,b[1]-py*wb,a[0]+px*wa,a[1]+py*wa,b[0]+px*wb,b[1]+py*wb);
+        }
+    }
+    #undef QUAD
+    #undef XY
+    if(o==pkt+4) return 1;
+    uint32_t words=(o-pkt-4)/4, slot=ot+4;
     psx_mod_write_word(pkt,(psx_mod_read_word(slot)&0xffffffu)|(words<<24));
     psx_mod_write_word(slot,pkt&0xffffffu);
     return 1;
@@ -244,15 +321,16 @@ static void draw_laser_beam(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     int fade=0,beam=tekken3_laser_beam(p,v,&fade);
     tick_sparks(p,beam && v[4]==0?v+3:NULL);
     draw_sparks(ctrl,ot,p);
+    if(draw_dr_laser(ctrl,ot,p,beam?v:NULL,fade)) return;
     if(draw_ps2_laser(ctrl,ot,p,beam?v:NULL,fade)) return;
     if(!beam) return;
-    /* Un paquet par joueur et par tampon : les deux rayons peuvent partir
-     * dans la meme image. */
+    /* One packet per player and per buffer: both beams can start in the
+     * same frame. */
     static uint32_t bufs[2][2];
     uint32_t *buf=bufs[p];
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(128,16); buf[1]=psx_mod_alloc_gpu_dma_memory(128,16); }
     if(!buf[0] || !buf[1]) return;
-    uint32_t actor=0x800a9228+p*0x188c;
+    uint32_t actor=tekken3_actor(p);
     double a[3],b[3];
     project_beam(ctrl,actor,v,a); project_beam(ctrl,actor,v+3,b);
     if(a[2]<=0 || b[2]<=0) return;
@@ -261,18 +339,18 @@ static void draw_laser_beam(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     double px=-dy/len,py=dx/len;
     uint32_t pkt=buf[(ot>>12)&1],o=pkt+4;
     #define XY(x,y) ((((uint32_t)(int32_t)(y))&0xffff)<<16|(((uint32_t)(int32_t)(x))&0xffff))
-    psx_mod_write_word(o,0xE1000000u|(1u<<5)|(1u<<9)|(1u<<10)); o+=4;     /* additif */
-    /* Le sprite de l'arcade (80124A8C / 80124BDC) : un quad texture additif, bande de
-     * 16 texels (1 3 5 ... 15 15 ... 3 1) dont la palette est un gris lineaire (8 a 131 ;
-     * modulation /128), teinte par la couleur du polygone (255, 255, 0) x fondu / 4096.
-     * Largeur : 50 + 100 f unites du monde, divisee par la profondeur. Deux quads
-     * degrades (bord -> centre -> bord) tiennent lieu de la bande. */
+    psx_mod_write_word(o,0xE1000000u|(1u<<5)|(1u<<9)|(1u<<10)); o+=4;     /* additive */
+    /* The arcade's sprite (80124A8C / 80124BDC): an additive textured quad, a band of
+     * 16 texels (1 3 5 ... 15 15 ... 3 1) whose palette is a linear grey (8 to 131;
+     * modulation /128), tinted by the polygon's colour (255, 255, 0) x fade / 4096.
+     * Width: 50 + 100 f world units, divided by the depth. Two gradient quads
+     * (edge -> centre -> edge) stand in for the band. */
     double f=fade/4096.0,world=50+100*f,h=(double)(ctrl[26]&0xffff);
     double wa=0.5*world*h/a[2],wb=0.5*world*h/b[2];
     unsigned edge=(unsigned)(255*f*16/128),mid=(unsigned)(255*f*131/128);
     if(edge>255)edge=255;
     if(mid>255)mid=255;
-    uint32_t ce=edge<<8|edge,cm=mid<<8|mid;                                /* BGR : bleu 0 */
+    uint32_t ce=edge<<8|edge,cm=mid<<8|mid;                                /* BGR: blue 0 */
     for(int side=-1;side<=1;side+=2) {
         psx_mod_write_word(o,0x3A000000u|ce);  psx_mod_write_word(o+4,XY(a[0]+side*px*wa,a[1]+side*py*wa));
         psx_mod_write_word(o+8,ce);            psx_mod_write_word(o+12,XY(b[0]+side*px*wb,b[1]+side*py*wb));
@@ -281,31 +359,29 @@ static void draw_laser_beam(const uint32_t *ctrl,uint32_t ot,unsigned p) {
         o+=32;
     }
     #undef XY
-    uint32_t words=(o-pkt-4)/4, slot=ot+4;                                  /* pres de l'avant */
+    uint32_t words=(o-pkt-4)/4, slot=ot+4;                                  /* near the front */
     psx_mod_write_word(pkt,(psx_mod_read_word(slot)&0xffffffu)|(words<<24));
     psx_mod_write_word(slot,pkt&0xffffffu);
 }
 
-/* Lame lumineuse d'Unknown sur les movesets de Yoshimitsu et de Kunimitsu.
- * TTT1 (0x80103064, corps 0x21 seulement) la dessine par son systeme de
- * trainees : quatre points dans le repere d'un noeud de main (garde x3 puis
- * pointe), projetes, puis des quads additifs de part et d'autre de la ligne
- * garde -> pointe, largeur ecran 1200 / z, couleur 0xC04040 sur une texture en
- * degrade (clair au centre, noir au bord). La pointe pousse de 0x20 par image
- * jusqu'a 0x100 (compteur 0x80243610 + 2 * joueur).
- *   Yoshimitsu (moveset 4) : noeud 5 (+0xD98, ligne TTT1 20 -> os T3 10),
- *     garde (60, -30, 70), pointe z = 20 + compteur * 950 / 256 ;
- *   Kunimitsu (moveset 26) : noeud 3 (+0xC58, ligne TTT1 16 -> os T3 6),
- *     garde (60, 30, -80), pointe z = -20 - compteur * 490 / 256.
- * Les lignes TTT1 passent aux os T3 comme le modele (convert.py : S2T, P2R,
- * PART_BONE), dont les reperes d'os sont ceux de TTT1. */
-/* Poignee de la lame (TTT1 0x801042B0, tools/ttt1/hilt.py) : 16 points dans le
- * repere de la main, 14 quads textures opaques (0x2C) de la planche d'Unknown,
- * faces arriere ecartees comme l'arcade, chacun a l'entree (z0 + z3) / 2 de la
- * table d'ordre avec z = SZ >> 5, la regle du renderer natif (0x8003739C) : la
- * poignee se range avec la main qui la tient. */
-extern int tekken3_ttt1_hilt(unsigned player,unsigned moveset,unsigned *bone,const int16_t (**points)[3],
-                             const unsigned char (**corners)[4],uint32_t words[][4]);
+/* Unknown's energy blade on Yoshimitsu's and Kunimitsu's movesets.
+ * TTT1 (0x80103064, body 0x21 only) draws it with its trail system: four
+ * points in the frame of a hand node (hilt x3 then tip), projected, then
+ * additive quads on either side of the hilt -> tip line, screen width
+ * 1200 / z, colour 0xC04040 on a gradient texture (bright in the middle,
+ * black at the edge). The tip grows by 0x20 per frame up to 0x100 (counter
+ * 0x80243610 + 2 * player).
+ *   Yoshimitsu (moveset 4): node 5 (+0xD98, TTT1 row 20 -> T3 bone 10),
+ *     hilt (60, -30, 70), tip z = 20 + counter * 950 / 256;
+ *   Kunimitsu (moveset 26): node 3 (+0xC58, TTT1 row 16 -> T3 bone 6),
+ *     hilt (60, 30, -80), tip z = -20 - counter * 490 / 256.
+ * The TTT1 rows map to T3 bones as the model's do (convert.py: S2T, P2R,
+ * PART_BONE), whose bone frames are TTT1's. */
+/* The blade's hilt (TTT1 0x801042B0, tools/ttt1/hilt.py): 16 points in the
+ * hand's frame, 14 opaque textured quads (0x2C) from Unknown's sheet, back
+ * faces culled as in the arcade, each at entry (z0 + z3) / 2 of the ordering
+ * table with z = SZ >> 5, the native renderer's rule (0x8003739C): the hilt
+ * sorts with the hand that holds it. */
 enum { HILT_QUADS=14, HILT_POINTS=16, STICK_QUADS=18, STICK_POINTS=20, MESH_POINTS=96,
        TAIL_SEGMENTS=4, TAIL_QUADS=80 };
 /* Points in a frame (rotation rows r, origin t, world units), opaque textured quads: the hilt,
@@ -342,7 +418,7 @@ static void draw_quad_mesh_at(const uint32_t *ctrl,uint32_t ot,unsigned p,const 
     const unsigned size=normal?52:40;
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(quads*size,16); buf[1]=psx_mod_alloc_gpu_dma_memory(quads*size,16); }
     if(!buf[0] || !buf[1] || points>MESH_POINTS) return;
-    uint32_t actor=0x800a9228+p*0x188c;
+    uint32_t actor=tekken3_actor(p);
     double s[MESH_POINTS][3]; uint32_t lit[MESH_POINTS];
     for(unsigned k=0;k<points;k++) {
         const int16_t *l=point[k]; int32_t w[3];
@@ -382,7 +458,7 @@ static void draw_quad_mesh_at(const uint32_t *ctrl,uint32_t ot,unsigned p,const 
 static void draw_quad_mesh(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned bone,const int16_t (*point)[3],
                            unsigned points,const unsigned char (*corner)[4],uint32_t (*words)[4],unsigned quads,
                            uint32_t *buf) {
-    uint32_t m=0x800a9228+p*0x188c+0x8f4+bone*68;
+    uint32_t m=tekken3_actor(p)+TEKKEN3_ACTOR_BONES+bone*TEKKEN3_BONE_SIZE;
     double r[9]; int32_t t[3];
     for(unsigned i=0;i<9;i++) r[i]=(int16_t)psx_mod_read_half(m+i*2)/4096.0;
     for(unsigned i=0;i<3;i++) t[i]=(int32_t)psx_mod_read_word(m+0x14+i*4);
@@ -391,10 +467,6 @@ static void draw_quad_mesh(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned 
 /* Tetsujin's and Kinjin's tail on Roger's and Alex's moves (tools/ttt1/tail.py): the mod moves the
  * chain (one step per new frame: the order table's buffer alternates) and gives each segment's
  * frame; drawn after the head like the weapons. */
-extern int tekken3_ttt1_tail(unsigned player,unsigned parity);
-extern int tekken3_ttt1_tail_segment(unsigned player,unsigned s,double r[9],int32_t at[3],unsigned *count,
-                                     const int16_t (**points)[3],const unsigned char (**corners)[4],uint32_t words[][4],
-                                     const int16_t (**normals)[3]);
 static void draw_tail(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     int n=tekken3_ttt1_tail(p,(ot>>12)&1);
     static uint32_t bufs[2][TAIL_SEGMENTS][2];
@@ -419,10 +491,8 @@ static void draw_hilt(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned moves
 }
 /* Body 15's weapon, on its TTT1 model (tools/ttt1/stick.py): Mokujin's wooden sword on Yoshimitsu's
  * moves (F32 E5), Tetsujin's and Kinjin's sword and dagger on Yoshimitsu's and Kunimitsu's (B177).
- * TTT1 0x80193BC4 / 0x80193E3C as fighter_quad_strip_f0004_draw_maybe draws the sword, 0x80193C64 /
- * 0x80193F14 as its f001a twin draws the dagger, the hilt's way. */
-extern int tekken3_ttt1_stick(unsigned player,unsigned *bone,unsigned *count,const int16_t (**points)[3],
-                              const unsigned char (**corners)[4],uint32_t words[][4]);
+ * TTT1 0x80193BC4 / 0x80193E3C as the routine at 0x80103940 draws the sword, 0x80193C64 /
+ * 0x80193F14 as the one at 0x80103E18 draws the dagger, the hilt's way. */
 static void draw_stick(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     unsigned bone,count; const int16_t (*point)[3]; const unsigned char (*corner)[4]; uint32_t words[STICK_QUADS][4];
     int quads=tekken3_ttt1_stick(p,&bone,&count,&point,&corner,words);
@@ -431,7 +501,7 @@ static void draw_stick(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     draw_quad_mesh(ctrl,ot,p,bone,point,count,corner,words,(unsigned)quads,bufs[p]);
 }
 
-/* Unknown's own PS2 weapon under PS2 EFFECTS (TIPS.md section 228): the
+/* Unknown's own PS2 weapon under PS2 EFFECTS: the
  * katana or the dagger of TTT PS2 in place of the energy blade and its hilt
  * (src/tekken3_ttt1_ps2_weapons.c), points in the frame of the hand bone like
  * the hilt's. Both faces drawn (the rebuilt rings have no outside), each
@@ -442,7 +512,7 @@ static int draw_ps2_weapon(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned 
     const Tekken3Ps2Weapon *wp;
     uint32_t pkt;
     if(!tekken3_ps2_effects_on() || !tekken3_ps2_weapon_frame(p,moveset,(ot>>12)&1,&wp,&pkt)) return 0;
-    uint32_t actor=0x800a9228+p*0x188c,m=actor+0x8f4+wp->bone*68;
+    uint32_t actor=tekken3_actor(p),m=actor+TEKKEN3_ACTOR_BONES+wp->bone*TEKKEN3_BONE_SIZE;
     double r[9],s[TEKKEN3_PS2_WEAPON_POINTS][3];
     for(unsigned i=0;i<9;i++) r[i]=(int16_t)psx_mod_read_half(m+i*2)/4096.0;
     for(unsigned k=0;k<wp->points;k++) {
@@ -493,7 +563,7 @@ static void draw_blade(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     uint32_t *buf=bufs[p];
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(160,16); buf[1]=psx_mod_alloc_gpu_dma_memory(160,16); }
     if(!buf[0] || !buf[1]) return;
-    uint32_t actor=0x800a9228+p*0x188c,m=actor+0x8f4+bone*68;
+    uint32_t actor=tekken3_actor(p),m=actor+TEKKEN3_ACTOR_BONES+bone*TEKKEN3_BONE_SIZE;
     double r[9];int32_t w[2][3];
     for(unsigned i=0;i<9;i++) r[i]=(int16_t)psx_mod_read_half(m+i*2)/4096.0;
     for(unsigned k=0;k<2;k++) {
@@ -507,17 +577,17 @@ static void draw_blade(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     double dx=b[0]-a[0],dy=b[1]-a[1],len=sqrt(dx*dx+dy*dy);
     if(len<1) return;
     dx/=len; dy/=len;
-    /* Demi-largeur : 60 unites a la profondeur de la garde (TTT1 : environ
-     * 7,5 pixels pour une lame de 900 unites a 105 pixels). */
+    /* Half width: 60 units at the hilt's depth (TTT1: about 7.5 pixels
+     * for a blade of 900 units at 105 pixels). */
     double h=(double)(ctrl[26]&0xffff),half=h*60/a[2];
     if(half<1) half=1;
     double px=-dy*half,py=dx*half;
     uint32_t pkt=buf[(ot>>12)&1],o=pkt+4;
     #define XY(x,y) ((((uint32_t)(int32_t)(y))&0xffff)<<16|(((uint32_t)(int32_t)(x))&0xffff))
-    psx_mod_write_word(o,0xE1000000u|(1u<<5)|(1u<<9)|(1u<<10)); o+=4;     /* additif */
-    const uint32_t core=0xFF8080u,edge=0;                                     /* BGR : 2 x 0xC04040 */
+    psx_mod_write_word(o,0xE1000000u|(1u<<5)|(1u<<9)|(1u<<10)); o+=4;     /* additive */
+    const uint32_t core=0xFF8080u,edge=0;                                     /* BGR: 2 x 0xC04040 */
     for(int side=-1;side<=1;side+=2) {
-        /* bout arrondi derriere la garde, puis la lame jusqu'a la pointe */
+        /* rounded end behind the hilt, then the blade up to the tip */
         double ex=px*side,ey=py*side;
         psx_mod_write_word(o,0x3A000000u|core); psx_mod_write_word(o+4,XY(a[0]-dx*half,a[1]-dy*half));
         psx_mod_write_word(o+8,edge);            psx_mod_write_word(o+12,XY(a[0]-dx*half+ex,a[1]-dy*half+ey));
@@ -541,47 +611,46 @@ void __wrap_func_80036CAC(CPUState *cpu) {
         uint32_t in[4]={cpu->gpr[4],cpu->gpr[5],cpu->gpr[6],cpu->gpr[7]}, pc0=cpu->pc, ra=cpu->gpr[31], actor=cpu->gpr[17];
         uint32_t ctrl[32], data[32];
         memcpy(ctrl,cpu->gte_ctrl,sizeof ctrl); memcpy(data,cpu->gte_data,sizeof data);
-        /* TEKKEN3_GUEST_NATIVE_LOG=1 : trace chaque piece du modele natif de
-         * l'invite a l'entree et a la sortie du renderer natif (premiers appels
-         * seulement). Une entree sans sortie designe la piece qui bloque. */
+        /* TEKKEN3_GUEST_NATIVE_LOG=1: logs each part of the guest's native
+         * model on entry to and exit from the native renderer (first calls
+         * only). An entry without an exit points at the part that hangs. */
         static int nlog=-1; static unsigned nlogged;
         if(nlog<0) nlog=getenv("TEKKEN3_GUEST_NATIVE_LOG")?1:0;
         uint32_t m1=psx_mod_read_word(0x8009bd28u), m2=psx_mod_read_word(0x8009bd2cu);
         int mine=nlog && nlogged<400 && m1 && in[0]>=m1 && in[0]<m1+27*56+24;
-        if(mine) { fprintf(stderr,"native log: entree ligne %u (a0=%08X)\n",(in[0]-m1-16)/56,in[0]); fflush(stderr); }
-        /* Une cinematique ecarte a la fin de la partie ses paquets derriere la
-         * camera (src/tekken3_cine_near.c) : ils commencent en a1. */
+        if(mine) { fprintf(stderr,"native log: enter row %u (a0=%08X)\n",(in[0]-m1-16)/56,in[0]); fflush(stderr); }
+        /* A cinematic drops, at the end of the part, its packets behind the
+         * camera (src/tekken3_cine_near.c): they start at a1. */
         if(pc0==0 || pc0==0x80036cacu) tekken3_cine_near_begin(in[1]);
         __real_func_80036CAC(cpu);
-        /* Apres la tete (ligne 19) : rayon et lame du joueur dessine. Ses
-         * deux appels (0x80037A00, 0x80037A30) lisent la ligne et les paquets
-         * dans l'acteur en s1 ; en miroir, les deux joueurs partagent l'en-tete
-         * de modele (m1 == m2) et seul s1 dit lequel est dessine. */
-        int who=actor==0x800a9228u?0:actor==0x800aaab4u?1:-1;
+        /* After the head (row 19): the beam and blade of the player drawn. Its
+         * two calls (0x80037A00, 0x80037A30) read the row and the packets in
+         * the actor in s1; in a mirror match, both players share the model
+         * header (m1 == m2) and only s1 says which one is drawn. */
+        int who=actor==TEKKEN3_ACTOR0?0:actor==TEKKEN3_ACTOR1?1:-1;
         for(unsigned p=0;p<2;p++) {
             uint32_t m=p?m2:m1;
             if(!m || in[0]!=m+16+19*56 || (who>=0?(unsigned)who!=p:(p && m2==m1))) continue;
             draw_laser_beam(ctrl,in[2],p); draw_blade(ctrl,in[2],p); draw_stick(ctrl,in[2],p); draw_tail(ctrl,in[2],p);
+            tekken3_cine_props_actor(p,ctrl,in[2]);     /* a cinematic's prop in its hand or set down (`prop`) */
         }
         /* The Embu (state 6): 0x8009BD28 is 0, its active models at 0x800ADEC8 + 4 * side. */
-        if(psx_mod_read_word(0x800ae204)==6)
+        if(tekken3_screen()==TEKKEN3_SCREEN_EMBU)
             for(unsigned p=0;p<2;p++) {
                 uint32_t m=psx_mod_read_word(0x800adec8u+p*4);
                 if(m && in[0]==m+16+19*56 && (who<0 || (unsigned)who==p)) { draw_stick(ctrl,in[2],p); draw_tail(ctrl,in[2],p); }
             }
-        if(mine) { nlogged++; fprintf(stderr,"native log: sortie ligne %u pc=%08X\n",(in[0]-m1-16)/56,cpu->pc); fflush(stderr); }
+        if(mine) { nlogged++; fprintf(stderr,"native log: exit row %u pc=%08X\n",(in[0]-m1-16)/56,cpu->pc); fflush(stderr); }
         {
             static unsigned said;
             if(said<3 && getenv("TEKKEN3_NATIVE_PROBE")) { said++;
-                fprintf(stderr,"native probe: appel a0=%08X pc entree=%08X ra=%08X pc sortie=%08X\n",
+                fprintf(stderr,"native probe: call a0=%08X pc entry=%08X ra=%08X pc exit=%08X\n",
                         in[0],pc0,ra,cpu->pc); }
         }
         native_probe_record(cpu,in,ctrl,data,0);
     }
 }
 
-extern void tekken3_ttt1_before_init(uint32_t model);
-extern void tekken3_ttt1_after_init(void);
 extern void __real_func_80035BC0(CPUState *cpu);
 void __wrap_func_80035BC0(CPUState *cpu) {
     static uint32_t return_pc;

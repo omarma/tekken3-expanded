@@ -14,7 +14,7 @@ Kept free of other imports: launcher/setup_backend.py reads it at every start.
 """
 from pathlib import Path
 
-TTT1_IMPORT_VERSION = 28
+TTT1_IMPORT_VERSION = 31
 STAMP = 'import-version.txt'
 
 # Update steps (implemented in tools/ttt1_setup.py, update_step): name ->
@@ -186,9 +186,25 @@ UPDATES = {
     # sword (B179, GH#221). tools/ttt1_retrofit_window_kinds.py.
     27: ['window-kinds'],
     # 28: Tetsujin's and Kinjin's tail on Roger's and Alex's moves (tools/ttt1/tail.py,
-    # feat/tetsujin-tail, GH#223): the shapes of Mokujin's in Tekken 5 DR, the body's
+    # GH#223): the shapes of Mokujin's in Tekken 5 DR, the body's
     # reflection tile; written from their .stick, which the roster now stages too.
     28: ['tetsujin-tail'],
+    # 29 (B194, GH#248): Anna's faces on her TTT1 models. The cabinet's tables give her slots no
+    # flag A / B expression (tools/data/ttt1_native_models.json, face_flags): she now shows pain on
+    # a hit and shuts her eyes as Tekken 3's board does. Slot 106 (RP) gets its .face: its 16 x 48
+    # face is the top of 16 x 64 images (texpack._holds_face). Only Anna's native files change.
+    29: ['native-models'],
+    # 30 (B196, GH#253): Jin's TTT1 models keep their plain and tattooed foreheads whole and
+    # in place (texpack faces), and their .face ends with the forehead's expression 5 and
+    # images: the Omen's Devil mark on his forehead, as the cabinet copies it (80104C64).
+    # Only Jin's native files change.
+    30: ['native-models'],
+    # 31 (B195, GH#246): the front panel of Anna's LP and LK dresses (slots 36 / 37), which the arcade aims
+    # by hand at a point between two joints (0x80163B68, 0x8016470C) after the spring: the
+    # .acc gives it as mode 3 (tools/ttt1/accessories.py AIMED). On the spring alone it stuck
+    # out of her hips, stiff, when she lay on the floor (B195, GH#246). Only the .acc of
+    # Anna-Native-TTT1-arcade-P1 / P2 change.
+    31: ['native-models'],
 }
 
 

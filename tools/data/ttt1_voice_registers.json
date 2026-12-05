@@ -1,5 +1,5 @@
 {
- "_comment": "Registres du C352 au key-on de chaque voix TTT1 que l import utilise, releves une fois dans MAME (tools/ttt1_voice_oracle.lua) : identifiant -> [frequence, banque, debut, fin, drapeaux]. Des nombres seulement, aucun echantillon.",
+ "_comment": "C352 registers at the key-on of each TTT1 voice the import uses, recorded once in MAME (tools/ttt1_voice_oracle.lua): identifier -> [frequency, bank, start, end, flags]. Numbers only, no sample.",
  "voices": {
   "150": [7962, 0, 0, 6079, 16392],
   "151": [7962, 0, 6094, 9677, 16392],

@@ -103,14 +103,21 @@ int psx_mod_gpu_high_vram_ready(void);
  * native resolution (gr_scale() > 1) and samples the half: at x1, or with
  * Vulkan, the game's sprite is drawn as it is.
  *
- * set: slot 0..63; page = texture page x | y << 4 | colour depth << 7 (the
+ * set: slot 0..511; page = texture page x | y << 4 | colour depth << 7 (the
  * texpage bits 0-4 and 7-8); uv = the sprite's word 2 (u | v << 8 | CLUT
- * << 16). Returns 0 if refused. clear: the slot matches nothing again.
+ * << 16); w = 0 matches any width. Returns 0 if refused. clear: the slot matches nothing again.
  */
 int  psx_mod_gpu_sprite_hd_set(unsigned slot, unsigned page, uint32_t uv,
                                unsigned w, unsigned h, unsigned hx, unsigned hy,
                                unsigned hw, unsigned hh);
 void psx_mod_gpu_sprite_hd_clear(unsigned slot);
+/* The same with a 4- or 8-bit copy (the depth of `page`): hw x hh texels
+ * from halfword column hx (inside one texture page of the half), drawn with
+ * the sprite's own CLUT; a slot matches the sprite whatever its CLUT (uv
+ * bits 16-31 ignored). */
+int  psx_mod_gpu_sprite_hd_set_indexed(unsigned slot, unsigned page, uint32_t uv,
+                                       unsigned w, unsigned h, unsigned hx, unsigned hy,
+                                       unsigned hw, unsigned hh);
 
 /*
  * The same for textured polygons, by region: a textured polygon (GP0
@@ -127,6 +134,22 @@ int  psx_mod_gpu_texture_hd_set(unsigned slot, unsigned page, unsigned clut_y,
                                 unsigned u0, unsigned v0, unsigned w, unsigned h,
                                 unsigned hx, unsigned hy, unsigned hw, unsigned hh);
 void psx_mod_gpu_texture_hd_clear(unsigned slot);
+
+/*
+ * The same for sprites and textured polygons, by region: a textured sprite
+ * (GP0 0x64-0x7F) or polygon (0x24-0x3F) of texture page `page` (x, y,
+ * colour depth) whose texels all lie in the w x h region at (u0, v0) is
+ * drawn from the matching part of the region's hw x hh copy at (hx, hy), hy
+ * in 512..1023, scaled: for sprites showing windows of an image, such as a
+ * scrolling background's tiles, and polygons scaling a font's glyphs.
+ * indexed: the copy is 4- or 8-bit (the page's depth) and drawn through the
+ * primitive's own CLUT; else 15-bit. Sprites try the exact sprite slots
+ * first. Slots 0..255; set returns 0 if refused.
+ */
+int  psx_mod_gpu_sprite_hd_region_set(unsigned slot, unsigned page, unsigned u0, unsigned v0,
+                                      unsigned w, unsigned h, unsigned hx, unsigned hy,
+                                      unsigned hw, unsigned hh, int indexed);
+void psx_mod_gpu_sprite_hd_region_clear(unsigned slot);
 
 /*
  * A mod's own audio player in save states (BS_SEC_MOD_AUDIO). bytes: the

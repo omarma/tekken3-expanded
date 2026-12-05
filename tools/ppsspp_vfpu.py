@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PPSSPP's VFPU tables (assets/vfpu/*.dat), read by tools/psp/dr_pose_a3.py for DR's animations.
+"""PPSSPP's VFPU tables (assets/vfpu/*.dat), read by tools/psp/dr_pose_fit.py for DR's animations.
 
     python tools/ppsspp_vfpu.py [CHOICE]      prints the folder found, or why there is none
 
@@ -21,12 +21,12 @@ B184 (GH#238): in a distrobox or toolbox container (a Steam Deck's setup), the h
 under /run/host only: its system Flatpak (/run/host/var/lib/flatpak, an older EmuDeck's PPSSPP), its
 packages, and its home when the container has a home of its own. They are searched too, a host path
 pasted as the choice is read through /run/host, and a Flatpak's app folder can be chosen as it is.
-A folder counts only with all the tables dr_pose_a3 reads (TABLES). Nothing is copied from PPSSPP.
+A folder counts only with all the tables dr_pose_fit reads (TABLES). Nothing is copied from PPSSPP.
 """
 import os, shutil, struct, sys
 from pathlib import Path
 
-# The tables tools/psp/dr_pose_a3.py reads (its _SinLut and _asin_lut).
+# The tables tools/psp/dr_pose_fit.py reads (its _SinLut and _asin_lut).
 TABLES = ('vfpu_sin_lut8192', 'vfpu_sin_lut_delta', 'vfpu_sin_lut_interval_delta', 'vfpu_sin_lut_exceptions',
           'vfpu_asin_lut65536', 'vfpu_asin_lut_indices', 'vfpu_asin_lut_deltas')
 WINDOWS = os.name == 'nt'

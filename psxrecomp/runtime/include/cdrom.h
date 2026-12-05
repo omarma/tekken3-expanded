@@ -62,6 +62,18 @@ int  cdrom_xa_stream_active(void);
  * before the first MDEC colour decode — MotK intro invent≠Start at FMV
  * entry opened a tip episode into a matched black wait. */
 int  cdrom_fmv_stream_pending(void);
+
+/* XA splice: the read head jumps inside an XA stream with no seek and no gap.
+ * The stream's audio sector at or after at_lba (within 8 sectors) plays up to
+ * at_frame, then the sector delta further on from to_frame (the old audio fading
+ * out under it for 40 ms); reading goes on after that sector. One splice armed
+ * at a time, cleared when it fires or when the head passed at_lba.
+ * cdrom_xa_read_lba: the next sector the head reads in an XA read, -1 otherwise. */
+void     cdrom_xa_splice_set(int at_lba, int at_frame, int delta, int to_frame);
+void     cdrom_xa_splice_clear(void);
+int      cdrom_xa_splice_armed(void);
+unsigned cdrom_xa_splice_count(void);
+int      cdrom_xa_read_lba(void);
 /* Re-arm host absolute CD deadlines from restored relative delays after
  * boot_state / RB snap load (read stream + pending/present dues from snap).
  * Does NOT clamp delays (unlike accelerate). */
@@ -91,6 +103,14 @@ int cdrom_data_read_active(void);
  * host (mod disc patches applied, as the drive delivers them), outside the
  * emulated drive: no command, IRQ or timing. 0 without a disc or past it. */
 int cdrom_host_read_sector(uint32_t lba, uint8_t *out);
+
+/* A source of whole sectors in front of the disc image: for each sector the
+ * drive (or cdrom_host_read_sector) reads, source(lba, raw) may fill the
+ * 2352 bytes of the raw sector (sync, header, subheader, data) and return 1;
+ * 0 reads the disc as usual. Mod disc patches do not apply to what it gives.
+ * It runs on the thread that reads the disc. NULL removes it. */
+typedef int (*cdrom_sector_source_fn)(uint32_t lba, uint8_t *raw);
+void cdrom_set_sector_source(cdrom_sector_source_fn source);
 
 /* boot_state / netplay digest — full controller FSM (sector FIFOs included). */
 uint32_t cdrom_snapshot_bytes(void);

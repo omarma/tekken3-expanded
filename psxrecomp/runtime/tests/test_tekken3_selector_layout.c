@@ -135,7 +135,7 @@ static void verify_arena(uint32_t base, int source_bias,
 
     Tekken3SelectorPacket backdrop = p(base, 0x60, 0, 0, 368, 340);
     Tekken3SelectorPacket animated = p(base - 0x100, 0x65, 0, 20, 368, 120);
-    Tekken3SelectorPacket loop_panel = p(base - 0x88, 0x65, 204, 58, 34, 32);
+    Tekken3SelectorPacket banner = p(base - 0x88, 0x65, 204, 58, 34, 32);
     Tekken3SelectorPacket bottom_chrome = p(base - 0x6F0, 0x65, 24, 356, 104, 8);
     Tekken3SelectorPacket left_frame = p(base - 0x80, 0x65, 8, 40, 24, 220);
     Tekken3SelectorPacket right_frame = p(base - 0x60, 0x65, 336, 40, 24, 220);
@@ -143,8 +143,8 @@ static void verify_arena(uint32_t base, int source_bias,
     assert(tekken3_selector_place(&frame, &backdrop, 0).expand_backdrop == 0);
     assert(tekken3_selector_place(&frame, &animated, 61).suppress_sidecar == 1);
     assert(tekken3_selector_place(&frame, &animated, 0).suppress_sidecar == 0);
-    assert(tekken3_selector_place(&frame, &loop_panel, 61).suppress_sidecar == 1);
-    assert(tekken3_selector_place(&frame, &loop_panel, 0).suppress_sidecar == 0);
+    assert(tekken3_selector_place(&frame, &banner, 61).suppress_sidecar == 0);
+    assert(tekken3_selector_place(&frame, &banner, 61).sidecar_dx == 0);
     assert(tekken3_selector_place(&frame, &bottom_chrome, 61).expand_backdrop == 1);
     assert(tekken3_selector_place(&frame, &bottom_chrome, 61).unclipped_sidecar == 1);
     assert(tekken3_selector_place(&frame, &bottom_chrome, 0).expand_backdrop == 0);

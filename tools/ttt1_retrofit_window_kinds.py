@@ -8,9 +8,10 @@ crush (a hit of id 0x10F does not touch a fighter in the airborne frames of
 such a record: Yoshimitsu's Flea, u+1+2), is Tekken 3's 12, and TTT1's 12
 has no T3 number (tools/ttt1/combat_semantics.py WINDOW_KINDS). Every 13
 becomes 12; the four TTT1 records of kind 12 (Armor King's and Kunimitsu's,
-known by their TTT1 address, the pack's provenance) become 14. A pack
-already converted holds no 13, and those four no 12: running it again
-changes nothing.
+known by their TTT1 address, the pack's provenance) become 14: the converter's
+own renumbering (combat_semantics.attributes), on the attributes still as TTT1
+has them. A pack already converted holds no 13, and those four no 12: running
+it again changes nothing.
 
     python3 tools/ttt1_retrofit_window_kinds.py workspace/ttt1-import/roster
 """
@@ -18,7 +19,8 @@ import struct, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'ttt1'))
-from combat_semantics import WINDOW_KINDS
+import jmv
+from combat_semantics import attributes, window_kind
 
 # TTT1 records of window kind 12 (all of them, in every pack of the import).
 KIND_12_RECORDS = (0x80067508, 0x8006753c, 0x8006aa0c, 0x8006abac)
@@ -27,12 +29,12 @@ KIND_12_RECORDS = (0x80067508, 0x8006753c, 0x8006aa0c, 0x8006abac)
 def retrofit(data):
     """Rewrites `data` (a v4 combat pack) in place; number of records changed."""
     done = 0
-    for i in range(struct.unpack_from('<I', data, 12)[0]):
-        _, provenance, rp, _ = struct.unpack_from('<4I', data, 32 + i * 16)
-        attributes = struct.unpack_from('<I', data, rp + 4)[0]
-        kind = attributes >> 11 & 31
-        if kind == 13 or (kind == 12 and provenance in KIND_12_RECORDS):
-            struct.pack_into('<I', data, rp + 4, attributes & ~(31 << 11) | WINDOW_KINDS[kind] << 11)
+    for i, entry in enumerate(jmv.entries(data)):
+        at = jmv.word_at(data, i, jmv.ATTRIBUTES)
+        value = struct.unpack_from('<I', data, at)[0]
+        kind = window_kind(value)
+        if kind == 13 or (kind == 12 and entry.provenance in KIND_12_RECORDS):
+            struct.pack_into('<I', data, at, attributes(value))
             done += 1
     return done
 

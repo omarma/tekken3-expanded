@@ -6,11 +6,12 @@
  * interpreted, so the code words take effect. From upstream v0.1.3, where it
  * lives in the costume carousel. */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 
 static void tekken3_selector_timer(void)
 {
-    if (!psx_mod_game_started() || psx_mod_read_half(0x800ae204u) != 9 ||
-        psx_mod_read_word(0x8010ff4cu) != 0x27bdffd0u ||
+    if (!psx_mod_game_started() || psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_SELECTOR ||
+        psx_mod_read_word(TEKKEN3_SELECTOR_OVERLAY) != TEKKEN3_SELECTOR_OVERLAY_CODE ||
         psx_mod_read_word(0x8010ff50u) != 0x3c028012u)
         return;
     if (psx_mod_read_word(0x8010dd48u) != 0x00031080u ||   /* sll v0,v1,2 */

@@ -35,6 +35,12 @@ The game (libmain.so on Android) also links:
 Their licenses are retained in the source next to each library, or collected
 in the setup archive's `licenses/` directory.
 
+The ATRAC3plus decoder in `tools/psp/atrac3plus.py` and its tables in
+`tools/psp/atrac3plus_tables.py` are a Python port of FFmpeg's decoder (n7.1,
+`libavcodec/atrac3plus*.c`, `atrac.c`; copyright Maxim Poliakovski and FFmpeg
+contributors) and stay under the GNU LGPL 2.1 or later, as FFmpeg is; see
+`licenses/LGPL-2.1.txt`.
+
 MAME reference revision: `aab5dcadb6025303ba019d0189344a5df536a623`.
 System 12 ROM load metadata: `src/mame/namco/namcos12.cpp`, copyright smf,
 BSD-3-Clause. The C352 sample decoder in `tools/prepare_jun_voices.py` adapts
@@ -50,7 +56,7 @@ and their links are listed in `tools/data/wiki/README.md`.
 
 Original Tekken models, motion data, portraits, voices, game executables and
 music are not included. The importer derives the needed assets from files
-the user provides locally. Original game rights are not licensed by this project.
+the player provides locally. Original game rights are not licensed by this project.
 
 
 The easy setup package bundles portable CPython 3.12.13 from the toolchain's

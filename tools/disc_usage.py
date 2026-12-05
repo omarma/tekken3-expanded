@@ -14,7 +14,6 @@ any file, it gives the sectors read by the drive and those the game got (data
 delivered, XA or CD audio played); in the data track, also per kind of sector
 (subheader: data, video, XA audio, empty). Several logs (several players,
 PC and phone) can be given: they add up. Nothing is written to the disc.
-See docs/android-size.md.
 """
 from __future__ import annotations
 

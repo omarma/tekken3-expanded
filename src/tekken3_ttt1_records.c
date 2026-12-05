@@ -27,6 +27,11 @@
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "memcard.h"
+#include "tekken3_game.h"
+#include "tekken3_t3_roster.h"
+#include "tekken3_ttt1_records.h"
+#include "tekken3_ttt1_roster.h"
+#include "tekken3_cine.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,9 +40,6 @@
 #include <windows.h>
 #endif
 
-extern int tekken3_ttt1_roster_enabled(void);
-extern int tekken3_guest_character(unsigned id);
-extern const char *tekken3_guest_key(unsigned id);
 extern void __real_func_800513C0(CPUState*);
 extern void __real_func_80051464(CPUState*);
 extern void __real_func_8005155C(CPUState*);
@@ -47,15 +49,9 @@ extern void __real_func_8004BEC0(CPUState*);
 extern void __real_func_8004C240(CPUState*);
 extern void __real_func_8005138C(CPUState*);
 extern void __real_func_8004CC08(CPUState*);
-extern int tekken3_guest_id(const char *key);
-extern uint32_t tekken3_guest_descriptor(unsigned id);
-extern uint32_t tekken3_descriptor_table(void);
-extern void tekken3_ranking_face(unsigned slot,unsigned id);
-extern void tekken3_ranking_faces_restore(void);
-extern int tekken3_ranking_face_ok(unsigned slot);
 
-enum { NATIVE_RECORDS=0x8009804c, RECORD_SIZE=8, TOTAL=0x80097f1c, NATIVES=22,
-       SAVE_CHANGED=0x8004c390, RECORDS_MAX=64 };
+enum { NATIVE_RECORDS=0x8009804cu, TOTAL=0x80097f1cu, SAVE_CHANGED=0x8004c390u };
+enum { RECORD_SIZE=8, NATIVES=22, RECORDS_MAX=64 };
 typedef struct { char key[32]; uint16_t field[4]; } GuestRecord;
 static GuestRecord records[RECORDS_MAX];
 static unsigned record_count;
@@ -77,13 +73,10 @@ int tekken3_card_file(char *out,size_t size,const char *suffix,int shared) {
 static int records_path(char *out,size_t size,int shared) {
     return tekken3_card_file(out,size,"ttt1-guest-records.txt",shared);
 }
-/* The Embu's rotation follows the card as the records do. */
-extern void tekken3_embu_rotation_forget(void);
-extern void tekken3_embu_rotation_load(void);
-extern void tekken3_embu_rotation_save(void);
 /* Save data that names a fighter (see the note before save_guard): the
  * guests written as Jin on the card, and which guest each such entry was. */
-enum { SURVIVAL=0x80097ffc, SURVIVAL_ROWS=10, LAST_CHOICE=0x80097f0e, JIN=9 };
+enum { SURVIVAL=0x80097ffcu, LAST_CHOICE=0x80097f0eu };
+enum { SURVIVAL_ROWS=10 };
 typedef struct { int used; char key[32]; unsigned wins; unsigned char name[4]; } SurvivalMark;
 typedef struct { int used; char key[32]; unsigned costume; } ChoiceMark;
 static SurvivalMark survival_marks[SURVIVAL_ROWS];
@@ -252,19 +245,18 @@ void __wrap_func_80051660(CPUState *cpu) {
  * rankings' builder
  * sorts at 0x800C180C with their own IDs: the slots end there when it
  * fills the same structure. */
-enum { RANKING_SLOTS=22, RANKING_STATE=17 };
+enum { RANKING_SLOTS=22 };
 static int ranking_map[RANKING_SLOTS],ranking_count,ranking_live;
 static int in_ranking(void) {
-    return tekken3_ttt1_roster_enabled() && psx_mod_read_word(0x800ae204)==RANKING_STATE;
+    return tekken3_ttt1_roster_enabled() && tekken3_screen()==TEKKEN3_SCREEN_RANKING;
 }
 /* The descriptor tables, four entries (costumes) per ID: the stock one and
  * the guests' extended copy that tekken3_ttt1_roster.c points the game's
  * code at (the compiled overlay reads either). */
-enum { DESCRIPTORS=0x80097d40 };
 static uint32_t lent_descriptors[2][RANKING_SLOTS][4];
 static int lent[RANKING_SLOTS];
 static void descriptors_lend(int slot,uint32_t descriptor) {
-    uint32_t tables[2]={DESCRIPTORS,tekken3_descriptor_table()};
+    uint32_t tables[2]={TEKKEN3_FIGHTER_RECORDS,tekken3_descriptor_table()};
     if(!descriptor || !tables[1])return;
     for(unsigned t=0;t<2;t++)for(unsigned c=0;c<4;c++) {
         uint32_t at=tables[t]+((unsigned)slot*4+c)*4;
@@ -276,7 +268,7 @@ static void descriptors_lend(int slot,uint32_t descriptor) {
 static void descriptors_restore(void) {
     for(int slot=0;slot<RANKING_SLOTS;slot++) {
         if(!lent[slot])continue;
-        uint32_t tables[2]={DESCRIPTORS,tekken3_descriptor_table()};
+        uint32_t tables[2]={TEKKEN3_FIGHTER_RECORDS,tekken3_descriptor_table()};
         for(unsigned t=0;t<2;t++)for(unsigned c=0;c<4;c++)
             psx_mod_write_word(tables[t]+((unsigned)slot*4+c)*4,lent_descriptors[t][slot][c]);
         lent[slot]=0;
@@ -320,8 +312,8 @@ int tekken3_ranking_guest_slot(unsigned id) {
  * points at our row, where the name entry then writes; with no new record
  * the bytes come back on the next frame. The overlay's code is untouched:
  * it runs precompiled, and a changed instruction there is not seen. */
-enum { TA_MODE=3, TA_FIGHTER=0x800afb14, TA_TABLE=0x80097f4c, TA_POINTER=0x80097f44,
-       TA_NO_TIME=0x57e3f };
+enum { TA_FIGHTER=0x800afb14u, TA_TABLE=0x80097f4cu, TA_POINTER=0x80097f44u };
+enum { TA_NO_TIME=0x57e3f };
 static uint32_t ta_row,ta_lent;
 static unsigned char ta_backup[8],ta_shown[8];
 static unsigned ta_ticks,ta_lent_tick;
@@ -346,7 +338,7 @@ void __wrap_func_8005138C(CPUState *cpu) {
     uint32_t back=cpu->gpr[31],stage=cpu->gpr[4];
     __real_func_8005138C(cpu);
     if(back!=0x800b1530 || stage!=9 || !tekken3_ttt1_roster_enabled() ||
-       psx_mod_read_word(0x800afa88)!=TA_MODE)return;
+       tekken3_mode()!=TEKKEN3_MODE_TIME_ATTACK)return;
     unsigned id=psx_mod_read_byte(TA_FIGHTER);
     const char *key=tekken3_guest_key(id);
     TimeRecord *r=tekken3_guest_character(id)>=0 && key?time_record(key):NULL;
@@ -381,10 +373,11 @@ void __wrap_func_8004CC08(CPUState *cpu) {
  * there, where the name entry writes. The name goes back to our row every
  * frame; the bytes under the lent row come back when the screen ends and
  * around each card write (save_guard). */
-enum { TA_LIST_SORT=0x800c180c, NAME_ENTRY_FLAGS=0x800980fe, TA_PAIRS_MAX=22 };
+enum { TA_LIST_SORT=0x800c180cu, NAME_ENTRY_FLAGS=0x800980feu };
+enum { TA_PAIRS_MAX=22 };
 /* The ranking screens: 16, then 17 by the time the list is built (mode
  * 0x800AFA88 is 6 there, no longer Time Attack's 3). */
-static int ranking_state(void){unsigned s=psx_mod_read_word(0x800ae204);return s==16 || s==17;}
+static int ranking_state(void){unsigned s=tekken3_screen();return s==TEKKEN3_SCREEN_NAME_ENTRY || s==TEKKEN3_SCREEN_RANKING;}
 static uint32_t ne_row;
 static unsigned char ne_backup[8];
 static void ne_copy(uint32_t to,uint32_t from){for(unsigned i=0;i<8;i++)psx_mod_write_byte(to+i,psx_mod_read_byte(from+i));}
@@ -503,25 +496,30 @@ static void build_ranking(CPUState *cpu) {
  * overlay (each patch only where the original word is, so a reloaded overlay
  * is patched again and another one left alone) to read its structures and
  * tables from main RAM at RX (measured free in OPTION MODE: tools/
- * ttt1_records_probe.py), 0x40 bytes per page (56 ids), and to look names up by
- * the full ID (the descriptor tables are the guests' extended ones). The
+ * ttt1_records_probe.py), 0x80 bytes per page (120 ids: 21 natives, 18
+ * guests and 23 DR characters all fit), the two row tables
+ * after them with a row for each ID up to 63 (the DR characters' too, 41 on),
+ * and to look names up by the full ID (the descriptor tables are the guests'
+ * extended ones). The
  * overlay's sort call (0x8004CD80, return 0x800E09DC TIME ATTACK, 0x800E0A94
  * USAGE) is answered here: the list (stock and guests) is built, sorted and
  * written into the page structure, and the overlay's own copy is skipped
  * (its count register is zeroed). The loops that run before the sort write at
  * most 22 pairs to the overlay's 23-pair stack array, so nothing overruns it. */
-enum { RX=0x801e0000, RX_END=RX+0x3a0, RX_TA=RX+0x100, RX_WL=RX+0x250, RX_PAGE=0x40, RX_IDS=RX_PAGE-8,
-       RECORDS_STATE=5, SCREEN_STATE=0x800ae204, USAGE_TOTAL=0x800ec450 };
+enum { RX_ROWS=64, RX_PAGE=0x80, RX_IDS=RX_PAGE-8 };
+enum { RX=0x801e0000u,
+       RX_TA=RX+4*RX_PAGE, RX_WL=RX_TA+RX_ROWS*8, RX_END=RX_WL+RX_ROWS*8,
+       USAGE_TOTAL=0x800ec450u };
 typedef struct { uint32_t address,original,value; } CodePatch;
 static const CodePatch rx_patches[]={
     {0x800e08d0,0x3c02800f,0x3c02801e},{0x800e08d4,0x2455c458,0x24550000},   /* S1 page structures, init */
-    {0x800e0ad0,0x26d60020,0x26d60040},{0x800e0adc,0x26b50020,0x26b50040},   /* S2 S3 stride */
+    {0x800e0ad0,0x26d60020,0x26d60080},{0x800e0adc,0x26b50020,0x26b50080},   /* S2 S3 stride */
     {0x800e0bc0,0x3c03800f,0x3c03801e},{0x800e0bc8,0x2463c458,0x24630000},   /* S4 page structures, per frame */
-    {0x800e0bcc,0x00021140,0x00021180},                                      /* S5 stride (shift 5 -> 6) */
+    {0x800e0bcc,0x00021140,0x000211c0},                                      /* S5 stride (shift 5 -> 7) */
     {0x800df990,0x02042023,0x02002021},{0x800dfca8,0x02038023,0x02008021},   /* N1 N2 names: id, not id mod 22 */
     {0x800dffb8,0x02042023,0x02002021},{0x800e04d4,0x02042023,0x02002021},   /* N3 N4 */
-    {0x800df8d4,0x3c028009,0x3c02801e},{0x800df8d8,0x24427f4c,0x24420100},   /* T1 TIME ATTACK rows */
-    {0x800e0414,0x3c02800a,0x3c02801e},{0x800e0418,0x2442804c,0x24420250},   /* T2 WINS/LOSSES rows */
+    {0x800df8d4,0x3c028009,0x3c02801e},{0x800df8d8,0x24427f4c,0x24420200},   /* T1 TIME ATTACK rows */
+    {0x800e0414,0x3c02800a,0x3c02801e},{0x800e0418,0x2442804c,0x24420400},   /* T2 WINS/LOSSES rows */
 };
 enum { RX_PATCHES=sizeof rx_patches/sizeof *rx_patches };
 static void rx_w32(uint32_t a,uint32_t v){if(a>=RX && a+4<=RX_END)psx_mod_write_word(a,v);}
@@ -536,7 +534,7 @@ static int rx_overlay(void) {
     return patched==RX_PATCHES?2:stock==RX_PATCHES?1:0;
 }
 static void rx_tick(void) {
-    if(!tekken3_ttt1_roster_enabled() || psx_mod_read_word(SCREEN_STATE)!=RECORDS_STATE)return;
+    if(!tekken3_ttt1_roster_enabled() || tekken3_screen()!=TEKKEN3_SCREEN_OPTIONS)return;
     if(rx_overlay()!=1)return;
     for(unsigned i=0;i<RX_PATCHES;i++)psx_mod_write_code_word(rx_patches[i].address,rx_patches[i].value);
 }
@@ -565,7 +563,7 @@ static unsigned rx_publish(uint32_t page,const RxEntry *e,unsigned n) {
 static int rx_sort(CPUState *cpu) {
     uint32_t back=cpu->gpr[31],page=cpu->gpr[21];
     if((back!=0x800e09dc && back!=0x800e0a94 && back!=0x800e0304) || !tekken3_ttt1_roster_enabled() ||
-       psx_mod_read_word(SCREEN_STATE)!=RECORDS_STATE || rx_overlay()!=2)return 0;
+       tekken3_screen()!=TEKKEN3_SCREEN_OPTIONS || rx_overlay()!=2)return 0;
     if(page<RX || page>=RX+4*RX_PAGE)return 0;
     RxEntry list[RX_IDS+8];unsigned n=0;
     if(back==0x800e0304) {                                     /* wins / losses page */
@@ -577,7 +575,7 @@ static int rx_sort(CPUState *cpu) {
         }
         for(unsigned id=0;id<NATIVES;id++)
             for(unsigned i=0;i<8;i++)rx_w8(RX_WL+id*8+i,psx_mod_read_byte(NATIVE_RECORDS+id*8+i));
-        for(unsigned id=NATIVES;id<NATIVES+64 && id*8+8<=0x150;id++) {
+        for(unsigned id=NATIVES;id<RX_ROWS;id++) {
             for(unsigned i=0;i<8;i++)rx_w8(RX_WL+id*8+i,0);
             if(tekken3_guest_character(id)<0)continue;
             const GuestRecord *r=find_record(id);
@@ -595,7 +593,7 @@ static int rx_sort(CPUState *cpu) {
             for(unsigned i=0;i<8;i++)rx_w8(RX_TA+id*8+i,psx_mod_read_byte(row+i));
             if(id!=21 && (id<10 || time<TA_NO_TIME) && n<RX_IDS){list[n].id=(int)id;list[n++].key=time;}
         }
-        for(unsigned id=NATIVES;id<NATIVES+64 && id*8+8<=0x150;id++) {
+        for(unsigned id=NATIVES;id<RX_ROWS;id++) {
             for(unsigned i=0;i<8;i++)rx_w8(RX_TA+id*8+i,0);
             if(tekken3_guest_character(id)<0)continue;
             const TimeRecord *r=rx_find_time(id);
@@ -666,7 +664,7 @@ static int save_guard(void) {
         if(!key)continue;
         m->used=1;snprintf(m->key,sizeof m->key,"%s",key);m->wins=psx_mod_read_half(at+2);
         for(unsigned i=0;i<4;i++)m->name[i]=psx_mod_read_byte(at+4+i);
-        psx_mod_write_half(at,JIN);changed=1;
+        psx_mod_write_half(at,TEKKEN3_T3_JIN);changed=1;
     }
     for(unsigned p=0;p<2;p++) {
         unsigned v=psx_mod_read_byte(LAST_CHOICE+p);
@@ -675,7 +673,7 @@ static int save_guard(void) {
         if(!key)continue;
         choice_marks[p].used=1;snprintf(choice_marks[p].key,sizeof choice_marks[p].key,"%s",key);
         choice_marks[p].costume=v&3;
-        psx_mod_write_byte(LAST_CHOICE+p,(uint8_t)(JIN*4+(v&3)));changed=1;
+        psx_mod_write_byte(LAST_CHOICE+p,(uint8_t)(TEKKEN3_T3_JIN*4+(v&3)));changed=1;
     }
     return changed;
 }
@@ -689,7 +687,7 @@ static void guests_back(void) {
         /* The row the guest was on, else the first Jin row that matches. */
         for(unsigned k=0;k<=SURVIVAL_ROWS;k++) {
             unsigned r=k==0?row:k-1;uint32_t at=survival_row(r);
-            if(psx_mod_read_half(at)!=JIN || psx_mod_read_half(at+2)!=m->wins)continue;
+            if(psx_mod_read_half(at)!=TEKKEN3_T3_JIN || psx_mod_read_half(at+2)!=m->wins)continue;
             int same=1;
             for(unsigned i=0;i<3;i++)same&=psx_mod_read_byte(at+4+i)==m->name[i];
             if(!same)continue;
@@ -698,7 +696,7 @@ static void guests_back(void) {
     }
     for(unsigned p=0;p<2;p++) {
         int id=choice_marks[p].used?tekken3_guest_id(choice_marks[p].key):-1;
-        if(id>=0 && psx_mod_read_byte(LAST_CHOICE+p)==JIN*4+choice_marks[p].costume)
+        if(id>=0 && psx_mod_read_byte(LAST_CHOICE+p)==TEKKEN3_T3_JIN*4+choice_marks[p].costume)
             psx_mod_write_byte(LAST_CHOICE+p,(uint8_t)(id*4+choice_marks[p].costume));
     }
     if(ne_row)ne_copy(ne_row,ta_row);       /* the name entry's lent row, over what came back */

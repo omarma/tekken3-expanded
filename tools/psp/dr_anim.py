@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Animations de Tekken : Dark Resurrection PSP (ULUS10139), lues depuis l'ISO (tools/psp/dr_iso.py).
+"""Animations of Tekken: Dark Resurrection PSP (ULUS10139), read from the ISO (tools/psp/dr_iso.py).
 
-Format relevé le 2026-10-13 dans le code du jeu (désassemblé par PPSSPP : la RAM relevée garde les
-marqueurs du JIT et le décodeur utilise la VFPU) ; TIPS.md section 49 quater.
+Format read on 2026-10-13 in the game's code (disassembled with PPSSPP: the dumped RAM keeps the
+JIT's markers and the decoder uses the VFPU).
 
-Paquet (sous-fichier 0 du conteneur +9 d'un personnage, ou fichier 4996 pour les animations communes) :
-u16 0x64, u16 nombre d'animations, u16 nombre d'os (23), 23 u16 types d'os (TKMovesets : 4..7 =
-rotation en s16, sinon 3 flottants), alignement 4, u32 offset de chaque animation (bit 0 ignoré).
-Une animation (le format 0x64 de T5 / DR PS3 sans son en-tête commun) :
-  +0 u16 nombre d'images, +2 u8 échelle des rotations (1 << b), +3 u8 échelle des positions,
-  +4 u16 3 (os en position), +6 3 flottants (pas des positions : os 0, 1, 6), +0x12 pose de base
-  (os 0, 1, 6 : 3 flottants ; les autres : 3 s16, angle x pi / 32768), +0xAE u32 offset de chaque
-  bloc de 16 images (depuis +0xAE), puis les blocs.
-Bloc : pour chaque os, 3 canaux ; un canal est un flux de bits (poids fort d'abord) : 6 bits = sa
-longueur en octets, 4 bits = classe de la valeur initiale, puis jusqu'à 15 codes de 4 bits. Classe c
--> CLASSES[c] = (bits, décalage) : valeur = s16(bits lus) + décalage ; 0 = nul ; 14 = répéter le
-code précédent (4 bits : nombre) ; 15 = fin. Les valeurs lues sont des accélérations : vitesse +=
-valeur, position += vitesse (image f : bloc (f - 1) >> 4, (f - 1) & 15 pas).
-Rotation (0x0896B1F4, VFPU) : angles a = base + valeur x échelle ; axe d = (cos a0 sin a1, -sin a0,
-cos a0 cos a1), quaternion (d sin(a2 / 2), cos(a2 / 2)). Position : base + valeur x échelle de l'os.
+Pack (sub-file 0 of a character's +9 container, or file 4996 for the common animations):
+u16 0x64, u16 animation count, u16 bone count (23), 23 u16 bone types (TKMovesets: 4..7 =
+s16 rotation, otherwise 3 floats), 4-byte alignment, u32 offset of each animation (bit 0 ignored).
+An animation (the 0x64 format of T5 / DR PS3 without its common header):
+  +0 u16 frame count, +2 u8 rotation scale (1 << b), +3 u8 position scale,
+  +4 u16 3 (position bones), +6 3 floats (position steps: bones 0, 1, 6), +0x12 base pose
+  (bones 0, 1, 6: 3 floats; the others: 3 s16, angle x pi / 32768), +0xAE u32 offset of each
+  block of 16 frames (from +0xAE), then the blocks.
+Block: for each bone, 3 channels; a channel is a bit stream (most significant bit first): 6 bits = its
+length in bytes, 4 bits = class of the initial value, then up to 15 4-bit codes. Class c
+-> CLASSES[c] = (bits, offset): value = s16(bits read) + offset; 0 = zero; 14 = repeat the
+previous code (4 bits: count); 15 = end. The values read are accelerations: velocity +=
+value, position += velocity (frame f: block (f - 1) >> 4, (f - 1) & 15 steps).
+Rotation (0x0896B1F4, VFPU): angles a = base + value x scale; axis d = (cos a0 sin a1, -sin a0,
+cos a0 cos a1), quaternion (d sin(a2 / 2), cos(a2 / 2)). Position: base + value x the bone's scale.
 """
 import math, struct
 
@@ -27,7 +27,7 @@ CLASSES = [(0, 0), (2, 1), (2, -4), (4, 5), (4, -20), (6, 21), (6, -84), (8, 85)
 REPEAT, END = 14, 15
 PI = struct.unpack('<f', struct.pack('<f', math.pi))[0]                      # 0x08B30530
 STEP = 2.0 ** -15                                                            # 0x08B30534
-POS_BONES = (0, 1, 6)                                                        # masque ~0xFFFFFFBC du jeu
+POS_BONES = (0, 1, 6)                                                        # the game's mask ~0xFFFFFFBC
 BASE, TABLE, BONES = 0x12, 0xAE, 23
 
 
@@ -36,7 +36,7 @@ def s16(v): return v - 0x10000 if v & 0x8000 else v
 
 
 def pack_offsets(pack, off=0):
-    """Offsets (relatifs au paquet) des animations d'un paquet 0x64."""
+    """Offsets (relative to the pack) of the animations of a 0x64 pack."""
     n, bones = struct.unpack_from('<HH', pack, off + 2)
     tab = off + 6 + 2 * bones + (0 if bones & 1 else 2)
     return [struct.unpack_from('<I', pack, tab + 4 * i)[0] & ~1 for i in range(n)]
@@ -52,7 +52,7 @@ class Bits:
 
 
 def channels(anim, frame, bones=BONES, table=TABLE):
-    """Valeurs entières des 3 canaux de chaque os à l'image `frame` (>= 1), comme 0x0896B1F4."""
+    """Integer values of each bone's 3 channels at frame `frame` (>= 1), as 0x0896B1F4."""
     n = struct.unpack_from('<H', anim, 0)[0]
     f = (frame if frame + 1 < n else n - 1) - 1
     block, steps = f >> 4, f & 15
@@ -96,8 +96,8 @@ def base_pose(anim, bones=BONES):
 
 
 def pose(anim, frame, quat=True, bones=BONES):
-    """Pose de l'image `frame` : par os, (x, y, z, w). Rotations en quaternion (quat) ou en angles.
-    Image 0 : la pose de base seule (0x0896B120)."""
+    """Pose at frame `frame`: per bone, (x, y, z, w). Rotations as quaternions (quat) or angles.
+    Frame 0: the base pose alone (0x0896B120)."""
     rot, pos = scales(anim)
     base = base_pose(anim, bones)
     ch = channels(anim, frame, bones) if frame > 0 else [[0, 0, 0]] * bones
@@ -114,17 +114,17 @@ def pose(anim, frame, quat=True, bones=BONES):
 
 
 def pack_types(pack, off=0):
-    """Types des os d'un paquet 0x64 (u16 après le nombre d'os) : 4..7 rotation, sinon 3 flottants."""
+    """Bone types of a 0x64 pack (u16 after the bone count): 4..7 rotation, otherwise 3 floats."""
     n, bones = struct.unpack_from('<HH', pack, off + 2)
     return struct.unpack_from(f'<{bones}H', pack, off + 6)
 
 
 def pose_types(anim, frame, types):
-    """Pose d'une animation d'un paquet 0x64 aux types d'os quelconques (paquet des os souples, sous-fichier
-    4 du conteneur +9 : paires échelle (type 3) / rotation (type 7) par noeud MOP ; B3). En-tête : +4 u16
-    nombre d'os à flottants, +6 leurs pas, puis la pose de base (3 flottants ou 3 s16 par os), puis la
-    table des blocs. Par os : 3 flottants (échelle, position), ou quaternion (x, y, z, w) de la rotation.
-    Image 0 ou animation d'une image : la pose de base."""
+    """Pose of an animation of a 0x64 pack with any bone types (the soft-bone pack, sub-file
+    4 of the +9 container: scale (type 3) / rotation (type 7) pairs per MOP node). Header: +4 u16
+    count of float bones, +6 their steps, then the base pose (3 floats or 3 s16 per bone), then the
+    block table. Per bone: 3 floats (scale, position), or the rotation's quaternion (x, y, z, w).
+    Frame 0 or a one-frame animation: the base pose."""
     nf, rs, ps, npos = struct.unpack_from('<HBBH', anim, 0)
     steps = struct.unpack_from(f'<{npos}f', anim, 6)
     p, base, step, k = 6 + 4 * npos, [], [], 0

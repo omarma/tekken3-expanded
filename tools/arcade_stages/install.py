@@ -8,7 +8,8 @@ Run by the setup (launcher/setup_backend.py) when it is given tekken3.zip
 (Tekken 3 arcade, TET2/VER.E1): no MAME, a few seconds. Writes
 stage00.ast .. stage12.ast (pack.py, format pack.FORMAT), the stock
 fighters' HD selector faces (faces.py: face-NN-tile-hd.bin,
-face-NN-portrait-hd.bin) and version.txt
+face-NN-portrait-hd.bin), the board's finer HUD art (hud.py:
+hud-arcade.bin) and version.txt
 (version.ARCADE_STAGES_VERSION) into a temporary folder, then puts it in
 place of DIR (default workspace/arcade-stages/pack). CMakeLists.txt stages
 that folder beside the game as mods/arcade-stages, on PC and Android, where
@@ -25,14 +26,15 @@ TTT Stages. No MAME, a few seconds.
 from __future__ import annotations
 
 import argparse
-import shutil
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools/arcade_stages')]
+sys.path.append(str(ROOT / 'tools'))
 import version  # noqa: E402
+from remove_tree import remove_tree  # noqa: E402  B191: folders Explorer marked read-only
 
 DEFAULT_OUT = ROOT / 'workspace/arcade-stages/pack'
 DEFAULT_TTT_OUT = ROOT / 'workspace/ttt-stages/pack'
@@ -45,7 +47,7 @@ def install(tekken3: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
     start = time.time()
     arcade = decode.Arcade(tekken3, cache=False)
     temp = out.with_name(out.name + '.new')
-    shutil.rmtree(temp, ignore_errors=True)
+    remove_tree(temp)
     temp.mkdir(parents=True)
     for s in version.STAGES:
         path = temp / version.pack_name(s)
@@ -53,8 +55,10 @@ def install(tekken3: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
         say(f'stage {s:2}: {path.name} {path.stat().st_size} bytes')
     import faces
     faces.write(arcade, temp, say)          # the stock fighters' HD selector faces (B186)
+    import hud
+    hud.write(arcade, temp, say)            # the board's finer HUD art (F41)
     (temp / version.STAMP).write_text(f'{version.ARCADE_STAGES_VERSION}\n', encoding='utf-8')
-    shutil.rmtree(out, ignore_errors=True)
+    remove_tree(out)
     temp.replace(out)
     say(f'Arcade stages version {version.ARCADE_STAGES_VERSION} in {out} ({time.time() - start:.0f} s)')
     return out
@@ -69,14 +73,14 @@ def install_ttt(ttt1: Path, out: Path = DEFAULT_TTT_OUT, say=print) -> Path:
     src = ttt.Ttt(ttt1, cache=False)
     rom = music_install.c352_rom(ttt1)          # stage 4's thunder
     temp = out.with_name(out.name + '.new')
-    shutil.rmtree(temp, ignore_errors=True)
+    remove_tree(temp)
     temp.mkdir(parents=True)
     for s in version.TTT_STAGES:
         path = temp / version.pack_name(s)
         pack.save_ttt(ttt.Stage(src, s), path, src, rom)
         say(f'TTT stage {s:2}: {path.name} {path.stat().st_size} bytes')
     (temp / version.STAMP).write_text(f'{version.TTT_STAGES_VERSION}\n', encoding='utf-8')
-    shutil.rmtree(out, ignore_errors=True)
+    remove_tree(out)
     temp.replace(out)
     say(f'TTT stages version {version.TTT_STAGES_VERSION} in {out} ({time.time() - start:.0f} s)')
     return out

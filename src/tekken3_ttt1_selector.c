@@ -1,10 +1,15 @@
 /* An extra P1 character choice attached to Jin's selector cell. Jun retains
  * a separate host identity; Jin's original asset loader supplies the base slot. */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "gpu.h"
 #include "psx_sdl.h"
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_stage_select.h"
+#include "tekken3_ttt1_selector.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_ttt1_roster.h"
+#include "tekken3_native_moves.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,15 +17,8 @@
 extern uint16_t __real_tekken3_outfits_input(int player,uint16_t buttons);
 extern int __real_host_osd_outfit_image(int player,const uint32_t **pixels,int *w,int *h);
 extern void __real_host_osd_draw_sdl(SDL_Renderer *renderer);
-extern void tekken3_ttt1_select(int enabled);
-extern int tekken3_ttt1_roster_enabled(void);
-extern void tekken3_ttt1_roster_tick(void);
-extern uint16_t tekken3_guest_selector_input(int player,uint16_t buttons);
-extern uint16_t tekken3_native_moves_input(int player,uint16_t buttons);
-extern void tekken3_native_moves_tick(void);
 static int selecting,choice,locked,was_selecting;
 static uint16_t previous=0xffff;
-extern void tekken3_devil_jin_set(unsigned player,int on);
 /* Devil Jin easter egg: both punch buttons (raw active-low bits 0x8000 square
  * and 0x1000 triangle) held within a few frames of the press that confirms a
  * fighter. The game confirms on the first press it sees, so the second punch
@@ -31,8 +29,8 @@ static uint16_t egg_previous[2]={0xffff,0xffff};
 static int egg_window[2],egg_in_select;
 static void devil_jin_input(int player,uint16_t buttons) {
     if(player<0 || player>1)return;
-    uint32_t state=psx_mod_read_word(0x800ae204);
-    if(state==9 || state==10) {
+    uint32_t state=tekken3_screen();
+    if(state==TEKKEN3_SCREEN_SELECTOR || state==TEKKEN3_SCREEN_VS_GRID) {
         uint16_t pressed=egg_previous[player] & (uint16_t)~buttons;
         if(pressed & EGG_CONFIRM)egg_window[player]=EGG_FRAMES;
         if(egg_window[player]>0) {
@@ -45,8 +43,8 @@ static void devil_jin_input(int player,uint16_t buttons) {
 
 void tekken3_ttt1_selector_tick(void) {
     /* A new selector visit starts without any request. */
-    uint32_t state=psx_mod_read_word(0x800ae204);
-    int in_select=state==9 || state==10;
+    uint32_t state=tekken3_screen();
+    int in_select=state==TEKKEN3_SCREEN_SELECTOR || state==TEKKEN3_SCREEN_VS_GRID;
     if(in_select && !egg_in_select)
         for(unsigned p=0;p<2;p++){tekken3_devil_jin_set(p,0);egg_window[p]=0;}
     egg_in_select=in_select;
@@ -55,16 +53,16 @@ void tekken3_ttt1_selector_tick(void) {
     if(tekken3_ttt1_roster_enabled()) { selecting=0;return; }
     /* The GPU heuristic is unavailable in the software renderer. Gate this
      * SLUS-00402 shim on the loaded selector overlay and its native state. */
-    selecting=psx_mod_read_word(0x800ae204)==9 &&
-        psx_mod_read_half(0x800ae224)<=1 &&
-        psx_mod_read_word(0x8010ff4c)==0x27bdffd0 &&
+    selecting=tekken3_screen()==TEKKEN3_SCREEN_SELECTOR &&
+        tekken3_phase()<=1 &&
+        psx_mod_read_word(TEKKEN3_SELECTOR_OVERLAY)==TEKKEN3_SELECTOR_OVERLAY_CODE &&
         psx_mod_read_word(0x8010ff50)==0x3c028012;
     if(selecting && !was_selecting) {
         choice=locked=0;previous=0xffff;tekken3_ttt1_select(0);
     }
     if(selecting && psx_mod_read_byte(0x80098106)!=9)choice=locked=0;
     if(!selecting && was_selecting && (locked ||
-       (psx_mod_read_word(0x800ae204)==9 && psx_mod_read_half(0x800ae224)==2)))
+       (tekken3_screen()==TEKKEN3_SCREEN_SELECTOR && tekken3_phase()==2)))
         tekken3_ttt1_select(choice);
     was_selecting=selecting;
 }

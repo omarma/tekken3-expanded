@@ -1,209 +1,201 @@
 #!/usr/bin/env python3
 """A native's Dark Resurrection moveset as a pack for the Tekken 3 runtime (<Name>-DR-*).
 
-    python tools/psp/dr_pack.py paul [--moves "d/f+2" "d/f+1" "d+1+2"] [--out DIR]
+    python tools/psp/dr_pack.py jin [--moves "d/f+2" "d/f+1" "d+1+2"] [--out DIR]
 
-PSP-DR.md "A3 : conception": the pack starts from the native's TTT1 pack
+The pack starts from the native's TTT1 pack
 (<Name>-TTT1-combat.jmv / -tables.jst / -sfx.jus of the TTT1 catalogue: its
 graph, movement, reactions and sounds already fit the engine) and each move
-of the balance sheet (fiches/dr-<name>.tsv, A1) changes it:
+of the balance sheet (dr/<name>/moveset/sheet.tsv) changes it:
 
 - a move common to both (identical, modified, command changed) keeps its TTT1
-  record, numbers of the reference (Tekken 3, else TTT1; A2 rule 15), and
-  takes DR's animation retimed onto the record's frames (rule 16);
+  record, numbers of the reference (Tekken 3, else TTT1), and
+  takes DR's animation retimed onto the record's frames;
 - a new move gets a record of its own, a copy of the TTT1 move whose DR
-  reactions are the same (A2 rule 9), DR's numbers bounded by the Tekken 3
-  moves of the same level (rule 15), and the stance's entry for its command;
-- the stance plays DR's (decision 2 of the design), its first frame written to
+  reactions are the same, DR's numbers bounded by the Tekken 3
+  moves of the same level, and the stance's entry for its command;
+- the stance plays DR's, its first frame written to
   <Name>-DR-idle.poses too.
 
 Moves not listed keep TTT1's clips and numbers (the first milestone converts
 three moves). Writes <Name>-DR-combat.jmv, -tables.jst, -idle.poses, -sfx.jus
-and report.json into --out (workspace/dr-a3/roster), nothing into the shared
+and report.json into --out, nothing into the shared
 TTT1 catalogue.
 """
-import argparse, csv, json, struct, sys
+import argparse, csv, json, re, struct, sys
 from collections import Counter, defaultdict
 import numpy as np
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(ROOT / 'tools/t5'), str(ROOT / 'tools/ttt1')]
+sys.path[:0] = [str(HERE), str(ROOT / 'tools'), str(ROOT / 'tools/t5'), str(ROOT / 'tools/ttt1')]
 import dr_convert as X
 from pack_edit import Pack
 
 BASE_ID = 8192
 GUARD = 10                           # a reaction row's standing guard slot (HitEntry guard[0], +0x14)
-WALL = 135                           # DR's wall contact condition: not taken (A2 rule 1)
+WALL = 135                           # DR's wall contact condition: not taken
 NEW_PROVENANCE = 0x803f0000          # records the DR moves add (src/tekken3_ttt1_pack.h: below 0x80400000)
-JALON = ('d/f+2', 'd/f+1', 'd+1+2')
-# DR stances a fighter enters from its stance and Tekken 3 has not (A2 rule 14: a stance record with
-# lists of its own, stances()). Jin: Mental Alertness 2 (b+1), Mental Alertness 1 (1+3+4), Power
-# Stance (b+1+2); Lingering Soul Omen and its Soul Rage moves are left out (the user's choice,
-# 2026-10-26).
-# DR input sequences read as another command than the one the game takes: Jin's Complicated Wire is
-# stored N,d/f,N,d/f+2+4 (from the walk back), DR takes d, d/b, b+1+3 (the wiki's, filmed in PPSSPP).
-# reorder() for these natives (Paul's since 2026-10-31, the user's choice: DR's follow-ups on a hit,
-# Demolition Man, come with it; his pack was validated in A3 without it).
-REORDER = ('jin', 'deviljin', 'paul')
-# What reorder() adds since Paul joined it (Jin's and Devil Jin's packs were validated without it):
-# follow-ups on a hit at the frame the record hits, when the sheet's bounds moved it off DR's (Paul's
-# d+4 hits on 14, DR's on 15; hit_landed is true on the hit's frame only); the moves past them, which
-# only a hit opens (Demolition Man), with DR's reactions; recoveries() ends turning the fighter into a
-# record half_turns() turned (Incomplete Somersault landing face down).
-LATE_REORDER = ('paul',)
+MILESTONE = ('d/f+2', 'd/f+1', 'd+1+2')
+# The tables below are per moveset key, empty here: each character's entries are in its profile,
+# dr/<key>/moveset/profile.py and dr/<key>/model/profile.py (section DR_PACK), added at the end of this
+# block (tools/dr_profile.py fill(): a tuple gets the key when the profile's entry is true, a dict the
+# profile's entry under the key).
+# The movesets this module can build (tools/dr_import_version.py NATIVES and CHARACTERS: those built).
+NAMES = ()
+# reorder() for these movesets: DR's order of the entries Tekken 3 read as another move.
+REORDER = ()
+# What reorder() adds for these: follow-ups on a hit at the frame the record hits, when the sheet's bounds
+# moved it off DR's (hit_landed is true on the hit's frame only); the moves past them, which only a hit
+# opens, with DR's reactions; recoveries() ends turning the fighter into a record half_turns() turned.
+LATE_REORDER = ()
 # The reach of a moveset's hits (<Name>-DR-reach.txt, read by src/tekken3_dr_camera.c): each of the
 # victim's spheres is that much wider while the fighter's hits are tested. Tekken 3's fist is a bare
-# segment, DR's hits land wider: Jin's 1, 2, 4's 2 passed 340 from Paul's chest sphere (radius 300) where
-# DR's lands; the user chose a reach for every DR move (2026-10-28), 60 brings 1, 2, 4 to DR's 3 hits.
-REACH = {'jin': 60, 'deviljin': 60}
-# DR characters whose model has DR's hands (tools/psp/hands.py): their hand poses follow DR's, move by
-# move (<Name>-DR-hands.bin, hands()); the user's choice of 2026-10-29 (Devil Jin's stance claw).
-HANDS = ('deviljin',)
-# Their model's hand poses: the pose table's indices 0 (DR's open T-pose hand) .. HAND_STEPS (DR's guard claw),
-# closing evenly (tools/psp/hands.py: TTT1's closures, 0, 0.08 .. 0.95, 1).
+# segment, DR's hits land wider.
+REACH = {}
+# DR characters whose model has DR's hands: their hand poses follow DR's, move by move
+# (<Name>-DR-hands.bin, hands()).
+HANDS = ()
+# Whose stance keeps DR's default hands (no 0x814A on it): their guard fist is their model's closed hand.
+GUARD_DEFAULT = ()
+# Their model's hand poses: the pose table's indices 0 (DR's open T-pose hand) .. HAND_STEPS (DR's guard
+# claw), closing evenly (TTT1's closures, 0, 0.08 .. 0.95, 1).
 HAND_STEPS = 16
+# A model with a long hand table (one list per pose the moves ask for) says so beside its
+# files: <Name>-DR-handlists.txt, one line per hand, "hand first-entry pose pose ..." (the DR pose of each list
+# it stores, the k-th at entry first-entry + k of its table). Its moves then ask for DR's very poses with DR's
+# fades (hands_long, <Name>-DR-hands.bin version 3). Without the file, the 17 steps above.
+HAND_LISTS = 'handlists.txt'
+GUARD_FADE = 8          # frames back to the stance's hands on a record DR has no hand property on (GUARD_DEFAULT)
 # DR's own reactions on a victim in the air (condition 289), for <Name>-DR-air.txt (reactions(), read by
-# src/tekken3_dr_camera.c): the spinning lifts only, a move's own (Spinning Demon's 2nd hit sends the
-# falling victim up on aDw_ym_y01L, Tekken 3's reaction_air dropped him face up, the user's review of
-# 2026-10-31). The juggles' common falls (dwup_hei_xe, Dw_AIR00_Png) stay Tekken 3's (A2 rule 2).
-AIR_OWN = {'deviljin': ('aDw_ym_', 'aDw_c_')}
+# src/tekken3_dr_camera.c): a move's own spinning lifts, by animation prefix. The juggles' common falls
+# (dwup_hei_xe, Dw_AIR00_Png) stay Tekken 3's.
+AIR_OWN = {}
+# The records a victim of a DR reaction plays on the floor as DR does (<Name>-DR-ground.txt, read by
+# src/tekken3_dr_camera.c), by their DR move's name: lying, rolling, the get-ups and their kicks, the ukemi,
+# the deaths. Their pack records are Tekken 3's down states (engine aliases): a victim on its own moves went
+# from DR's roll (sDm_ROL00LD, Devil Jin's u/f+4) to its own Tekken 3 floor, turned there with its feet to the
+# attacker and rose as Tekken 3 does (design choice, 2026-11-25: a DR move's reaction is DR's to the end).
+# So are the crouch and stance DR's rolls end on (Co_zenCr00, Co_kouSt00): as Tekken 3's states 209 to 224 the
+# victim turned half round on them. Their ends, the plain crouch and stance, are its own again. A line's second
+# number is 2 on a way up (RISE_MOVES: standing or crouched get-up, roll, rising kick): a CPU victim lying on
+# DR's loop takes one at its end, Tekken 3's CPU knowing none of DR's lying states (it lay there for good).
+GROUND_MOVES = r'^(dw|dDm_death|cOKI_|sOKI_|Co_A|Co_U|Co_FRol|Co_BRol|Co_newUk|Co_DUkm|Co_zenCr|Co_kouCr|Co_zenSt|Co_kouSt)'
+RISE_MOVES = r'^(cOKI_|sOKI_|Co_AO|Co_UT|Co_Aoki|Co_Uoki|Co_ADwS)'
 # Attacks pushing a victim in the air by DR's curve (condition 289's), for <Name>-DR-airpush.txt (read by
-# src/tekken3_dr_camera.c, applied in reaction_air_arc_setup): Tekken 3's own air push is 160 in all,
-# Demolition Man's last hit sent Jin 1860 in DR (he landed 3600 from Paul, 2000 in Tekken 3; the user,
-# 2026-10-31).
-AIR_PUSH = {'paul': ('Pl_raklpW', 'Pl_raklp')}
+# src/tekken3_dr_camera.c, applied in reaction_air_arc_setup): Tekken 3's own air push is 160 in all, a
+# DR launcher's last hit can send the victim ten times as far.
+AIR_PUSH = {}
 # And their reaction in the air DR's whatever it is (Dw_AIR00_Png, not only AIR_OWN's lifts): Tekken 3's own
 # fall ended the victim's flight two frames after the hit, the push had no time to act.
 AIR_MOVES = AIR_PUSH
-# A DR character's lasers: DR move -> beam type of the runtime (src/tekken3_ttt1_combat.c laser_beams):
-# 6, 7, 8 and 9 DR's 1+2, u+1+2, the flight's 1+2 and its dive (Cross Infernal Destruction) frame by frame (measured in PPSSPP; the flight's sweeps
-# down then up into the sky, which TTT1's Devil Blaster, type 2, did not: the user, 2026-10-30). The
-# record's first limb is the pack's laser limb (0x3F), the second the type; the TTT1 move the command
-# played (Inferno, Air Inferno) leads to DR's.
-LASERS = {'deviljin': {'Dv_beam_00': 6, 'Dv_beam_01': 7, 'Dv_beam_03': 8, 'Dv_beam_05': 9, 'Dv_Beam_n': 10, 'Dv_beam_dw': 11}}
-# DR throws that deal their damage in several hits (frame, damage), the victim's life read in PPSSPP
-# (probe_dr.py deviljin "demo 92", workspace/dr-b3m/probe-beamn.pkl): Devil Jin's throw into the laser,
-# Dv_Beam_n, burns the thrown Jin nine times, 40 in all (Tekken 3 dealt the pack's 5 once as he landed).
-# Jin's u/f+1+2 (Jz_front_n, the victim's property 0x803C, his life read in PPSSPP): 2, 2, 2, 2, 4 then 28, 40
-# in all (Tekken 3 dealt 40 at once on frame 191); u/b held (Jz_front2_n) ends on 30, 42 (the pack had 30).
-THROW_HITS = {'deviljin': {'Dv_Beam_n': ((61, 5), (66, 5), (71, 5), (76, 5), (81, 4), (112, 4), (122, 4), (127, 4), (132, 4))},
-              'jin': {'Jz_front_n': ((51, 2), (52, 2), (53, 2), (54, 2), (65, 4), (171, 28)),
-                      'Jz_front2_n': ((51, 2), (52, 2), (53, 2), (54, 2), (65, 4), (171, 30))}}
+# A DR character's lasers: DR move -> beam type of the runtime (src/tekken3_ttt1_combat.c laser_beams),
+# measured frame by frame in PPSSPP. The record's first limb is the pack's laser limb (0x3F), the second the
+# type; the TTT1 move the command played leads to DR's.
+LASERS = {}
+# DR throws that deal their damage in several hits (frame, damage), the victim's life read in PPSSPP:
+# DR move -> ((frame, damage), ...).
+THROW_HITS = {}
 LASER_LIMB = 0x3f
 # DR hit points off the skeleton (game bones past 106) that stand in for a bone of it (limbs()): 112 is the
 # right foot's, where the kick's other moves have bone 16 (Jin's u/f+4 Jz_jprk00F [112, 0, 112, 15] against u+4
-# Jz_jprk00 [16, 0, 16, 15], the same kick from the knee, 15; Paul's Co_jprk00F [112, 0, 0, 0]). Unmapped, its
-# record hit with (0, 0, 13, 0): no capsule on the foot, u/f+4 never hit (B185). Paul's 111 (pol_ki00,
-# pol_sjk00F) and 114 (Tetsuzan's shoulder) stay to limbs()'s own rule.
+# Jz_jprk00 [16, 0, 16, 15], the same kick from the knee, 15). Unmapped, its record hit with (0, 0, 13, 0): no
+# capsule on the foot, u/f+4 never hit (B185). Other points (111, 114) stay to limbs()'s own rule.
 DR_POINTS = {112: 16}
-# A DR charge (Devil Jin's Infinite Power, b+1+2): the stance's command leads to its start move, which
-# goes on to the charge; there releasing the buttons fires a level by the frame (DR command 0x2000000,
-# the runtime's condition BUTTONS_UP on the buttons held, src/tekken3_ttt1_combat.c), the charge's
-# last frame the top level, another direction than the one held cancels.
-CHARGES = {'deviljin': dict(command='b+1+2', start='Jz_zettai_0', charge='HEIHACHI_TEST', buttons=0x3,
-                            levels=('Jz_boost_Lv1', 'Jz_boost_Lv2', 'Jz_boost_Lv3'), cancel='Dv_boost_00E')}
+# A DR charge: the stance's command leads to its start move, which goes on to the charge; there releasing
+# the buttons fires a level by the frame (DR command 0x2000000, the runtime's condition BUTTONS_UP on the
+# buttons held, src/tekken3_ttt1_combat.c), the charge's last frame the top level, another direction than
+# the one held cancels.
+CHARGES = {}
 BUTTONS_UP = 84
 # DR moves a character plays turned round from the move before: DR's heading (player + 0x20) goes round by
-# 180 degrees in the dive (Dv_beam_04 at its frame 65, measured in PPSSPP on Command List demo 13), so
-# Cross Infernal Destruction (Dv_beam_05) faces the opponent it flew over; Tekken 3 kept the fighter's
-# facing and Devil Jin turned his back to Jin at once, the beam behind him (the user, 2026-10-31). The
-# records leading there turn the fighter with the change (kind bit 0x80, as half_turns()).
-HEADING_TURNS = {'deviljin': ('Dv_beam_05',)}
+# 180 degrees during a move, so the next one faces the opponent it passed; Tekken 3 kept the fighter's
+# facing. The records leading there turn the fighter with the change (kind bit 0x80, as half_turns()).
+HEADING_TURNS = {}
 # The characters whose redirected entries take DR's window when DR has two moves on the command from the
-# same move (hook): Devil Jin's 4~3. Paul's and Jin's packs, validated before, keep TTT1's windows.
-TWIN_WINDOWS = ('deviljin',)
+# same move (hook). The others keep TTT1's windows.
+TWIN_WINDOWS = ()
+# The characters whose jump attacks stay out of the reactions' vote (reaction_owners) on the TTT1 records
+# hidden() now puts them on: packs that had them on copies of ground moves, which do not vote, and whose
+# reactions were validated so (B193). The others' already played TTT1's records and voted.
+JUMP_UNVOTED = ()
 # A DR character's round start and end on the engine's aliases (ALIA chunk): 0 and 2 the round 1
-# intros (fighter_round_start_move), 0xD67..0xD6A the round win by the button held, 1 to 4, as DR's
-# Dj_Direct picks its wins (fighter_win_pose_start), 0xD6C the loser left standing (fighter_start_move)
-# and the loop its end goes on to. DR's own animations, whole: one longer than a record (255 frames)
-# is played faster to fit (Dj_Win_B 404, Dj_Win_D_n 301).
-# Alias 1, the next rounds' start: DR's stance itself (TTT1's 128 frames put him in a guard of their own
-# between the win and the fight; the user, 2026-10-30).
-CEREMONIES = {'deviljin': {0: 'Dj_Start_A', 1: 'Jz_sKAM00_', 2: 'Dj_Start_A', 0xd67: 'Dj_Win_A', 0xd68: 'Dj_Win_B',
-                           0xd69: 'Dj_Win_C', 0xd6a: 'Dj_Win_D_n', 0xd6c: ('Male_Rnd_Lose_01', 'lose01Lp')}}
+# intros (fighter_round_start_move), 0xD67..0xD6A the round win by the button held, 1 to 4, as DR picks
+# its wins (fighter_win_pose_start), 0xD6C the loser left standing (fighter_start_move) and the loop its
+# end goes on to. DR's own animations, whole: one longer than a record (255 frames) is played faster to
+# fit. Alias 1, the next rounds' start: DR's stance itself.
+CEREMONIES = {}
 # The round 1 intros' last frames blended into the stance (ceremonies()): DR cuts to the opponent before
-# Dj_Start_A's end, which stands upright, and Tekken 3's 16-frame tail blend snapped Devil Jin into his
-# guard as the fight started (the user, 2026-10-30). Its last 75 frames barely move: 48 of them blend.
+# the intro's end, and Tekken 3's 16-frame tail blend snapped the fighter into his guard as the fight
+# started. Its last 75 frames barely move: 48 of them blend.
 INTRO_ALIASES, INTRO_SETTLE = (0, 2), 48
 # The ceremonies' sounds as DR plays them (ceremony_sounds()), from the move's extra properties: 0x80DD at
-# a frame says a line (its value from LINES[name] on: Devil Jin 0xB1..0xB3, his three lines, the
-# container +10 of his group), 0x815A a sound in the cries' own coding (0x2002: attack cry 2, voice 3,
-# found at that frame in PPSSPP's sound). Each record gets an event script of its own (the TTT1 one
-# played TTT1's swings and cries at TTT1's frames, on DR's animations): ids from CEREMONY_SCRIPTS, past
-# TTT1's (1682 at most), the engine's 4096 shared by both fighters. A line is the pack's sound
-# LINE_SOUND + n (tools/psp/dr_sounds.py; silent while the .jus has none). DR's 0x8019 / 0x801B sounds
-# are not in our banks: left out.
-LINES = {'deviljin': 0xb1}
+# a frame says a line (its value from LINES[name] on, the container +10 of the character's group), 0x815A a
+# sound in the cries' own coding (0x2002: attack cry 2, voice 3, found at that frame in PPSSPP's sound).
+# Each record gets an event script of its own (the TTT1 one played TTT1's swings and cries at TTT1's
+# frames, on DR's animations): ids from CEREMONY_SCRIPTS, past TTT1's (1682 at most), the engine's 4096
+# shared by both fighters. A line is the pack's sound LINE_SOUND + n (tools/psp/dr_sounds.py; silent while
+# the .jus has none). DR's 0x8019 / 0x801B sounds are not in our banks: left out.
+LINES = {}
 # Ceremonies played whole at DR's speed, past a record's 255 frames: the rest on a record of its own the first
 # one's end goes to, the round's end held until it is over (src/tekken3_ttt1_sfx.c, a DR character's win pose).
-# Devil Jin's win 2 (404 frames) with its whole line (the user, 2026-10-30).
-CEREMONY_WHOLE = {'deviljin': ('Dj_Win_B',)}
-CEREMONY_SCRIPTS = {'deviljin': 4000}
-# F35: event scripts of the DR moves' timed sounds (move_sounds()), past TTT1's and below the ceremonies'.
-MOVE_SCRIPTS = {'jin': 3700}
+CEREMONY_WHOLE = {}
+CEREMONY_SCRIPTS = {}
+# Event scripts of the DR moves' timed sounds (move_sounds()), past TTT1's and below the ceremonies'.
+MOVE_SCRIPTS = {}
 LINE_SOUND, SFX_MARK = 1026, 0x800
-# DR's common sounds (0x815A 0x10nn, bank 4991): the pack's sound COMMON_SOUND + n, those dr_voices.json lists
-# (Devil Jin's win 4 crackle, 0x22).
+# DR's common sounds (0x815A 0x10nn, bank 4991): the pack's sound COMMON_SOUND + n, those its voices.json lists (dr/<key>/moveset).
 COMMON_SOUND = 1100
 # The characters whose DR moves light the strong-hit effect on a bone as DR does (move_effects()): 0x8019 at a
-# frame, its bone (Devil Jin's electric sparks: his stance's, walk's, Mukurowari...), and 0x801B 0x803, bone 8
-# (the high byte: his hand), the charge's glow (Infinite Power's charge, 30 / 40 / 47 / 55; win 2's fist). The
-# user, 2026-10-30: "a sort of super charge in his arm".
-DR_EFFECTS = ('deviljin',)
+# frame, its bone, and 0x801B 0x803, bone 8 (the high byte: the hand), a charge's glow.
+DR_EFFECTS = ()
 # Characters whose DR follow-ups off the sheet are all converted (hidden()): to the strings' ends, from
-# every move the pack plays, DR's animation on the TTT1 records they reuse. The user's choice of
-# 2026-10-30 (DR's Command List demos: Devil Jin's 10-hit strings, Wind God Step's follow-ups);
-# Paul and Jin too since 2026-10-31 (the user: the wiki's moves the sheet lacked: Paul's Demolition Man (its
-# just frame), Incomplete Somersault and Down Strike, Jin's WS+3 and Black Out, and all DR's follow-ups off
-# the sheet).
-DEEP_FOLLOWUPS = ('deviljin', 'paul', 'jin')
-# DR's condition 143: the fighter is character <parameter> (26 opens Devil Jin's Mukurowari from the jump and
-# Ultimate Tackle from the side step, both played by his Command List demos; 2, 8, 10... open the side
-# steps' moves of others). Always true for his own moves, so an entry with nothing else is unconditional.
-# Jin is 9 (read at +0x3E in PPSSPP): his u/f+1+2 throw (Thrmv_B2_00) is 143 9 from the jump's take-off, the
-# 151 0 moves of move_sheet.PLAYED (u/f+2, u+2) come in through it too. Paul is 0: his side step's 1 and 3
-# (Pl_sdhzlp00, Pl_shiranui: SS+1 / SS+3 of the wiki's movelist) are 143 0.
-DR_CHARACTER = {'deviljin': 26, 'jin': 9, 'paul': 0}
-# DR's condition 151, parameter 0: the fighter played by a person, 1 by the computer (Devil Jin's 1, 1, 2: Jz_lpf
-# -> Jz_rp1 on 2 under 151 0, on a hit alone under 151 1; DR's Command List demo plays it as a person).
+# every move the pack plays, DR's animation on the TTT1 records they reuse.
+DEEP_FOLLOWUPS = ()
+# DR's condition 143: the fighter is character <parameter> (2, 8, 10... open the side steps' moves of
+# characters). Always true for his own moves, so an entry with nothing else is unconditional. The
+# character's number (read at +0x3E in PPSSPP).
+DR_CHARACTER = {}
+# DR's condition 151, parameter 0: the fighter played by a person, 1 by the computer (a string's follow-up
+# taken on the button under 151 0, on a hit alone under 151 1; DR's Command List demo plays it as a person).
 DR_PLAYED = (151, 0)
 # DR's condition 101: the opponent is down; Tekken 3's condition 53, the opponent's move lying (attribute 4,
-# cancel_cond_test). Devil Jin's d/f+1+2 goes on to Hellfire Incinerator (Dv_beam_00d -> Dv_beam_dw, its
-# Command List entry 59) on a fighter down (on_down(), the characters of DEEP_FOLLOWUPS).
+# cancel_cond_test), for the follow-ups on a fighter down (on_down(), the characters of DEEP_FOLLOWUPS).
 DR_OPPONENT_DOWN, T3_OPPONENT_DOWN = (101, 0), 53
-# Devil Jin's Thrmv_B2_01 (the throw into the laser, Dv_Beam_n) is stored N,f,d+1, DR takes the half circle
-# f,b,d/b,d,d/f,f+1+2 (its Command List demo 75 and the sheet).
-# Paul's Burning Spear (Pl_Fvlbo00) is stored N,f,d,d/b+1 as Devil Jin's Laser Cannon: DR takes b, f+1 (filmed
-# 2026-10-31; Tekken 3 played f+1 there).
-COMMANDS = {'paul': {'Pl_Fvlbo00': 'N,b,N,f+1', 'Thrmv_B2_00': 'N,f,N,f+1+2'},   # Push Away, stored as a 5-button chain
-            'jin': {'Thrmv_B1_L0': 'd,d/b,b+1+3', 'Jz_karate01': 'N,b,N,f+2'},   # Evil Intent, stored 3+4,N,N+1+2
-            'deviljin': {'Thrmv_B1_L0': 'd,d/b,b+1+3', 'Thrmv_B2_01': 'f,b,d/b,d,d/f,f+1+2'}}
-# A DR character TTT1 does not have: no TTT1 move left in his pack (the user, 2026-10-31: Devil Twister,
-# SS+2, played Jin's TTT1 move). An attack still on its TTT1 animation becomes DR's move of that command
-# from the same state, or goes (no_ttt1()).
-NO_TTT1 = ('deviljin', 'paul', 'jin')
+# DR moves stored under another command than the one DR takes (its Command List demos, the wiki's).
+# DR move -> command.
+COMMANDS = {}
+# A DR moveset with no TTT1 move left in its pack (2026-10-31): an attack still on its TTT1 animation
+# becomes DR's move of that command from the same state, or goes (no_ttt1()).
+NO_TTT1 = ()
 # Back turned: DR's conditions 57 (the back to the opponent), 65 and 66 (turned away on one side or the other:
 # Co_R_rp00L / Co_R_lp00R), on the stance's and the jumps' own entries; Tekken 3's 36 (opp_angle_diff
-# > 0x4000), 37 and 38 (unk_02E 110..180 / 180..250 degrees: TTT1 puts its L move under 37, its R one under
-# 38 and on 1+2 under 36, as DR its 65 / 66 / 57; t3-ps1 cancel_cond_test). back_turned() makes DR's moves,
-# no_ttt1() sends TTT1's entries under these conditions to them.
+# > 0x4000), 37 and 38 (the actor's angle at +0x2E, 110..180 / 180..250 degrees: TTT1 puts its L move under 37, its R one under
+# 38 and on 1+2 under 36, as DR its 65 / 66 / 57; cancel_cond_test in the game's code). back_turned() makes DR's moves,
+# no_ttt1() sends TTT1's entries under these conditions to them. Every moveset with no TTT1 move (NO_TTT1).
 BACK_TURNED = {36: (57, 0), 37: (65, 0), 38: (66, 0)}
-BACK_TURNED_DR = ('paul', 'jin')                  # Devil Jin's pack, validated without them, left as it is
-# TTT1's throws and what follows them stay (no_ttt1()): DR's tackle mounts (Co_tacF_n, Co_tp_*, Ul_*: a pair
-# of moves, attacker and victim, for every punch and escape) are not converted yet, and without TTT1's Paul's
-# d/b+1+2 and Jin's running tackle stopped at the grab (2026-10-31).
-TTT1_THROWS_KEPT = ('paul', 'jin')
+# TTT1's throws and what follows them stay (no_ttt1()), for every moveset: DR's tackle mounts (Co_tacF_n,
+# Co_tp_*, Ul_*: a pair of moves, attacker and victim, for every punch and escape) are not converted yet, and
+# without TTT1's a running tackle stopped at the grab (2026-10-31; a tackle that mounts the victim and
+# punches him, for every DR moveset since 2026-11-25). The run (2026-11-25): TTT1's tackle on contact (Tekken 3's
+# condition 51, the runner pushing the opponent) is on the run's second part only, DR's too (sRUN__01F ->
+# Co_runtac00); a run from further away than DR's Practice walls allow touched the opponent in the run's loop, which
+# has only the stomp on a lying opponent (condition 55, DR's Co_runspA00), and went through him: every record of
+# the run takes the tackle on contact, before the stomp. TTT1's tackle, mount and stomp are DR's moves frame for
+# frame (TTT1 took them from Tekken 5): run_moves() plays DR's animations on them, both sides.
+RUN_STOMP, RUN_CONTACT = 55, 51
+RUN_DR = {RUN_CONTACT: 'Co_runtac00', RUN_STOMP: 'Co_runspA00'}
+RUN_DR_FAMILY = ('Co_t', 'Co_r', 'Ul_', 'Pl_t')    # DR's tackle, mount, stomp and their victims' moves
+GRAB_RANGES = (1408, 1536)            # a throw's side conditions' range (Co_runtac00, Jz_dslp -> Dv_dsrp00n)
 # The side steps: the pack's step (u or d tapped, then N: 15 frames, then its 25-frame end) on DR's whole
 # step (sSTEP_01L / R, 40 frames, SS in DR), the side matched by heading (+90 degrees the left one).
-# Devil Twister (Dv_meiouken) is N+2 from it in DR, under condition 143 on him.
-SIDE_STEPS = {'deviljin': (('8003d06c', '8003d0a0', 'sSTEP_01L'), ('8003d0d4', '8003d108', 'sSTEP_01R')),
-              'paul': (('8003d344', '8003d378', 'sSTEP_01L'), ('8003d3ac', '8003d3e0', 'sSTEP_01R'))}
-STANCES = {'jin': ('Jz_zettai_0', 'Jz_hadohB00', 'tac02xk'),   # DR's order on b+1+2: Power Stance first
-           # Devil Jin's flight (3+4, then Dv_beam_02off: 1+2 Infernal Destruction, the user's choice of 2026-10-29)
-           'deviljin': ('Dv_beam_02', 'Dv_beam_02off')}
-
+SIDE_STEPS = {}
+# DR stances a fighter enters from its stance and Tekken 3 has not (a stance record with lists of its
+# own, stances()), in DR's order on their command.
+STANCES = {}
+import dr_profile
+dr_profile.fill('dr_pack', globals())
 
 def validate(p):
     """The runtime's checks on a combat pack (src/tekken3_ttt1_pack.h ttt1_pack_validate), so a
@@ -250,27 +242,33 @@ def num(v):
 
 
 def sheet(name):
-    return {r['commande']: r for r in csv.DictReader(open(ROOT / f'fiches/dr-{name}.tsv', encoding='utf-8'), delimiter='\t')}
+    return {r['command']: r for r in csv.DictReader(open(dr_profile.moveset_file(name, 'sheet.tsv'), encoding='utf-8'), delimiter='\t')}
+
+
+def status_kind(status):
+    """A sheet status without its details: 'modified: damage' -> 'modified', 'missing from DR (DR: = f+2)'
+    -> 'missing from DR'."""
+    return status.split(':')[0].split(' (')[0]
 
 
 def bounds_of_new(rows, r):
-    """DR's numbers bounded by the Tekken 3 moves of the same level (A2 rule 15): first active
+    """DR's numbers bounded by the Tekken 3 moves of the same level: first active
     frame no faster than the fastest, block advantage no better than the best, damage in range."""
-    level = r['DR niveau']
-    t3 = [x for x in rows.values() if x['T3 niveau'] == level and num(x['T3 1re active'])]
-    first, damage, block = num(r['DR 1re active']), num(r['DR dégâts']), num(r['DR garde'])
+    level = r['DR level']
+    t3 = [x for x in rows.values() if x['T3 level'] == level and num(x['T3 first active'])]
+    first, damage, block = num(r['DR first active']), num(r['DR damage']), num(r['DR block'])
     out = dict(first=first, damage=damage, block=block, notes=[])
     # No damage, no attack to bound: Jin's Power Stance (Jz_zettai_1, active from frame 1 to 55)
     # came out a 40 damage unblockable at frame 43.
     if t3 and damage:
-        fastest = min(num(x['T3 1re active']) for x in t3)
+        fastest = min(num(x['T3 first active']) for x in t3)
         if first < fastest: out['notes'].append(f'first {first} -> {fastest} (fastest T3 {level})'); out['first'] = fastest
-        dmg = [num(x['T3 dégâts']) for x in t3 if num(x['T3 dégâts']) is not None]
+        dmg = [num(x['T3 damage']) for x in t3 if num(x['T3 damage']) is not None]
         lo, hi = min(dmg), max(dmg)
         if not lo <= damage <= hi:
             out['notes'].append(f'damage {damage} -> {min(max(damage, lo), hi)} (T3 {level} {lo}..{hi})')
             out['damage'] = min(max(damage, lo), hi)
-        guards = [num(x['T3 garde']) for x in t3 if num(x['T3 garde']) is not None]
+        guards = [num(x['T3 block']) for x in t3 if num(x['T3 block']) is not None]
         if block is not None and guards and block > max(guards):
             out['notes'].append(f'block {block:+d} -> {max(guards):+d} (best T3 {level})'); out['block'] = max(guards)
     return out
@@ -279,8 +277,8 @@ def bounds_of_new(rows, r):
 class Builder:
     def __init__(s, name, pack_dir=None):
         import move_sheet as MS
-        # The pack radical: the native's name (Paul-TTT1-* -> Paul-DR-*), or a DR character's (DevilJin-TTT1-*,
-        # the easter egg's pack, -> DevilJin-DR-*, the DR family's files of docs/DR-ROSTER.md).
+        # The pack radical: the native's name (Jin-TTT1-* -> Jin-DR-*), or a DR character's own
+        # (<Name>-TTT1-* -> <Name>-DR-*).
         dr_name, key, s.Name = X.fighter(name)
         s.name = name
         s.rows = sheet(name)
@@ -304,9 +302,12 @@ class Builder:
         s.tables = bytearray((s.pack_dir / f'{s.Name}-TTT1-tables.jst').read_bytes())
         s.ttt1_clips = {s.pack.word(k, 0) for k in range(len(s.pack.records))}   # no_ttt1()
         s.step_tails = {}                            # side_steps(): tail record -> (DR move, its first frame)
-        ground = Path(__file__).with_name('data') / f'dr_ground_turns_{name}.json'
+        s.unvoted = set()                            # TTT1 records a jump's or a fighter down's DR attack plays
+        s.lying_moves = set()                        # lying_states(): DR's lying states the pack plays
+        s.ttt1_kept = set()                          # lying_states(): TTT1 attacks no_ttt1() leaves
+        ground = dr_profile.moveset_file(name, 'ground_turns.json')
         s.ground_turns = {k: v for k, v in json.loads(ground.read_text()).items() if not k.startswith('_')} if ground.exists() else {}
-        turns = Path(__file__).with_name('data') / f'dr_turns_{name}.json'
+        turns = dr_profile.moveset_file(name, 'turns.json')
         s.turns = {k: v for k, v in json.loads(turns.read_text()).items() if not k.startswith('_')} if turns.exists() else {}
 
     def dr_bounds(s, mi, anim):
@@ -322,19 +323,19 @@ class Builder:
         return [0, b[45], b[46], min(free, frames - 1), frames - 1]
 
     def clip(s, mi, dst):
-        anim, lacet = s.cv.ch.move(mi)
+        anim, root_yaw = s.cv.ch.move(mi)
         src = s.dr_bounds(mi, anim)
         times, stretch = X.retime(src, dst)
         s.timemap[mi] = (src, dst)
         # A segment of one frame or none (DR's single active frame against two) is a hold, not a stretch.
         spans = [b - a for a, b in zip(dst, dst[1:]) if b > a]
         flagged = any((x > 1.5 or x < 1 / 1.5) and span > 1 for x, span in zip(stretch, spans))
-        return s.turned(mi, s.cv.poses(anim, lacet, times), times), dict(dr=src, target=dst, stretch=[round(x, 2) for x in stretch], flagged=flagged)
+        return s.turned(mi, s.cv.poses(anim, root_yaw, times), times), dict(dr=src, target=dst, stretch=[round(x, 2) for x in stretch], flagged=flagged)
 
     def turned(s, mi, poses, times):
-        """poses turned about the fighter's floor point by DR's own turn of the move (data/dr_turns_<name>.json,
+        """poses turned about the fighter's floor point by DR's own turn of the move (dr/<name>/moveset/turns.json,
         measured in PPSSPP): DR turns Jin 20 degrees through d+4's sweep (3 a frame, frames 8 to 16), which
-        its animation lacks; without it the foot passed Paul's knee by and the sweep missed. A DR turn to
+        its animation lacks; without it the foot passed the victim's knee by and the sweep missed. A DR turn to
         the left is one to the right in Tekken 3's channels (C turns y over: the measured sign, -1, hit)."""
         curve = s.turns.get(s.dr.m.moves[mi]['name'])
         if not curve: return poses
@@ -352,9 +353,9 @@ class Builder:
         """A move both games have: the TTT1 record, the reference's numbers (Tekken 3, else TTT1),
         DR's animation retimed onto them. Where Tekken 3 frees the attacker at another frame than
         TTT1, the record's end entry and its clip move by as much (the block advantage follows)."""
-        mi, ri = s.by_name[r['DR coup']], s.by_addr[r['TTT1 coup']]
-        ref = 'T3' if r['T3 coup'] else 'TTT1'
-        first, last, dmg = num(r[f'{ref} 1re active']), num(r[f'{ref} dernière active']), num(r[f'{ref} dégâts'])
+        mi, ri = s.by_name[r['DR move']], s.by_addr[r['TTT1 move']]
+        ref = 'T3' if r['T3 move'] else 'TTT1'
+        first, last, dmg = num(r[f'{ref} first active']), num(r[f'{ref} last active']), num(r[f'{ref} damage'])
         rec = s.pack.records[ri]
         if first is not None and ((rec[45], rec[46]) != (first, last) or
                                   (dmg is not None and (struct.unpack_from('<I', rec, 20)[0] & 0x3fff) != dmg)):
@@ -362,15 +363,15 @@ class Builder:
         dst = s.rec_bounds(ri)
         if first is not None: dst[1:3] = [first, last]
         late = 0
-        if ref == 'T3' and num(r['T3 libre']) is not None and num(r['TTT1 libre']) is not None:
-            late = num(r['T3 libre']) - num(r['TTT1 libre'])
+        if ref == 'T3' and num(r['T3 free']) is not None and num(r['TTT1 free']) is not None:
+            late = num(r['T3 free']) - num(r['TTT1 free'])
         if late:
             dst[3] += late; dst[4] += late
             s.set_free(ri, dst[3])
         poses, info = s.clip(mi, dst)
         s.pack.set_clip(ri, poses)
         s.dr2rec[mi] = ri
-        s.report['moves'][cmd] = dict(kind=r['statut'], record=ri, reference=ref, free_moved=late, **info)
+        s.report['moves'][cmd] = dict(kind=r['status'], record=ri, reference=ref, free_moved=late, **info)
 
     def set_free(s, ri, free):
         entries = [list(e) for e in s.pack.cancels(ri)]
@@ -433,8 +434,9 @@ class Builder:
         except (ValueError, KeyError): return False
 
     def code_of(s, label):
-        # No input: the clip's own follow-up, command 0x0010 in the packs (as TTT1 writes it; 0 made
-        # Pl_Tetsuzan -> Pl_TetsuzanA at frame 11 replay Tetsuzan from its start, without the hit).
+        # No input: the clip's own follow-up, command 0x0010 in the packs (as TTT1 writes it; 0 made a
+        # follow-up going on with its parent's animation at frame 11 replay the parent from its start,
+        # without the hit).
         if label in ('', '-'): return 0x10
         if ',' in label: return s.sequence(label)
         names = {'d/b': 1, 'd': 2, 'd/f': 3, 'b': 4, 'N': 5, 'f': 6, 'u/b': 7, 'u': 8, 'u/f': 9}
@@ -445,6 +447,12 @@ class Builder:
         if all(x in names for x in parts[0].split('|')):
             for x in parts.pop(0).split('|'): dirs |= 1 << (names[x] - 1)
         return sum(1 << (int(b) - 1) for b in parts) | dirs << 5
+
+    def in_air_records(s):
+        """The records playing nothing but DR moves in the air (an air window, T5 move field 12: the jumps)."""
+        moves = defaultdict(list)
+        for q, k in s.dr2rec.items(): moves[k].append(q)
+        return {k for k, qs in moves.items() if all(s.dr.raw[q][12] for q in qs)}
 
     def hook(s, cmd, mi, ri, own_only=False, enter_as=None):
         """Entries into new record ri: from DR's parent move P, into the pack lists that already lead
@@ -464,16 +472,21 @@ class Builder:
             if p in s.dr2rec: lists.add(s.dr2rec[p])
             if p == stance: lists.add(s.pack.neutral)
             targets = {BASE_ID + x for x in sib}
+            # A record playing a DR move in the air (a jump) stands for nothing but that move: its take-off
+            # shares DR's crouch entries (N to st2cr_00_Rv on 1..8), so the jump's list passed for the
+            # crouch's, and d/f+1, f+2, u/f+3... went into the jump on frames 1..255: the ground move came
+            # out in mid-air (B193). It gets the entries of its own DR list only (P's record, above).
+            in_air = s.in_air_records()
             # A stance of DR's own (stances()) is its record only: its crouch dash sibling put Mental
             # Alertness 2's 1 in every list leading to the crouch dash.
             for k in range(0 if own_only or p in s.own else len(s.pack.records)):
-                if k == ri: continue
+                if k == ri or k in in_air: continue
                 # A list stands for P when it leads to most of P's siblings it could (a third at least,
                 # two at least), not when one shared follow-up is there.
                 hits = {e[3] for e in s.pack.cancels(k) if not e[1] and e[3] in targets}
                 if len(hits) >= max(1, min(2, len(targets)), len(targets) // 3): lists.add(k)
             # The TTT1 record one of these goes on into at its end, when DR has no move for it (TTT1's
-            # walk back 7 loops in 8, Jz_sWALKB is 7 only): Devil Jin's d, d/b, b+1+3 at the rhythm of
+            # walk back 7 loops in 8, Jz_sWALKB is 7 only): a DR moveset's d, d/b, b+1+3 at the rhythm of
             # DR's demo, b held before the buttons, came out walking back. An input sequence only,
             # whose steps go through these records.
             mapped = set(s.dr2rec.values())
@@ -498,8 +511,8 @@ class Builder:
                 if own and q is not None and q != p and not any(d == mi and s.same_code(l, code) for l, d in s._dests.get(q, ())):
                     continue
                 if (k, code) in seen:
-                    # A second DR entry of that command to this move, the next frames (Pl_t_slpF's b to
-                    # Bodyswy on 14..14, then 15..16, both leaving at 16): one window.
+                    # A second DR entry of that command to this move, the next frames (d/f+1's b to
+                    # its sway on 14..14, then 15..16, both leaving at 16): one window.
                     entries = [list(e) for e in s.pack.cancels(k)]
                     joined = False
                     for e in entries:
@@ -510,33 +523,46 @@ class Builder:
                 seen.add((k, code))
                 entries = [list(e) for e in s.pack.cancels(k)]
                 # The same command there leads to another move: redirected, unless DR goes from P to
-                # that move too (by an earlier, conditional entry: Deathfist before Pl_sidrp from the
+                # that move too (by an earlier, conditional entry: one move before another from the
                 # qcf state), then DR's order is kept, the new entry right after it.
                 same, kept = [], None
                 for i, e in enumerate(entries):
                     if e[0] == code and not e[1]:
                         old = rec2dr.get(e[3] - BASE_ID)
-                        # Or when that entry is the list's only way to its move (Deathfist, reached in the
-                        # TTT1 graph by 2 from a rising record where DR's 2 is Pl_sidrp): Tekken 3's
-                        # command stays its move's (A2 rule 14). b+2 doing 2 is left: 2 still leads there.
+                        # Or when that entry is the list's only way to its move (one reached in the
+                        # TTT1 graph by 2 from a rising record where DR's 2 is another move): Tekken 3's
+                        # command stays its move's. b+2 doing 2 is left: 2 still leads there.
                         only = not any(x[3] == e[3] and x[0] != code for x in entries)   # another command, not a twin entry
                         if old is not None and old != mi and (only or any(d == old and s.same_code(l, code) for l, d in s._dests.get(p, ()))):
                             kept = i if kept is None else kept
                         else: same.append(e)
+                # A jump tells its attacks apart by the frame it leaves at (DR's sJUMP_00F: 4 on 1..8 from
+                # frame 1 to Jz_jprk00F, on 1..15 from 15 to Co_jprk01F, 1..23 from 23, 1..31 from 31), as
+                # TTT1's list does: only its entry of DR's starting frame is this move's. All of them taken,
+                # 4 in mid-air replayed u/f+4's take-off from frame 1 (B193).
+                # Another frame than theirs (the short hop's 1 on 1..35 from 34 to the landing's Co_syalp00,
+                # after the three of its attacks; the neutral jump's 2 on 1..8 from 1 to sJUMP_00H, not its 2
+                # from 31 to Co_jprp03): none of them, the entry after theirs.
+                starts = {e[7] for e in same}
+                if k == s.dr2rec.get(p) and s.dr.raw[p][12] and same:
+                    if min(w[2], 255) in starts: same = [e for e in same if e[7] == min(w[2], 255)]
+                    else:
+                        kept = max(i for i, e in enumerate(entries) if any(e is x for x in same))
+                        same = []
                 if same:
-                    # DR has another move on the same command from P (Dj_rk00: 3 on frame 1 the flight, 3 on
-                    # 1..5 Dv_hasai): the redirected entry takes DR's window, not TTT1's (1..5 took 4~3).
+                    # DR has another move on the same command from P (3 on frame 1 to one move, 3
+                    # on 1..5 to another): the redirected entry takes DR's window, not TTT1's (1..5 took 4~3).
                     # In P's own record only (the lists standing for P keep their windows).
                     twin = s.name in TWIN_WINDOWS and k == s.dr2rec.get(p) and any(d != mi and s.same_code(l, code) for l, d in s._dests.get(p, ())) \
                         and any(d == mi and s.same_code(l, code) for l, d in s._dests.get(p, ()))
                     for e in same:
                         e[3] = BASE_ID + ri
                         if twin and w[1] < e[6]: e[5:8] = [max(w[0], 0), min(w[1], 255), min(w[2], 255)]
-                        # DR leaves the parent at a set frame before its hit (pol_sk00 -> pol_sk00G
+                        # DR leaves the parent at a set frame before its hit (d+4 -> its 2 follow-up
                         # at 12, its kick at 15): the follow-up's hit replaces the parent's. TTT1's
-                        # window (d+4 -> 2: 1..14, start 14) let d+4 hit at 14 and pol_sk00G again
+                        # window (d+4 -> 2: 1..14, start 14) let d+4 hit at 14 and the follow-up again
                         # at 15 (3 hits to DR's 2). The entry that goes on with the clip (transition
-                        # 2, G plays pol_sk00's animation), not the late one restarting it.
+                        # 2, the follow-up plays d+4's animation), not the late one restarting it.
                         first = s.pack.records[k][45]
                         if (k == s.dr2rec.get(p) and first and w[1] == w[2] < first <= e[7] and e[4] & 0x3f == 2
                                 and s.same_anim(p, mi)):
@@ -546,23 +572,22 @@ class Builder:
                     entries.insert(kept + 1, e)
                 else:
                     b0 = next((e[4] for e in entries if not e[1] and e[3] in targets), 12)
-                    # A new throw does not take a sibling's 8: walking back took Devil Jin's d, d/b, b+1+3
+                    # A new throw does not take a sibling's 8: walking back took a DR moveset's d, d/b, b+1+3
                     # from the crouch two frames in. It enters as 1+3's attempt from that list then.
                     if enter_as is not None and b0 == 8:
                         b0 = next((e[4] for e in entries if not e[1] and e[3] == BASE_ID + enter_as), b0)
                     # A follow-up without input: DR's window is the parent's frame it leaves at.
-                    # One that goes on playing the parent's animation (Pl_Tetsuzan -> Pl_TetsuzanA,
-                    # DR at frame 12 after 11) continues the clip, transition 2 (TIPS: Kazuya
-                    # 276 -> 277); another starts its own from frame 1 (rakuyo2 in DR), transition 6
-                    # as the input entries (2 from d+4 to 895): 2 skipped rakuyo2's first 15 frames,
-                    # its hit 14 frames early. Never 33, the paired throw state (TTT1 32,
-                    # combat_semantics.transition): Jin was put in Paul's place and facing, playing
-                    # the hit reaction as a throw's.
+                    # One that goes on playing the parent's animation (a launcher's follow-up, DR at
+                    # frame 12 after 11) continues the clip, transition 2; another starts its own from
+                    # frame 1, transition 6 as the input entries (2 from d+4 to 895): 2 skipped the
+                    # follow-up's first 15 frames, its hit 14 frames early. Never 33, the paired throw
+                    # state (TTT1 32, combat_semantics.transition): the victim was put in the attacker's
+                    # place and facing, playing the hit reaction as a throw's.
                     # The same holds for a move whose own animation goes on from the parent's pose at
-                    # that frame (pol_sjk00FRv -> pol_sjk10F at 16: 5 degrees apart, 80 from its start):
+                    # that frame (a jump kick's follow-up at 16: 5 degrees apart, 80 from its start):
                     # 6 replayed the jump from frame 1 and the 4 never came. An input entry to a move
-                    # on the parent's animation continues it too (d/f+1 then b: Pl_t_slpFRv, 12 replayed
-                    # the jab from frame 1).
+                    # on the parent's animation continues it too (d/f+1 then b: 12 replayed the jab
+                    # from frame 1).
                     if code == 0x10: b0 = 2 if s.continues(p, mi, sf) else 6
                     elif s.same_anim(p, mi): b0 = 2
                     # After the motions and conditional entries (qcf, qcb, f,f... first in a T3 list:
@@ -570,9 +595,9 @@ class Builder:
                     # plain entry of the same buttons (which would take the command first).
                     # Before the plain entries it is more specific than (Tekken 3 takes an entry whose
                     # buttons are all held: '1' took b+1+4, 2+4 took f+2+4, 2 took d, f, 1+2), unless
-                    # DR puts that entry's move first from P too (Deathfist before Pl_sidrp from the
+                    # DR puts that entry's move first from P too (one move before another from the
                     # rising state), or DR does not reach that move from P and its buttons are ours
-                    # (Tekken 3's command stays its move's, A2 rule 14).
+                    # (Tekken 3's command stays its move's).
                     mask = lambda c: (c >> 5 & 0x1ff) or 0x1ff
                     order = {}
                     for i, (l, d) in enumerate(s._dests.get(p, ())): order.setdefault(d, i)
@@ -599,7 +624,7 @@ class Builder:
                     end = min(w[1], 255)
                     if code == 0x10 and k == s.dr2rec.get(p):
                         # Tekken 3 tests the list from the frame after the one a transition 2 enters at:
-                        # u/f+3, 4 enters pol_sjk00FRv at 16 (TTT1's entry), so 17 is its first test
+                        # u/f+3, 4 enters its follow-up at 16 (TTT1's entry), so 17 is its first test
                         # and the follow-up's 16..16 never came. The window then runs to that frame.
                         late = [x[7] + 1 for kk in range(len(s.pack.records)) for x in s.pack.cancels(kk)
                                 if x[3] == BASE_ID + k and x[4] & 0x3f == 2 and x[0] != 0xc000 and x[7] + 1 > end]
@@ -613,10 +638,10 @@ class Builder:
         move's (hit first, then counter): its reactions, sounds and properties come with it."""
         best, score = None, -1
         for c, x in s.rows.items():
-            if not x['TTT1 coup'] or x['TTT1 coup'] not in s.by_addr or x['statut'].split(' ')[0] not in ('identique', 'modifié'):
+            if not x['TTT1 move'] or x['TTT1 move'] not in s.by_addr or status_kind(x['status']) not in ('identical', 'modified'):
                 continue
-            sc = 4 * (x['DR réaction touche'] == r['DR réaction touche']) + 2 * (x['DR réaction contre'] == r['DR réaction contre']) \
-                + (x['DR niveau'] == r['DR niveau'])
+            sc = 4 * (x['DR hit reaction'] == r['DR hit reaction']) + 2 * (x['DR counter reaction'] == r['DR counter reaction']) \
+                + (x['DR level'] == r['DR level'])
             if sc > score: best, score = c, sc
         return best
 
@@ -628,8 +653,8 @@ class Builder:
             for p in range(len(s.dr.m.moves)):
                 if not s.dr.is_attack(p):
                     d = s.dr.prelude_of(p)
-                    # Or its one follow-up, an attack without input (Dv_beam_04ex: the flight's dive, then
-                    # Dv_beam_05 from its frame 31).
+                    # Or its one follow-up, an attack without input (a take-off's dive, then the attack
+                    # from its frame 31).
                     if d is None and s.name in DEEP_FOLLOWUPS: d = s.lead_of(p)
                     if d is not None and s.dr.links(p) == [('-', d)]: s._preludes[d].append(p)
         return s._preludes.get(mi, [])
@@ -643,17 +668,17 @@ class Builder:
         """A record on prelude p's animation whole (copied from the neutral), ending into record ri at its
         last frame, entered as DR enters p (u+3 from the stance, the walks, the runs; 3 from a jump).
         Or at DR's frame, when DR goes on before its end: Jin's WS+3 is Co_s_tlk00 then Co_s_tlk01 from
-        frame 5 (the user, 2026-10-31: Tekken 3 played Co_s_tlk00's 64 frames, a kick past the victim)."""
+        frame 5 (2026-10-31: Tekken 3 played Co_s_tlk00's 64 frames, a kick past the victim)."""
         k = s.pack.add_record(s.pack.neutral, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-        anim, lacet = s.cv.ch.move(p)
+        anim, root_yaw = s.cv.ch.move(p)
         n = min(s.cv.ch.frames(anim), 255)
-        # DR's frame, one frame of DR's (5..5; not a window: Devil Jin's flight goes on to its dive within
-        # 1..90): the clip ends there, Tekken 3 taking the end entry at the clip's end only.
+        # DR's frame, one frame of DR's (5..5; not a window: a take-off can go on to its dive anywhere
+        # within 1..90): the clip ends there, Tekken 3 taking the end entry at the clip's end only.
         d = next((x for x, r in s.dr2rec.items() if r == ri), None)
         w = next(((ds, de, sf) for q, l, ds, de, sf in s.parents(d) if q == p and l in ('', '-')), None) if d is not None else None
         start = n
         if w and 0 < w[0] == w[1] < n - 1: n, start = w[0] + 1, min(w[2], 255) or w[0]
-        s.pack.set_clip(k, s.cv.poses(anim, lacet, list(range(n))))
+        s.pack.set_clip(k, s.cv.poses(anim, root_yaw, list(range(n))))
         s.pack.set_cancels(k, [(0xc000, 0, 0, BASE_ID + ri, 6, n, 255, start)])
         s.dr2rec[p] = k
         hooks = s.hook(s.dr.m.moves[p]['name'], p, k)
@@ -667,11 +692,11 @@ class Builder:
         A record on its animation whole (copied from the neutral, as prelude()), ending where DR ends it
         (the stance), entered as DR enters it; hidden() then adds its follow-ups. Returns the record or None."""
         k = s.pack.add_record(s.pack.neutral, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-        anim, lacet = s.cv.ch.move(d)
+        anim, root_yaw = s.cv.ch.move(d)
         n = min(s.cv.ch.frames(anim), 255)
         w = s.dr_end(d)[1]
         if w and w < n - 1: n = w + 1
-        s.pack.set_clip(k, s.cv.poses(anim, lacet, list(range(n))))
+        s.pack.set_clip(k, s.cv.poses(anim, root_yaw, list(range(n))))
         w = min(w or n, n)
         rest = s.dr_rest(d)
         end = BASE_ID + s.dr2rec[rest] if rest in s.dr2rec else 3
@@ -684,7 +709,7 @@ class Builder:
     def wrong_ends(s):
         """The attacks whose record ends into another record than the one of the move DR plays at
         their end, when that move has one: [(command or DR name, record, goes to, DR's)]. A record
-        copied from another move kept that move's end (Devil Jin's d+4 played 1+4's follow-through)."""
+        copied from another move kept that move's end (a DR d+4 played 1+4's follow-through)."""
         cmd_of = {v['record']: c for c, v in s.report['moves'].items() if isinstance(v, dict) and 'record' in v}
         out = []
         for mi, k in sorted(s.dr2rec.items()):
@@ -697,15 +722,15 @@ class Builder:
         return out
 
     def new(s, cmd, r, own_only=False):
-        mi = s.by_name[r['DR coup']]
+        mi = s.by_name[r['DR move']]
         like_cmd = s.like_for(r)
-        like = s.by_addr[s.rows[like_cmd]['TTT1 coup']]
+        like = s.by_addr[s.rows[like_cmd]['TTT1 move']]
         # A take-off before the move (Co_jplk00, 14 frames): Tekken 3's bounds are on the whole startup.
         pre = [p for p in s.preludes(mi) if p not in s.dr2rec]
-        # Or the one movement() put on a record already (Devil Jin's f+3, 14 frames before the kick).
+        # Or the one movement() put on a record already (a DR f+3, 14 frames before the kick).
         lead = max((s.cv.ch.frames(s.cv.ch.move(p)[0]) for p in pre or [p for p in s.preludes(mi) if p not in s.own]), default=0)
-        if lead and num(r['DR 1re active']):
-            b = bounds_of_new(s.rows, dict(r, **{'DR 1re active': str(num(r['DR 1re active']) + lead)}))
+        if lead and num(r['DR first active']):
+            b = bounds_of_new(s.rows, dict(r, **{'DR first active': str(num(r['DR first active']) + lead)}))
             b['first'] -= lead
         else: b = bounds_of_new(s.rows, r)
         anim, _ = s.cv.ch.move(mi)
@@ -717,7 +742,7 @@ class Builder:
             # gives: advantage = reaction's term - (free - first), the term read from that move's TTT1
             # numbers in the sheet (move_sheet.advantage).
             lr = s.rows[like_cmd]
-            term = num(lr['TTT1 garde']) + num(lr['TTT1 libre']) - num(lr['TTT1 1re active'])
+            term = num(lr['TTT1 block']) + num(lr['TTT1 free']) - num(lr['TTT1 first active'])
             # The guard reaction the move will have is DR's (reactions()), not like's (B185).
             guard = s.guard_window(mi, like)
             if guard is not None: b['guard'], term = guard, guard
@@ -725,7 +750,7 @@ class Builder:
             # A sheet advantage read through crouched states (Jin's crouching jab: -190) would hold
             # the attacker for 220 frames: DR's own free frame then.
             if free > src[4] + shift + 30: free = src[3] + shift
-            # Nor free before its hit ends: Hellfire Cannon's +24 on block (u+1+2, active to 35) gave
+            # Nor free before its hit ends: a DR laser's +24 on block (u+1+2, active to 35) gave
             # 13, and Tekken 3 cut the laser there.
             if free <= src[2] + shift: free = src[3] + shift
         dst = [0, b['first'], src[2] + shift, free, free + src[4] - src[3]]
@@ -741,16 +766,16 @@ class Builder:
         end = [e for e in s.pack.cancels(like) if e[0] == 0xc000][:1]
         if not end: raise SystemExit(f'{cmd}: {like_cmd}\'s record has no end entry')
         e = list(end[0]); e[5] = dst[3]
-        # Its own end as in DR (Devil Jin's d+4 into the crouch, cKAM__00_), not the copied move's
+        # Its own end as in DR (a DR d+4 into the crouch, cKAM__00_), not the copied move's
         # (1+4's Jz_mama01a, which played 1+4's follow-through after it).
         back = s.dr2rec.get(s.dr_end(mi)[0])
         if back is not None and not (back == s.pack.neutral and e[3] == 3): e[3] = BASE_ID + back
         s.pack.set_cancels(ri, [tuple(e)])
         s.dr2rec[mi] = ri
-        beam = LASERS.get(s.name, {}).get(r['DR coup'])
+        beam = LASERS.get(s.name, {}).get(r['DR move'])
         if beam:
             s.pack.records[ri][40:44] = bytes((LASER_LIMB, beam, 0, 0))
-            old = s.by_addr.get(r['TTT1 coup']) if r.get('TTT1 coup') else None
+            old = s.by_addr.get(r['TTT1 move']) if r.get('TTT1 move') else None
             if old is not None and old != ri:
                 for k in range(len(s.pack.records)):
                     es = s.pack.cancels(k)
@@ -758,7 +783,7 @@ class Builder:
                     if new != es: s.pack.set_cancels(k, new)
         hooks = s.hook(cmd, mi, ri, own_only)
         for p in pre: hooks += s.prelude(p, ri)
-        # A take-off movement() already put on a record (Devil Jin's f+3, Dj_lk00F, on 281, the take-off of
+        # A take-off movement() already put on a record (a DR f+3's take-off, on 281, the take-off of
         # TTT1's f+3, a move DR lacks): that record now ends into this one.
         if not hooks:
             for p in s.preludes(mi):
@@ -768,27 +793,44 @@ class Builder:
                 s.pack.set_cancels(k, [(0xc000, 0, 0, BASE_ID + ri, 6, n, 255, n) if e[0] == 0xc000 else e for e in s.pack.cancels(k)])
                 hooks.append((k, 0xc000, 'end'))
         if not hooks: raise SystemExit(f'{cmd}: no list leads to it (no DR parent mapped)')
-        s.report['moves'][cmd] = dict(kind=r['statut'], record=ri, like=like_cmd, level=f'{level:#x}', bounds=b,
+        s.report['moves'][cmd] = dict(kind=r['status'], record=ri, like=like_cmd, level=f'{level:#x}', bounds=b,
                                       entries=len(hooks), entries_added=sum(h[2] == 'added' for h in hooks), **info)
 
     def hidden(s):
         """DR moves the sheet does not list (one command, one move), reached from a move converted:
-        the late press of a just frame (f,f+2 then 1 on frames 1..14: Pl_harp01Err, the same move as
-        Pl_harp01, then Pl_hazlp01 without input at frame 18; on 15..17 Pl_hazlpJST, the sheet's).
+        the late press of a just frame (f,f+2 then 1 on frames 1..14: a miss variant of the same move,
+        then its follow-up without input at frame 18; on 15..17 the just-frame move, the sheet's).
         A move with its parent's animation is a copy of the parent's record, any other a new move with
         the row the sheet would have given it. Returns [(DR move, record)]."""
         import move_sheet as MS
         ch = s.cv.ch
         anim_id = lambda i: ch.D.u32(ch.mot, ch.D.HDR + ch.D.u32(ch.mot, 0x1E0) + 76 * i + 8)
-        attacks = {s.by_name[r['DR coup']] for r in s.rows.values() if r['DR coup'] in s.by_name}
+        attacks = {s.by_name[r['DR move']] for r in s.rows.values() if r['DR move'] in s.by_name}
         deep = s.name in DEEP_FOLLOWUPS
         def lead_in(d):
             a = s.dr.prelude_of(d)
             if a is None: a = s.lead_of(d)
             return a if a is not None and a not in s.dr2rec and s.dr.links(d) == [('-', a)] else None
-        # Every DR move the pack plays leads on (the run's, the crouch's, Wind God Step's follow-ups).
+        # Every DR move the pack plays leads on (the run's, the crouch's, a step's follow-ups).
         if deep: attacks |= set(s.dr2rec)
         done, reused = [], []
+        def have_of(ri, code, mv):
+            # The pack has it already: the record the parent's list gives for that command
+            # (the 10-hit strings' last hits, past the sheet's depth).
+            have = [e[3] - BASE_ID for e in s.pack.cancels(ri) if e[0] == code and not e[1] and e[3] >= BASE_ID]
+            have = [x for x in have if x not in s.dr2rec.values() and x != s.pack.neutral]
+            # Only a record hitting when DR's move does (a back jump attack, active at 20, took
+            # TTT1's back jump, no hit: he hopped back and swung at nothing): else a new one.
+            if deep and mv['first']: have = [x for x in have if abs(s.pack.records[x][45] - mv['first']) <= 2]
+            # Nor, for a take-off without a hit, a TTT1 record that hits (Jz_bodylp00, Corpse Thrust's
+            # start on d+1, kept TTT1's crouching jab; another DR take-off, TTT1's u/f+4).
+            elif deep: have = [x for x in have if not s.pack.word(x, 5) & 0xffff]
+            return have
+        def codes(p, d):
+            for label, x in (s.links(p) if deep else s.dr.links(p)):
+                if x != d: continue
+                try: yield s.code_of(label)
+                except (ValueError, KeyError): pass
         for _ in range(16 if deep else 4):
             found = False
             for p, ri in list(s.dr2rec.items()):
@@ -798,22 +840,27 @@ class Builder:
                     if d in s.dr2rec or p not in attacks or not (at_end or any(q == p for q, *_ in s.parents(d))): continue
                     mv = s.dr.m.moves[d]
                     if mv['damage'] >= 16384: continue             # throws: new_throw's
-                    # The pack has it already: the record the parent's list gives for that command
-                    # (the 10-hit strings' last hits, past the sheet's depth).
                     try: code = 0xc000 if at_end else s.code_of(label)
                     except (ValueError, KeyError): continue
-                    have = [e[3] - BASE_ID for e in s.pack.cancels(ri) if e[0] == code and not e[1] and e[3] >= BASE_ID]
-                    have = [x for x in have if x not in s.dr2rec.values() and x != s.pack.neutral]
-                    # Only a record hitting when DR's move does (Decapitating Sword, active at 20, took
-                    # TTT1's back jump, no hit: he hopped back and swung at nothing): else a new one.
-                    if deep and mv['first']: have = [x for x in have if abs(s.pack.records[x][45] - mv['first']) <= 2]
-                    # Nor, for a take-off without a hit, a TTT1 record that hits (Jz_bodylp00, Corpse Thrust's
-                    # start on d+1, kept TTT1's crouching jab; Dv_jprk00F, Wraith Kick's, TTT1's u/f+4).
-                    elif deep: have = [x for x in have if not s.pack.word(x, 5) & 0xffff]
+                    have = have_of(ri, code, mv)
+                    # DR's other command to the same move finds the pack's record (Jz_Dwn_rk00, lying face up,
+                    # on d+3 and d+4 in DR, d+4 alone in TTT1): that one makes the pair.
+                    if not have and not at_end and any(c != code and have_of(ri, c, mv) for c in codes(p, d)): continue
+                    # From a jump, the entry leaving it at DR's frame first (TTT1's list has DR's: 1 on 1..15
+                    # from 15 to the punch of the rise, 1..23 from 23 to the one of the top, 1..31 from 31).
+                    in_air = bool(s.dr.raw[p][12])
+                    if in_air and len(have) > 1:
+                        sf = next((sf for q, l, ds, de, sf in s.parents(d) if q == p), None)
+                        at = {e[3] - BASE_ID: e[7] for e in reversed(s.pack.cancels(ri)) if e[0] == code and not e[1]}
+                        have.sort(key=lambda x: at.get(x) != sf)
                     if have:
                         s.dr2rec[d] = have[0]; done.append((mv['name'], have[0])); attacks.add(d); found = True
+                        # A fighter down's attack on TTT1's record of it stays out of the reactions' vote
+                        # (reaction_owners): the slots keep the owners they had, the other moves' reactions too;
+                        # a jump's for JUMP_UNVOTED.
+                        if p in s.lying_moves or (in_air and s.name in JUMP_UNVOTED): s.unvoted.add(have[0])
                         # DR's animation on the TTT1 record, retimed onto its frames (as common(): the
-                        # 10-hit strings' last hits kept TTT1's clips; Paul's f,f+3, 4, d+4, pol_ki02L, too).
+                        # 10-hit strings' last hits kept TTT1's clips; a DR moveset's f,f+3, 4, d+4, too).
                         if (deep or s.name in NO_TTT1) and mv['first']:
                             poses, _ = s.clip(d, s.rec_bounds(have[0]))
                             s.pack.set_clip(have[0], poses)
@@ -829,18 +876,18 @@ class Builder:
                         # A move without a hit that waits for a press (feint()): Jin's 10 hit combo.
                         if s.feint(d) is None: continue
                     elif mv['first'] or (deep and lead_in(d) is not None):
-                        # A take-off without a hit (Dv_beam_04ex, the flight's dive before Dv_beam_05): the
+                        # A take-off without a hit (a dive before its attack): the
                         # attack it plays, new() making the take-off's record and its entries.
                         a = d if mv['first'] else lead_in(d)
                         x = s.dr.row(a)
-                        r = {'DR coup': s.dr.m.moves[a]['name'], 'DR niveau': x['level'], 'DR 1re active': str(x['first']),
-                             'DR dégâts': str(x['damage']), 'DR garde': '' if x.get('block') is None else str(x['block']),
-                             'DR réaction touche': x.get('hit_rx', ''), 'DR réaction contre': x.get('ch_rx', ''),
-                             'statut': 'suite DR hors fiche'}
-                        try: s.new(r['DR coup'], r, own_only=True)
+                        r = {'DR move': s.dr.m.moves[a]['name'], 'DR level': x['level'], 'DR first active': str(x['first']),
+                             'DR damage': str(x['damage']), 'DR block': '' if x.get('block') is None else str(x['block']),
+                             'DR hit reaction': x.get('hit_rx', ''), 'DR counter reaction': x.get('ch_rx', ''),
+                             'status': 'DR follow-up off the sheet'}
+                        try: s.new(r['DR move'], r, own_only=True)
                         except (SystemExit, KeyError, ValueError): continue
                         if d not in s.dr2rec: continue
-                        if a != d: done.append((r['DR coup'], s.dr2rec[a])); attacks.add(a)
+                        if a != d: done.append((r['DR move'], s.dr2rec[a])); attacks.add(a)
                     elif label in ('', '-') and not s.continues(p, d, next((sf for q, l, ds, de, sf in s.parents(d) if q == p), 0)):
                         # Made last (states()): the records after it keep their numbers.
                         if (p, d) not in s.pending: s.pending.append((p, d))
@@ -850,7 +897,7 @@ class Builder:
             if not found: break
         s.deep_added = {k for _, k in done} if deep else set()
         # Nor TTT1's follow-ups without input that DR's move has not, once every follow-up has its record
-        # (Decapitating Sword on TTT1's back jump punch went on to Co_jprp03B; Jz_10A_ma05 -> maE5 stays).
+        # (a back jump attack on TTT1's back jump punch went on to Co_jprp03B; Jz_10A_ma05 -> maE5 stays).
         for d, k in reused:
             mine = {BASE_ID + s.dr2rec[x] for l, x in s.dr.links(d) if l in ('', '-') and x in s.dr2rec}
             taken = {BASE_ID + r for r in s.dr2rec.values()}
@@ -877,16 +924,16 @@ class Builder:
                 s.parents(d)
                 s._parents.setdefault(d, []).append((p, '-', ds, de, sf))
                 x = s.dr.row(d)
-                r = {'DR coup': m.moves[d]['name'], 'DR niveau': x['level'], 'DR 1re active': str(x['first']),
-                     'DR dégâts': str(x['damage']), 'DR garde': '' if x.get('block') is None else str(x['block']),
-                     'DR réaction touche': x.get('hit_rx', ''), 'DR réaction contre': x.get('ch_rx', ''),
-                     'statut': 'suite DR sur adversaire au sol'}
-                try: s.new(r['DR coup'], r, own_only=True)
+                r = {'DR move': m.moves[d]['name'], 'DR level': x['level'], 'DR first active': str(x['first']),
+                     'DR damage': str(x['damage']), 'DR block': '' if x.get('block') is None else str(x['block']),
+                     'DR hit reaction': x.get('hit_rx', ''), 'DR counter reaction': x.get('ch_rx', ''),
+                     'status': 'DR follow-up on a fighter down'}
+                try: s.new(r['DR move'], r, own_only=True)
                 except (SystemExit, KeyError, ValueError): continue
                 ri = s.dr2rec.get(d)
                 if ri is None: continue
                 # Turning to him on the way (transition 14, rot_mode 2): DR's beam goes along the heading, at the
-                # fighter down; Tekken 3's knockdown left Devil Jin 32 degrees off and the beam passed him by.
+                # fighter down; Tekken 3's knockdown left the attacker 32 degrees off and the beam passed the victim by.
                 s.pack.set_cancels(k, [(e[0], T3_OPPONENT_DOWN << 8, e[2], e[3], 14, *e[5:]) if e[0] == 0x10 and not e[1]
                                        and e[3] == BASE_ID + ri else e for e in s.pack.cancels(k)])
                 done.append((m.moves[d]['name'], ri))
@@ -897,7 +944,7 @@ class Builder:
         the stance or the jumps it takes off into), made as hidden() makes a move off the sheet, without
         entries: no_ttt1() gives them TTT1's. Not from a fighter down, where DR's 65 / 66 open the rising
         kicks (Co_AokilkL0 from dwDWN_01U). Returns [(DR move, record)]."""
-        if s.name not in NO_TTT1 or s.name not in BACK_TURNED_DR: return []
+        if s.name not in NO_TTT1: return []
         m, done, want = s.dr.m, [], {c for c in BACK_TURNED.values()}
         st = m.stance
         jumps = {d for cmd, req, d in m.cancels(m.moves[st]['cancel'])
@@ -909,15 +956,15 @@ class Builder:
                 mv = m.moves[d]
                 if len(c) != 1 or c[0] not in want or not mv['damage'] or mv['damage'] >= 16384: continue
                 x = s.dr.row(d)
-                r = {'DR coup': mv['name'], 'DR niveau': x['level'], 'DR 1re active': str(x['first']),
-                     'DR dégâts': str(x['damage']), 'DR garde': '' if x.get('block') is None else str(x['block']),
-                     'DR réaction touche': x.get('hit_rx', ''), 'DR réaction contre': x.get('ch_rx', ''),
-                     'statut': 'suite DR dos tourné'}
-                try: s.new(r['DR coup'], r, own_only=True)
+                r = {'DR move': mv['name'], 'DR level': x['level'], 'DR first active': str(x['first']),
+                     'DR damage': str(x['damage']), 'DR block': '' if x.get('block') is None else str(x['block']),
+                     'DR hit reaction': x.get('hit_rx', ''), 'DR counter reaction': x.get('ch_rx', ''),
+                     'status': 'DR follow-up back turned'}
+                try: s.new(r['DR move'], r, own_only=True)
                 except SystemExit:
                     # No list leads to it yet: no_ttt1()'s entries will.
                     if d not in s.dr2rec: continue
-                    s.report['moves'][r['DR coup']] = dict(kind=r['statut'], record=s.dr2rec[d])
+                    s.report['moves'][r['DR move']] = dict(kind=r['status'], record=s.dr2rec[d])
                 except (KeyError, ValueError): continue
                 if d in s.dr2rec: done.append((mv['name'], s.dr2rec[d]))
         return done
@@ -930,12 +977,12 @@ class Builder:
         return done
 
     def state(s, p, d):
-        """A DR follow-up without a hit that starts a motion of its own (Bodyswy, the sway back that
-        Pl_t_slpFRv, d/f+1 then b, goes on to at 16; nothing played it, the jab went back to the
-        stance): a record on DR's animation whole, copied from the pack record playing the DR move
-        whose entries are most like its own (Pl_sway00B: the same three sway attacks). Its list: those
-        moves at DR's windows (b|N+1 from 15...), then the stance's from the frame DR goes on to the
-        move continuing the animation (Bodyswy2 at 20, its list the stance's), through the end entry.
+        """A DR follow-up without a hit that starts a motion of its own (a sway back that d/f+1 then b
+        goes on to at 16; nothing played it, the jab went back to the stance): a record on DR's
+        animation whole, copied from the pack record playing the DR move whose entries are most like
+        its own (another sway with the same three sway attacks). Its list: those moves at DR's windows
+        (b|N+1 from 15...), then the stance's from the frame DR goes on to the move continuing the
+        animation (the sway's second part at 20, its list the stance's), through the end entry.
         Returns the record, None when no pack record is like it."""
         m = s.dr.m
         s.parents(d)
@@ -943,13 +990,13 @@ class Builder:
         later = [(x, ds) for x in range(len(m.moves)) for q, l, ds, de, sf in s.parents(x)
                  if q == d and x != d and l in ('', '-') and s.same_anim(d, x)]
         mine = dests(d)
-        # Ties go to a move ending as d does (Pl_st2cr01B shares the sway attacks and ends crouched).
+        # Ties go to a move ending as d does (one sharing the sway attacks and ending crouched).
         tmpl = max(s.pairs, key=lambda k: (len(mine & dests(s.pairs[k])), s.dr_end(s.pairs[k])[0] == s.dr_end(d)[0]), default=None)
         if tmpl is None or not mine & dests(s.pairs[tmpl]): return None
         rj = s.pack.add_record(tmpl, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-        anim, lacet = s.cv.ch.move(d)
+        anim, root_yaw = s.cv.ch.move(d)
         n = min(s.cv.ch.frames(anim), 255)
-        s.pack.set_clip(rj, s.cv.poses(anim, lacet, list(range(n))))
+        s.pack.set_clip(rj, s.cv.poses(anim, root_yaw, list(range(n))))
         rec2dr = {v: k for k, v in s.dr2rec.items()}
         free = min([ds for _, ds in later] + [s.dr.step(d)[0], n - 1])
         entries = []
@@ -969,8 +1016,8 @@ class Builder:
         for x, _ in later: s.dr2rec.setdefault(x, rj)
         if not s.hook(m.moves[d]['name'], d, rj, own_only=True):
             del s.dr2rec[d]; return None
-        # Its motion starts over (transition 6), whatever the siblings' entries do: Pl_t_slpF's b took
-        # Pl_t_slpFRv's continuing 2 and Bodyswy played from the jab's frame 17.
+        # Its motion starts over (transition 6), whatever the siblings' entries do: d/f+1's b took the
+        # continuing transition 2 of d/f+1 then b, and the sway played from the jab's frame 17.
         for q, *_ in s.parents(d):
             k = s.dr2rec.get(q)
             if k is None or k == rj: continue
@@ -983,7 +1030,7 @@ class Builder:
     def absent(s, cmd, r):
         """A move DR does not have: the entries that lead to its record go, unless a DR move
         plays that record too."""
-        ri = s.by_addr.get(r['TTT1 coup'])
+        ri = s.by_addr.get(r['TTT1 move'])
         if ri is None or ri in s.dr2rec.values() or ri == s.pack.neutral: return 0
         gone = 0
         for k in range(len(s.pack.records)):
@@ -995,12 +1042,12 @@ class Builder:
 
     def limbs(s, mi):
         """The move's hitting limbs: DR's move word +0x50 holds four game bones (dr_pose OS_JOINT
-        numbering), each the TTT1 bone of the row its joint is (Paul's jab 0x0C -> 10, 2 0x08 -> 6,
+        numbering), each the TTT1 bone of the row its joint is (a jab 0x0C -> 10, 2 0x08 -> 6,
         3 0x14 -> 17, 4 0x10 -> 14, as the TTT1 records have them). A copied record's limbs were
-        another move's: Tetsuzan hit with d+1, 2's fist instead of the shoulder and missed up close.
-        An end bone (bytes 0, 2) that is no joint of the skeleton (Pl_TetsuzanA's 114: a node of
+        another move's: a shoulder attack hit with d+1, 2's fist instead of the shoulder and missed up
+        close. An end bone (bytes 0, 2) that is no joint of the skeleton (a follow-up's 114: a node of
         DR's, Tekken 3 has none) left the pair without an end, no capsule and no hit: the move then
-        takes the limbs of the move whose animation it goes on playing (Pl_Tetsuzan's, from its
+        takes the limbs of the move whose animation it goes on playing (its parent's, from its
         frame 11), else the pair's start bone, swept."""
         word = s.dr.raw[mi][20]
         bone = s.dr_bone
@@ -1029,13 +1076,13 @@ class Builder:
     def continues(s, a, b, frame):
         """DR move b, which a leaves for at a's frame `frame`, goes on with a's motion at the same frame
         number rather than from its own start: its pose there is nearer a's (mean row angle).
-        pol_sjk00FRv -> pol_sjk10F at 16: 5 degrees against 80 from its start; pol_sk00G -> rakuyo2
-        at 15: 96 against 9 (rakuyo2 starts over, as DR plays it)."""
+        A jump kick into its follow-up at 16: 5 degrees against 80 from its start; a d+4 follow-up into
+        the next at 15: 96 against 9 (that one starts over, as DR plays it)."""
         if s.same_anim(a, b): return True
         if not 1 < frame < 255: return False
         def pose(m, f):
-            anim, lacet = s.cv.ch.move(m)
-            return s.cv.frame(anim, min(f, s.cv.ch.frames(anim) - 1), lacet)[0]
+            anim, root_yaw = s.cv.ch.move(m)
+            return s.cv.frame(anim, min(f, s.cv.ch.frames(anim) - 1), root_yaw)[0]
         A = pose(a, frame)
         apart = lambda B: np.mean([X.angle(A[r].T @ B[r]) for r in A])
         return apart(pose(b, frame)) < apart(pose(b, 0))
@@ -1073,9 +1120,9 @@ class Builder:
     def pack_root(s, k, poses):
         """poses with the root heading and distance of pack record k's own clip (TTT1's), DR's height and
         rows kept; a loop longer than it (the stance: DR 70 frames, TTT1 54) goes round it. The stance,
-        walks and steps move as the pack's (A2 rule 13): DR's stance holds the hips 39 off the floor point
-        at 66 degrees, which Tekken 3 takes into the fighter's position at each move start (Paul 32 to the
-        side every move), and its walk forward went 7 degrees off (Jin 9 degrees off after the bench's
+        walks and steps move as the pack's: DR's stance holds the hips 39 off the floor point
+        at 66 degrees, which Tekken 3 takes into the fighter's position at each move start (the fighter 32 to
+        the side every move), and its walk forward went 7 degrees off (Jin 9 degrees off after the bench's
         walk: u+3, 4 passed him by)."""
         off = s.pack.word(k, 0) - s.pack.data_at
         n = struct.unpack_from('<I', s.pack.data, off)[0] & 0xff
@@ -1083,14 +1130,14 @@ class Builder:
         return [[root[i % n][0], p[1], root[i % n][2], *p[3:]] for i, p in enumerate(poses)] if n else poses
 
     def stance(s):
-        """The neutral on DR's stance, with DR's look at the opponent (data/dr_regard_<name>.json,
-        tools/psp/dr_regard.py): DR turns bones to the opponent every frame (Devil Jin's neck and head,
-        36 and 19 degrees), Tekken 3 does not, and his head stayed down as the animation has it."""
+        """The neutral on DR's stance, with DR's look at the opponent (dr/<name>/moveset/gaze.json,
+        tools/psp/dr_gaze.py): DR turns bones to the opponent every frame (a DR stance's neck and
+        head, 36 and 19 degrees), Tekken 3 does not, and his head stayed down as the animation has it."""
         mi = s.dr.m.stance
-        anim, lacet = s.cv.ch.move(mi)
+        anim, root_yaw = s.cv.ch.move(mi)
         n = s.cv.ch.frames(anim)
-        regard = HERE / 'data' / f'dr_regard_{s.name}.json'
-        turns = {int(k): np.array(v['turn']) for k, v in json.loads(regard.read_text())['bones'].items()} if regard.exists() else {}
+        gaze = dr_profile.moveset_file(s.name, 'gaze.json')
+        turns = {int(k): np.array(v['turn']) for k, v in json.loads(gaze.read_text())['bones'].items()} if gaze.exists() else {}
         world, cache = s.cv.ch.world, s.cv.cache
         if turns:
             P, parent = s.cv.ch.P, s.cv.ch.parent
@@ -1110,7 +1157,7 @@ class Builder:
                     for c in below: W[c] = G @ W[c]
                 return W, r0, r1
             s.cv.ch.world, s.cv.cache = looking, {}
-        try: poses = s.pack_root(s.pack.neutral, s.cv.poses(anim, lacet, list(range(n))))
+        try: poses = s.pack_root(s.pack.neutral, s.cv.poses(anim, root_yaw, list(range(n))))
         finally: s.cv.ch.world, s.cv.cache = world, cache
         s.pack.set_clip(s.pack.neutral, poses)
         s.report['stance'] = dict(dr_move=s.dr.m.moves[mi]['name'], frames=n)
@@ -1120,20 +1167,20 @@ class Builder:
         """Record k plays DR move mi's animation whole, at DR's length: a throw's two sides must stay
         frame for frame together (H_armscr_n 140 / H_armscr_y 140 against TTT1's 140 / 130)."""
         if k in s.whole_done: return s.whole_done[k] == mi       # shared by several throws: the first
-        anim, lacet = s.cv.ch.move(mi)
+        anim, root_yaw = s.cv.ch.move(mi)
         n = s.cv.ch.frames(anim)
         if n > 255: return False
-        s.pack.set_clip(k, s.cv.poses(anim, lacet, list(range(n))))
+        s.pack.set_clip(k, s.cv.poses(anim, root_yaw, list(range(n))))
         s.whole_done[k] = mi
         return True
 
     def throw(s, cmd, r):
-        """A throw both games have (same structure, A2 rule 12): the attempt (retimed like any common
+        """A throw both games have (same structure): the attempt (retimed like any common
         move), then for each side its condition picks (4 / 5 / 3 / 2, parameter 1536, the same in
         both), the attacker's record and the victim's (the attacker's HitEntry standing hit, DR's
         reaction 1), and on the victim's record its escape (TTT1 condition 58 / 59 / 60, window
         1-10; DR its own condition, the same window)."""
-        mi, ri = s.by_name[r['DR coup']], s.by_addr[r['TTT1 coup']]
+        mi, ri = s.by_name[r['DR move']], s.by_addr[r['TTT1 move']]
         poses, info = s.clip(mi, s.rec_bounds(ri))
         s.pack.set_clip(ri, poses)
         s.dr2rec[mi] = ri
@@ -1155,7 +1202,7 @@ class Builder:
             if e[0] == 0xc000: continue
             k, cond = (e[3] - BASE_ID if e[3] >= BASE_ID else None), e[1] >> 8
             # The side without input first: DR puts a held direction's variant ahead of it (2+4 from
-            # the front: Pl_8kyo9 with back held, asagao without), which plain 2+4 played every time.
+            # the front: one throw with back held, another without), which plain 2+4 played every time.
             dm = next((d for c_, c, d in sides if c == cond and not c_), next((d for c_, c, d in sides if c == cond), None))
             if k is None or dm is None: continue
             entries[-1:] = s.variants(e, k, sides, made) + [e]
@@ -1172,7 +1219,7 @@ class Builder:
                 for kk, dd in zip(esc_pk, esc_dr):
                     if s.whole(kk, dd): done.append((kk, m.moves[dd]['name']))
         s.pack.set_cancels(ri, entries)
-        s.report['moves'][cmd] = dict(kind=r['statut'] or 'prise', record=ri, throw_records=done, variants=made, **info)
+        s.report['moves'][cmd] = dict(kind=r['status'] or 'throw', record=ri, throw_records=done, variants=made, **info)
 
     def dr_sides(s, mi):
         """A DR throw attempt's sides: [(input, condition, DR move)], in DR's order; input 0 is none,
@@ -1193,7 +1240,7 @@ class Builder:
 
     def side_record(s, side, dm, made):
         """A record for DR side move dm, copied from the pack's side record `side`, with its victim
-        and a reaction row naming it. Damage: DR's, within the range of the pack's throws (A2 rule 12)."""
+        and a reaction row naming it. Damage: DR's, within the range of the pack's throws."""
         m, t = s.dr.m, s.ttt1
         damages = s.throw_damages()
         k = s.pack.add_record(side, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
@@ -1224,7 +1271,7 @@ class Builder:
 
     def throw_ends(s):
         """The victims of the throws both games have end on the record playing DR's next move, as
-        throw_props() does for the new ones: hp_y (Devil Jin's f, f+1+2) lies down at its end, and TTT1's
+        throw_props() does for the new ones: hp_y (a DR throw's f, f+1+2) lies down at its end, and TTT1's
         next record (868) threw Jin's legs up a second time before he lay on dwDWN_00U."""
         paired = {s.by_name[nm]: int(r) for r, nm in s.report.get('reactions', {}).get('paired', {}).items()}
         out = []
@@ -1253,7 +1300,7 @@ class Builder:
         return out
 
     def reaction_ground_turns(s):
-        """The reactions DR leaves lying across the line (data/dr_ground_turns_<name>.json, by the DR
+        """The reactions DR leaves lying across the line (dr/<name>/moveset/ground_turns.json, by the DR
         reaction's name): Demon's Tail's sweep (sDm_ASI20RD) left Jin 43 degrees off, and Tekken 3's
         get-up turned him at once. Turned on the floor from the landing, as the throws' victims.
         Returns [(record, DR reaction, degrees)]."""
@@ -1273,10 +1320,10 @@ class Builder:
     def throw_props(s, k, v, dmg):
         """A new throw side's effects at DR's moment (copied from 1+3's, Jin's stomp: sparks on his foot,
         joint 14, at 27 and 63, damage 10 then 20). DR deals its damage once and lights the victim as he
-        lands (d,d/b,b+1+3: 35, Paul down at frame 69): the attacker's damage there (kind 11), the
+        lands (d,d/b,b+1+3: 35, the victim down at frame 69): the attacker's damage there (kind 11), the
         victim's spark on his hips (kind 8, joint 0) and dust (kind 4) the same frame, his camera
         cues (kind 2) kept. A victim DR leaves lying across the line to his attacker turns on the floor
-        from his landing (data/dr_ground_turns_<name>.json): Tekken 3's get-up turned him at once."""
+        from his landing (dr/<name>/moveset/ground_turns.json): Tekken 3's get-up turned him at once."""
         c = s.clip_of(s.pack, v)
         h = [X.s16(p[1]) for p in c]
         top = max(range(len(h)), key=lambda i: h[i])
@@ -1287,7 +1334,7 @@ class Builder:
         beam = LASERS.get(s.name, {}).get(dm_k)
         if beam: s.pack.records[k][40:44] = bytes((LASER_LIMB, beam, 0, 0))
         # The victim's end on the record playing DR's next move (Jz_front_y lies face down, dwDWN_00D,
-        # 89): 1+3's side went to 77, face up, and Paul rolled over on the floor.
+        # 89): 1+3's side went to 77, face up, and the victim rolled over on the floor.
         dm = s.whole_done.get(v)
         nx = s.dr_next(dm) if dm is not None else None
         paired = {s.by_name[nm]: int(r) for r, nm in s.report.get('reactions', {}).get('paired', {}).items()}
@@ -1362,7 +1409,7 @@ class Builder:
     def dr_hit(s, mi):
         """DR's reactions of move mi: the 15 moves of its unconditional hit entry, and (distance, 15
         moves) of its condition 34 entry (the clean hit up close: parameter = distance, damage x 1.5),
-        else None. Condition 289 (victim in the air) is left to Tekken 3 (A2 rule 2)."""
+        else None. Condition 289 (victim in the air) is left to Tekken 3."""
         m, ram, alt = s.dr.m, s.dr.ram, None
         for conds, rx in s.dr_entries(mi):
             moves = struct.unpack_from('<15H', ram, m.off(rx) + 50)
@@ -1457,15 +1504,15 @@ class Builder:
 
     def reaction_clip(s, k, mi, done):
         """Pack record k plays DR reaction mi, its DR animation retimed onto k's length (the frame the
-        victim is free and the record's end stay: Tekken 3's advantages, the user's choice of
+        victim is free and the record's end stay: Tekken 3's advantages, design choice of
         2026-10-26); then the move each goes on to, side by side (sDm_PNG00_ 45 / dwDWN_00U 60 /
         dwDWN_01U 20 are TTT1's p642 / p88 / p93, the same lengths)."""
         while k is not None and mi is not None and k not in done and k not in s.whole_done:
-            anim, lacet = s.cv.ch.move(mi)
+            anim, root_yaw = s.cv.ch.move(mi)
             n, frames = s.cv.ch.frames(anim), s.pack.word(k, 6) & 0xff
             if not frames: break
             times = [i * (n - 1) / max(frames - 1, 1) for i in range(frames)]
-            s.pack.set_clip(k, s.cv.poses(anim, lacet, times))
+            s.pack.set_clip(k, s.cv.poses(anim, root_yaw, times))
             done[k] = mi
             k, mi = s.pack_next(k), s.dr_next(mi)
 
@@ -1526,8 +1573,8 @@ class Builder:
     def half_turns(s, done):
         """DR lies face down with the head towards the attacker (dwKAM_00D...), Tekken 3 and TTT1 the
         other way, the fighter turned (hips: a half-turn about the vertical axis). On a record an engine
-        alias names, the victim plays its own ground state: Paul fell from Jin's 4 (sDm_kaiten) head
-        first towards Jin, then turned at once on his own 0xA8. Those records keep TTT1's way (DR's
+        alias names, the victim plays its own ground state: the victim fell from Jin's 4 (sDm_kaiten)
+        head first towards Jin, then turned at once on its own 0xA8. Those records keep TTT1's way (DR's
         clip turned), and a DR reaction ending turned from the record it goes on to turns the fighter
         with it (kind bit 0x80: the engine's rot -= 0x8000 at the change, fighter_cancel_step), as
         TTT1's own do (139, 142). Returns the records turned and the transitions given the bit."""
@@ -1566,7 +1613,7 @@ class Builder:
                 if turned(hips(clip[-1]), hips(nxt[0])) and not e[4] & 0x80:
                     # Its window past the record's length: within it the engine looks ahead into the next
                     # record's list and takes that entry's byte, not this one's (fighter_cancel_step), and
-                    # Paul did not turn after b+1, 4 (sDm_ASI20RD then his own 0x99, at once his get-up).
+                    # the victim did not turn after b+1, 4 (sDm_ASI20RD then its own 0x99, at once its get-up).
                     e[4] |= 0x80; e[5] = 255; bits.append((k, e[3] - BASE_ID))
             if len(bits) > mine: s.pack.set_cancels(k, [tuple(e) for e in entries])
         return bits
@@ -1611,6 +1658,7 @@ class Builder:
         votes = defaultdict(Counter)
         for mi, ri in attacks.items():
             if ri >= s.ttt1.count: continue                # a new move's row is its model's, not DR's
+            if ri in s.unvoted: continue                   # a jump's or a fighter down's attack, kept out
             base = s.dr_hit(mi)[0]
             for k, t in enumerate(s.reaction_row(s.pack.word(ri, 12) >> 16)):
                 if t >= BASE_ID and s.reaction_valid(base[k + 1]): votes[t - BASE_ID][base[k + 1]] += 1
@@ -1650,8 +1698,8 @@ class Builder:
         return next((e[5] for e in s.pack.cancels(k) if e[0] == 0xc000 and e[5]), None)
 
     def reactions(s):
-        """DR's reactions on the victim (A2 rule 9, all of them converted: the TTT1 ones the pack had
-        were TTT1's animations, none DR's, the user's verdict of 2026-10-25). In DR the victim plays
+        """DR's reactions on the victim (all of them converted: the TTT1 ones the pack had were
+        TTT1's animations, none DR's, review of 2026-10-25). In DR the victim plays
         the move of the attacker's moveset its slot names (15 slots: 1..14 are the 14 moves of a
         Tekken 3 reaction row, one for one); in Tekken 3 it plays the attacker's pack records the
         row names. Each pack reaction record paired with a DR reaction (the one most of the moves
@@ -1669,7 +1717,7 @@ class Builder:
         for x, k in owner.items(): s.reaction_clip(k, x, done)
 
         def record(x, template):
-            """A DR reaction no TTT1 record has (Paul's own dw_Kzup_00, sDw_HRup00...): a record of
+            """A DR reaction no TTT1 record has (a DR moveset's own dw_Kzup_00, sDw_HRup00...): a record of
             its own at DR's length, ending as DR's does (DR's window; the record of the move DR goes
             on to, or a stance), copied from a paired reaction that ends the same way (its cancels:
             ukemi, stand-up), else from the slot's record."""
@@ -1683,9 +1731,9 @@ class Builder:
             tmpl = (near or like or [template])[0]
             k = s.pack.add_record(tmpl, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
             cloned[x] = k
-            anim, lacet = s.cv.ch.move(x)
+            anim, root_yaw = s.cv.ch.move(x)
             n = min(s.cv.ch.frames(anim), 255)
-            s.pack.set_clip(k, s.cv.poses(anim, lacet, list(range(n))))
+            s.pack.set_clip(k, s.cv.poses(anim, root_yaw, list(range(n))))
             done[k] = x
             nxt = s.dr_next(x)
             dest = BASE_ID + record(nxt, s.pack_next(tmpl) or tmpl) if nxt is not None else None
@@ -1759,12 +1807,12 @@ class Builder:
         return out
 
     def deaths(s):
-        """DR's deaths on the knocked-out victim (the user's review of 2026-11-07, J5). DR goes from a
+        """DR's deaths on the knocked-out victim (review of 2026-11-07). DR goes from a
         reaction, at its knocked-out entry (dr_deaths(): condition 110), to dDm_death00 lying on the back
         or dDm_death00D face down (70 frames), then their 60-frame loops (..E). The pack kept TTT1's: its
         reactions' entries 0x10 on condition 61 (life 0) to 814 (70 frames) then 815 (60, looping),
         TTT1's writhing, with TTT1's windows (22..30 on the launches: the victim still in the air, at
-        once on the floor, curled up), and no death face down (J3: 89, the victim's own ground state).
+        once on the floor, curled up), and no death face down (89, the victim's own ground state).
         The knocked-out record lying on the back the pack's entries go to plays dDm_death00 and its loop
         (reaction_clip, 814 / 815); a copy of the pair plays each other DR death (dDm_death00D). Each
         reaction record playing a DR reaction takes DR's knocked-out entry: its death's record, DR's
@@ -1792,8 +1840,8 @@ class Builder:
         loop = s.pack_next(up)
         records, done = {}, {}
         def lies(d):
-            anim, lacet = s.cv.ch.move(d)
-            return s.lying(s.cv.poses(anim, lacet, [s.cv.ch.frames(anim) - 1])[0])
+            anim, root_yaw = s.cv.ch.move(d)
+            return s.lying(s.cv.poses(anim, root_yaw, [s.cv.ch.frames(anim) - 1])[0])
         for d in sorted(wanted, key=lambda d: lies(d) != 'up'):
             if lies(d) == 'up' and up not in records.values(): k = up
             else:
@@ -1857,8 +1905,8 @@ class Builder:
         return (min(d for d, _ in out), min(f for _, f in out)) if out else None
 
     def ukemi(s):
-        """The ukemi at DR's frame on the reactions playing DR's animations (the user's arcade test of
-        2026-11-07, J6). Their records kept TTT1's ukemi entries (kind 0x1C on a button, and the entries
+        """The ukemi at DR's frame on the reactions playing DR's animations (arcade test of
+        2026-11-07). Their records kept TTT1's ukemi entries (kind 0x1C on a button, and the entries
         going at the same frame: 0x930 / 0x2490 kind 0xB), timed for TTT1's shorter falls: ym_y01 (1222,
         f,N,d,d/f+2's launch) took them at 13..22 while DR's fall touches the floor at 37, and the CPU, which
         takes them, went from the air to its roll on the floor at once, turning (a fast spin, then standing
@@ -1902,17 +1950,16 @@ class Builder:
         model has DR's hands). DR sets them by a move's properties (move + 0x30): 0x814A both hands,
         0x814C hand 0 (player + 0x844), 0x814B hand 1 (+ 0x858), the pose being value >> 8 in the hand
         table (moveset + 0x248, animation 0); 0x814D puts the defaults back (poses 2 and 1, fists).
-        tools/psp/dr_garde.py _proprietes_mains. Devil Jin's stance asks for pose 19, a half-closed claw
-        (Jin's: the defaults); his jab none, the hands staying as they were. Each pose becomes the
+        tools/psp/dr_stance.py _properties_hands. A DR stance can ask for pose 19, a half-closed claw
+        (Jin's: the defaults); a jab none, the hands staying as they were. Each pose becomes the
         model's pose of the same closure, 0 open .. HAND_STEPS, by how bent its fingers are against the
-        stance's: the model's most closed hand is DR's guard claw (persos/<name>.json poing_iso "garde",
+        stance's: the model's most closed hand is DR's guard claw (characters/<name>.json fist_iso "stance",
         tools/psp/hands.py), not a punch's fist. Levels 0..3 against the punch put the claw at 2, which
-        the engine took as the model's pose 2 of 16, nearly open: Devil Jin's stance showed straight
-        fingers and a straight wrist (the user, 2026-11-01).
+        the engine took as the model's pose 2 of 16, nearly open: the stance showed straight
+        fingers and a straight wrist (2026-11-01).
         Returns {record: [(frame, hand 0, hand 1)]}, 255 for a hand left as it is; DR's frames retimed
         as the record's clip was."""
         import dr_iso as D
-        sys.path.insert(0, str(X.B1))
         import dr_pose as P
         mot = s.cv.ch.mot
         table = P.hand_table(mot[D.HDR + D.u32(mot, 0x248):])
@@ -1924,9 +1971,12 @@ class Builder:
                 x, v = struct.unpack_from('<II', s.dr.ram, m.off(p + 8 * i))
                 if not x and not v: return
                 yield x >> 16, x & 0xffff, v
-        # The model's most closed hand is the stance's (the guard claw, pose 19 for Devil Jin); a punch's
+        # The model's most closed hand is the stance's (the guard claw, pose 19 in that DR stance); a punch's
         # fist, more bent, is that hand too. Without a stance pose, the table's most bent.
         guard = next((v >> 8 for kind, f, v in props(m.stance) if kind == 0x814a and v >> 8 < len(bend)), None)
+        # Without one (GUARD_DEFAULT), the stance keeps DR's default hands (0x814D: poses 2 and 1, fists),
+        # which the model's most closed hand is, not the table's most bent.
+        if guard is None and s.name in GUARD_DEFAULT: guard = max((2, 1), key=lambda k: bend[k] if k < len(bend) else 0)
         fist = bend[guard] if guard is not None and bend[guard] > 0 else max(bend)
         level = lambda k: min(HAND_STEPS, round(HAND_STEPS * bend[k] / fist)) if k < len(bend) else HAND_STEPS
         out = {}
@@ -1945,26 +1995,74 @@ class Builder:
                           0x814b: (255, level(pose)), 0x814d: (level(2), level(1))}[kind]
                 events.append((min(f, 255), h0, h1))
             if events: out[k] = sorted(events)
+        # GUARD_DEFAULT: a record without hand poses of its own starts on the guard's fists. Tekken 3
+        # comes back to its stance through records DR has no property on (17, the TTT1 base's), and the
+        # hands stayed as the last move left them, open after a jab (design choice, 2026-11-07).
+        if s.name in GUARD_DEFAULT and guard is not None:
+            g = level(guard)
+            for k in range(len(s.pack.records)):
+                if k not in out: out[k] = [(0, g, g)]
+        s.report['hands'] = {str(k): v for k, v in sorted(out.items())}
+        return out
+
+    def hand_lists(s, out):
+        """({DR pose: table entry} of hand 0, of hand 1) when the model in `out` has a long hand table
+        (HAND_LISTS), else None."""
+        f = Path(out) / f'{s.Name}-DR-{HAND_LISTS}'
+        if not f.exists(): return None
+        rows = {int(r[0]): (int(r[1]), [int(x) for x in r[2:]]) for r in (ln.split() for ln in f.read_text().splitlines()) if r}
+        return tuple({pose: first + k for k, pose in enumerate(poses)} for first, poses in (rows[0], rows[1]))
+
+    def hands_long(s, lists):
+        """hands() for a model with a long hand table: each request asks for DR's own pose by its entry in
+        the model's table (lists: hand_lists), with DR's fade, the low byte of the property's value (frames
+        from the hand as it is to the pose; 0x814D: back to the defaults, poses 2 and 1). A pose the model
+        does not store leaves the hand as it is. Returns {record: [(frame, hand 0, hand 1, fade)]}."""
+        m, a = s.dr.m, s.dr.m.lists['move'][0]
+        entry = lambda h, pose: lists[h].get(pose, 255)
+        guard = None
+        out = {}
+        for d, k in [(m.stance, None), *s.dr2rec.items(), *getattr(s, 'ceremony', {}).items()]:
+            p = m.u32(a + d * 76 + 0x30)
+            events = []
+            for i in range(64) if p else ():
+                x, v = struct.unpack_from('<II', s.dr.ram, m.off(p + 8 * i))
+                if not x and not v: break
+                kind, f = x >> 16, x & 0xffff
+                if kind not in (0x814a, 0x814b, 0x814c, 0x814d) or f >= 0x4000: continue
+                tm = s.timemap.get(d)
+                f = int(round(np.interp(f, tm[0], tm[1]))) if tm else f
+                pose = v >> 8
+                h0, h1 = {0x814a: (entry(0, pose), entry(1, pose)), 0x814c: (entry(0, pose), 255),
+                          0x814b: (255, entry(1, pose)), 0x814d: (entry(0, 2), entry(1, 1))}[kind]
+                events.append((min(f, 255), h0, h1, max(1, min(v & 0xff, 255))))
+            if k is None: guard = events[-1][1:3] if events else (entry(0, 2), entry(1, 1))   # the stance's hands
+            elif events: out[k] = sorted(events)
+        if s.name in GUARD_DEFAULT:                      # as hands(): back to the stance's hands
+            for k in range(len(s.pack.records)):
+                if k not in out: out[k] = [(0, *guard, GUARD_FADE)]
         s.report['hands'] = {str(k): v for k, v in sorted(out.items())}
         return out
 
     def hands_file(s, hands):
-        """JHD1: magic, version 2 (hands as the model's pose indices, 0..HAND_STEPS; version 1 had levels
-        0..3), record count n, n offsets (0: no change on that record), then at each offset a u16 count and
-        count x (frame, hand 0, hand 1, 0) bytes; src/tekken3_dr_camera.c reads it."""
+        """JHD1: magic, version, record count n, n offsets (0: no change on that record), then at each
+        offset a u16 count and count x (frame, hand 0, hand 1, fade) bytes; src/tekken3_dr_camera.c reads it.
+        Version 2: the hands as the model's pose indices, 0..HAND_STEPS, no fade (version 1 had levels 0..3);
+        version 3 (events of four values, hands_long): entries of the model's long table and DR's fade."""
         n = len(s.pack.records)
-        head = bytearray(struct.pack('<4sII', b'JHD1', 2, n)) + bytes(4 * n)
+        long = any(len(e) == 4 for ev in hands.values() for e in ev)
+        head = bytearray(struct.pack('<4sII', b'JHD1', 3 if long else 2, n)) + bytes(4 * n)
         body = bytearray()
         for k, ev in sorted(hands.items()):
             struct.pack_into('<I', head, 12 + 4 * k, len(head) + len(body))
-            body += struct.pack('<H', len(ev)) + b''.join(struct.pack('<4B', f, a, b, 0) for f, a, b in ev)
+            body += struct.pack('<H', len(ev)) + b''.join(struct.pack('<4B', *e, *(0,) * (4 - len(e))) for e in ev)
         return bytes(head + body)
 
     def string_turns(s):
         """A string's next hit entered with transition 14 (rot_mode 2: the attacker turns to the victim up
         to 14 degrees a frame until the hit) enters with 15 (rot_mode 1: a steady turn to the heading
         until the hit). DR's reactions slide the victim sideways (sDm_KAO17L), and the attacker's root, a
-        lever turning with him, swung him round it: Devil Jin's b+2, 4, 4, 4 went 60 degrees round Jin
+        lever turning with him, swung him round it: a DR string's b+2, 4, 4, 4 went 60 degrees round Jin
         on the second kick (DR 10), the third took Jin on the side and threw him down (sDm_ASI10LL
         for DR's sDm_ASI00LG). Not 16 (a dash's start: dash_state, the root no longer moves the
         fighter): b+2, 3's kick stayed where b+2 hit and missed Jin. Returns the entries changed."""
@@ -1980,7 +2078,7 @@ class Builder:
         s.report['string_turns'] = out
         return out
 
-    # Tekken 3's transitions (fighter_move_advance, t3-ps1 src/combat/8002D178.c) that start the next
+    # Tekken 3's transitions (fighter_move_advance in the game's code) that start the next
     # move at its frame 1, and the one doing the same turn while the animation goes on from the frame it
     # was left at (12 and 20: rot_mode 4 / 6; 14 and 21: rot_mode 2); 2 for the others.
     GOING_ON = {12: 20, 14: 21}
@@ -2050,13 +2148,13 @@ class Builder:
         s.ceremony, s.ceremony_records, s.ceremony_rest = {}, {}, {}
         def play(k, name, settle=0):
             mi = s.by_name[name]
-            anim, lacet = s.cv.ch.move(mi)
+            anim, root_yaw = s.cv.ch.move(mi)
             n = s.cv.ch.frames(anim)
-            # Longer than a record (255 frames): played faster to fit (the user, 2026-10-29), not cut; or
+            # Longer than a record (255 frames): played faster to fit (design choice, 2026-10-29), not cut; or
             # whole on two records (CEREMONY_WHOLE).
             whole = n > 255 and name in CEREMONY_WHOLE.get(s.name, ())
             m_ = n if whole else min(n, 255)
-            poses = s.cv.poses(anim, lacet, [i * (n - 1) / max(m_ - 1, 1) for i in range(m_)])
+            poses = s.cv.poses(anim, root_yaw, [i * (n - 1) / max(m_ - 1, 1) for i in range(m_)])
             # The stance itself (alias 1): the neutral's clip, DR's look at the opponent in it (stance()).
             if mi == s.dr.m.stance: poses = s.clip_of(s.pack, s.pack.neutral)
             if settle: poses = s.settled(poses, s.clip_of(s.pack, s.pack.neutral)[0], settle)
@@ -2095,9 +2193,9 @@ class Builder:
         """Each ceremony record's sounds list on an event script of its own, DR's sounds at DR's frames
         (LINES, CEREMONY_SCRIPTS); a line stops on the record's last frame (category 0, the same sound:
         Tekken 3 goes on to the next round there, and win B's line, 5.2 s, outlasted its pose played
-        faster). DR's 0x8019 at a frame is no sound but Devil Jin's sparks on a bone (his stance's,
-        his walk's, win D's hand 16 times): the record's timed property 6 there, the fighter's
-        strong-hit effect lit at that bone (0x800458C8, as Yoshimitsu's win poses light his sword).
+        faster). DR's 0x8019 at a frame is no sound but a DR character's sparks on a bone (in its stance,
+        its walk, on the hand of win pose D, 16 times): the record's timed property 6 there, the
+        fighter's strong-hit effect lit at that bone (0x800458C8, as Tekken 3 lights a sword in a win pose).
         Returns [(record, script, [(frame, event)])]."""
         if s.name not in CEREMONY_SCRIPTS or not getattr(s, 'ceremony', None): return []
         m, out, scripts = s.dr.m, [], {}
@@ -2212,7 +2310,7 @@ class Builder:
 
     def move_sounds(s):
         """F35: the sounds of the records playing a DR move (dr2rec, the throws' sides of whole_done) as
-        DR plays them, from tools/psp/data/dr_sounds_<name>.json (tools/psp/dr_move_sounds.py; none:
+        DR plays them, from dr/<name>/moveset/sounds.json (tools/psp/dr_move_sounds.py; none:
         TTT1's lists stay). A record's list (word 7, three entries at most: T3 reads three,
         ko_voice_choose, and pack_edit.compact keeps three):
         - the cry: DR's (0x20nn of the move's voiceclip: attack cry n, image 1), else on an attack
@@ -2292,9 +2390,9 @@ class Builder:
         return out
 
     def common_sounds(s):
-        """The DR common sounds the character's sound pack has (data/dr_voices.json common)."""
-        t = json.loads((HERE / 'data' / 'dr_voices.json').read_text(encoding='utf-8'))
-        return t.get(s.name, {}).get('common', {})
+        """The DR common sounds the character's sound pack has (dr/<name>/moveset/voices.json common)."""
+        f = dr_profile.moveset_file(s.name, 'voices.json')
+        return json.loads(f.read_text(encoding='utf-8')).get('common', {}) if f.is_file() else {}
 
     def set_sounds(s, k, sounds):
         """Record k's sounds list (word 7: u16s ended by 0xFFFF), a list of its own in the pack's data."""
@@ -2337,9 +2435,9 @@ class Builder:
         """A record of the pack playing DR move mi's animation whole (copied from the neutral, or like),
         ending into the stance at its last frame; returns it."""
         k = s.pack.add_record(s.pack.neutral if like is None else like, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-        anim, lacet = s.cv.ch.move(mi)
+        anim, root_yaw = s.cv.ch.move(mi)
         n = min(s.cv.ch.frames(anim), 255)
-        s.pack.set_clip(k, s.cv.poses(anim, lacet, list(range(n))))
+        s.pack.set_clip(k, s.cv.poses(anim, root_yaw, list(range(n))))
         s.pack.set_cancels(k, [(0xc000, 0, 0, 3, 6, n, 255, n)])
         return k
 
@@ -2368,8 +2466,8 @@ class Builder:
         h, m = s.report['charge']['charge'], s.dr.m
         # The sheet's row of the first level (its parent, the release, is no command to the moves' hook):
         # the levels copy the attack the row is like (its reactions, sounds and hit data).
-        cmd, row = next(((k, r) for k, r in s.rows.items() if r['DR coup'] == c['levels'][0]), (None, None))
-        like = s.by_addr[s.rows[s.like_for(row)]['TTT1 coup']] if row else None
+        cmd, row = next(((k, r) for k, r in s.rows.items() if r['DR move'] == c['levels'][0]), (None, None))
+        like = s.by_addr[s.rows[s.like_for(row)]['TTT1 move']] if row else None
         lv = []
         for name in c['levels']:
             mi = s.by_name[name]
@@ -2396,7 +2494,7 @@ class Builder:
         entries.append((0xc000, 0, 0, 3, 6, n, 255, n))
         s.pack.set_cancels(h, entries)
         s.report['charge'].update(levels=lv, cancel=cancel, entries=len(entries))
-        if cmd: s.report['moves'][cmd] = dict(kind=row['statut'], record=lv[0], like=s.like_for(row), charge=True)
+        if cmd: s.report['moves'][cmd] = dict(kind=row['status'], record=lv[0], like=s.like_for(row), charge=True)
         return lv
 
     def sparks(s):
@@ -2405,7 +2503,7 @@ class Builder:
         when the damage of the hit entry is 21 or more (the condition 34 entry, clean hit, has its
         own: d, d/b, b+2 20 / 30), whatever part of the body is hit; Tekken 3 when max(base, base x
         the hit sphere's 90..140 %) is (hit_impact 0x80076C28), which lit f+4 (20 x 120 %) and left
-        f+2, 3 dark (20 x 90 %). The runtime takes the record's answer instead (the user's choice,
+        f+2, 3 dark (20 x 90 %). The runtime takes the record's answer instead (design choice,
         2026-10-26: damage, hence balance, unchanged). Throws keep Tekken 3's."""
         m, ram = s.dr.m, s.dr.ram
         lit = {}
@@ -2429,11 +2527,11 @@ class Builder:
         DR's attempt animation, the first frame bounded by T3's throws; each side leads to the
         record already playing DR's move for it (1+3 and 2+4 share most sides with them), or to a
         new one copied from 1+3's same side, with its victim and a reaction row naming it. Damage of
-        a new side: DR's, within the range of the pack's throws (A2 rule 12)."""
+        a new side: DR's, within the range of the pack's throws."""
         m, t = s.dr.m, s.ttt1
-        mi = s.by_name[r['DR coup']]
-        like = s.by_addr[s.rows['1+3']['TTT1 coup']]
-        t3 = [num(x['T3 1re active']) for x in s.rows.values() if x['T3 dégâts'] == 'prise' and num(x['T3 1re active'])]
+        mi = s.by_name[r['DR move']]
+        like = s.by_addr[s.rows['1+3']['TTT1 move']]
+        t3 = [num(x['T3 first active']) for x in s.rows.values() if x['T3 damage'] == 'throw' and num(x['T3 first active'])]
         first = max(m.moves[mi]['first'], min(t3)) if t3 else m.moves[mi]['first']
         ri = s.pack.add_record(like, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
         anim, _ = s.cv.ch.move(mi)
@@ -2468,11 +2566,11 @@ class Builder:
         s.pack.set_cancels(ri, entries)
         s.dr2rec[mi] = ri
         hooks = s.hook(cmd, mi, ri, enter_as=like)
-        s.report['moves'][cmd] = dict(kind=r['statut'], record=ri, first=first, sides_made=made, entries=len(hooks),
+        s.report['moves'][cmd] = dict(kind=r['status'], record=ri, first=first, sides_made=made, entries=len(hooks),
                                       entries_added=sum(h[2] == 'added' for h in hooks), **info)
 
     def parries(s):
-        """DR's parries (condition 298 in a cancel list) onto Tekken 3's (A2 rule 11). The parameter
+        """DR's parries (condition 298 in a cancel list) onto Tekken 3's. The parameter
         of 298 is the parried attack's limb, a game bone (8 / 12 / 16 / 20: right hand, left hand,
         right foot, left foot), as T3's condition 0x49 takes it in TTT1 bones (6 / 10 / 14 / 17):
         same mapping as the hitting limbs. The pack's parry state (paired with DR's by movement())
@@ -2494,13 +2592,13 @@ class Builder:
                     if a == 298 and m.resolve(mid) < len(m.moves): reversals[bone_of(b)] = m.resolve(mid)
             if not reversals: continue
             # The reversals can be on the attempt's window, a record of its own the attempt goes on to
-            # without input: Jin TTT1's b+1+3 (553, one frame, then 554), which Devil Jin's pack has.
+            # without input: Jin TTT1's b+1+3 (553, one frame, then 554), which a pack built on it has.
             rev = lambda r: any(e[1] >> 8 == 0x49 for e in s.pack.cancels(r))
             window = [] if rev(k) else [e[3] - BASE_ID for e in s.pack.cancels(k)
                                         if e[0] == 0x10 and e[3] >= BASE_ID and rev(e[3] - BASE_ID)]
             for kk in window or [k]: s.reversals(kk, reversals, done)
             # The window goes on with the attempt's animation (transition 2): DR's, as the attempt has it
-            # (Dv_5atemi_L on 553, TTT1's parry on 554 from its second frame).
+            # (DR's parry on 553, TTT1's parry on 554 from its second frame).
             c = s.clip_of(s.pack, k)
             for kk in window:
                 if c and len(s.clip_of(s.pack, kk) or ()) == len(c): s.pack.set_clip(kk, c)
@@ -2543,13 +2641,13 @@ class Builder:
                 if rest != 's' and rest not in playing: continue
                 if not any(q == p and l in ('', '-') for q, l, *_ in s.parents(d)): continue
                 r = s.pack.add_record(s.pack.neutral, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-                anim, lacet = s.cv.ch.move(d)
+                anim, root_yaw = s.cv.ch.move(d)
                 n = min(s.cv.ch.frames(anim), 255)
                 # Up to DR's end: the frames after it are none DR shows (Bmt_hasai_suka leaves at 58 of 68,
                 # its last 10 had Jin floating above the floor before he lay on 82).
                 w = s.dr_end(d)[1]
                 if w and w < n - 1: n = w + 1
-                s.pack.set_clip(r, s.cv.poses(anim, lacet, list(range(n))))
+                s.pack.set_clip(r, s.cv.poses(anim, root_yaw, list(range(n))))
                 w = min(w or n, n)
                 s.pack.set_cancels(r, [(0xc000, 0, 0, 3 if rest == 's' else BASE_ID + playing[rest], 6, w, 255, w)])
                 s.dr2rec[d] = r
@@ -2569,7 +2667,7 @@ class Builder:
             # one 80-frame animation, then Jz_zettai_E at 60, the stance at 67): an entry without input
             # at DR's frame, the animation going on (transition 2); the 0xC000 end only plays at the
             # record's last frame, where the next record started the animation over, Jin taking the
-            # stance twice (the user's review of 2026-11-07, J4).
+            # stance twice (review of 2026-11-07).
             at = s.dr_goes_on(p, nxt)
             if at is not None and at < (s.pack.word(k, 6) & 0xff):
                 entries.insert(next(j for j, e in enumerate(entries) if e[0] == 0xc000),
@@ -2628,12 +2726,12 @@ class Builder:
         """A DR move holding the charge (0x8067) with property 0x80e9 besides (b+1+2, Power Stance:
         Jz_zettai_1, DR's only one) charges only when it touches nothing: at contact it pushes the
         opponent back (a guard reaction, sGrd_ToroD) and the body's red flare goes out; from afar it
-        stays (the user's review of 2026-11-07, J4: the fists never lit). The wiki's Power Stance: after
+        stays (review of 2026-11-07: the fists never lit). The wiki's Power Stance: after
         the animation Jin has ki for about two seconds, unless he touched the opponent before its end.
         Tekken 3 arms the Supercharge (word 9 bit 16, 120 frames) when a record starts and ends it only
         when either fighter is hit (got_hit), which a guard push is not; its condition 1 (hit_landed)
         holds on the contact frame, guard included. The charge comes at the motion's peak, as in
-        Tekken 5 (the user, 2026-11-07: at the end it lit once Jin was back in his guard): DR's cry on
+        Tekken 5 (2026-11-07: at the end it lit once Jin was back in his guard): DR's cry on
         the move (property 0x815a, Jz_zettai_1's frame 21). A contact before it goes on (transition 2,
         the animation going on) to a copy of the record arming nothing; untouched by then, to a copy
         arming the charge (word 9 bit 16) and pushing no more. An opponent coming into contact after the
@@ -2669,10 +2767,10 @@ class Builder:
         sides): the turn about the vertical from the hips of the record's last pose to those of the
         first pose of the record its end goes to, which every TTT1 throw side has (823 90, 824 -90,
         840 90...). The sides kept TTT1's values on DR's animations: d,d/b,b+1+3 ended with Jin's back
-        to Paul (90 for -115, 19 degrees off him as in PPSSPP), u/f+1+2 with Paul turning 90 degrees
-        on the floor. An end half_turns() gave the bit 0x80 turns the fighter half round already: the
-        record's turn is what is left (Devil Jin's f,f+1+2: hp_y's -180 and the bit, Jin lay with his
-        back to Devil Jin and turned round at once as he got up)."""
+        to the victim (90 for -115, 19 degrees off it as in PPSSPP), u/f+1+2 with the victim turning 90
+        degrees on the floor. An end half_turns() gave the bit 0x80 turns the fighter half round already:
+        the record's turn is what is left (a DR throw's f,f+1+2: hp_y's -180 and the bit, the victim lay
+        with its back to the thrower and turned round at once as it got up)."""
         out = []
         for k, mi in s.whole_done.items():
             end = next((e for e in s.pack.cancels(k) if e[0] == 0xc000), None)
@@ -2696,7 +2794,7 @@ class Builder:
         that goes up in the air: the frame its victim reaches the floor, the air window (air_start..
         air_end) ending a frame after it. Tekken 3 lands an airborne victim there and raises the dust
         at his place; TTT1's are DR's (sDw_UP_00_ 47 / 48, sDw_KAO00_ 37 / 38). The clones kept their
-        model's (18 / 20): f+1+2's sDm_Uk_PNG_ landed at 20 of 45, the dust left behind Paul still
+        model's (18 / 20): f+1+2's sDm_Uk_PNG_ landed at 20 of 45, the dust left behind the victim still
         flying, DR's body down at 32."""
         rx = s.report.get('reactions', {})
         recs = {int(k) for k in rx.get('paired', {})} | set(rx.get('cloned', {}).values())
@@ -2723,9 +2821,9 @@ class Builder:
         (T5 move fields 9, 12, 13, 14 of t5_moveset.MOVE, the same numbers as TTT1's: Co_jplp00 9 / 34 / 33,
         push -9848 forward on u/f). A copy kept its model's: Jin's new moves copied u+1, a jump, and b+4,
         f+4, d/f+4... were airborne from frame 9 to 34 (Tekken 3 put him in the air, pushed him as the jump,
-        landed him at 34, and its CPU walked under them as under a jump instead of guarding: C4, PSP-DR.md).
-        The moves DR plays in the air keep what the pack gave them (their jumps and Devil Jin's flight were
-        validated so; DR's numbers differ on some, report 'air_windows_dr': to judge in the game before
+        landed him at 34, and its CPU walked under them as under a jump instead of guarding).
+        The moves DR plays in the air keep what the pack gave them (their jumps and other airborne
+        moves were validated so; DR's numbers differ on some, report 'air_windows_dr': to judge in the game before
         taking them). Returns [(record, DR move, before)] of the records cleared."""
         own = defaultdict(set)
         for mi, ri in s.dr2rec.items():
@@ -2760,12 +2858,12 @@ class Builder:
         return out
 
     def window_order(s):
-        """DR's order where the same press opens two entries in turn (Wind God Step: d|d/f+4 ->
+        """DR's order where the same press opens two entries in turn (a step: d|d/f+4 ->
         Jz_m_k004 on frames 5..19, before 4 -> kz_syark00 on 1..255; the pack's 4 came first and
         d/f+4 played kz_syark00): an entry DR reads first goes before a later one its press would
         also take, when their windows meet. reorder() takes the first DR entry of an input whatever
         its window (Jz_m_k00 on 1..4). Only for the follow-ups hidden() added off the sheet: the moves
-        the user validated keep their lists. Returns the entries moved."""
+        already validated keep their lists. Returns the entries moved."""
         m, moved = s.dr.m, 0
         rec2dr = {v: k for k, v in s.dr2rec.items()}
         dirs_of = lambda c: {k + 1 for k in range(9) if (c >> 5 & 0x1ff) >> k & 1} or set(range(1, 10))
@@ -2802,7 +2900,7 @@ class Builder:
         2 degrees, against 69 going on): transition 6 instead, at DR's frame (the leaving move's frame
         the switch comes at, Tekken 3's count as DR's). 1, 2 took the jab's record into Jz_lprpF at 9,
         before the jab's frame 10, and played lprpF from 10: the jab never hit, the 2 hit late; 1, 2, 4's
-        4 came 13 frames early, Paul out of reach."""
+        4 came 13 frames early, the opponent out of reach."""
         rec2dr = {}
         for d, r in s.dr2rec.items(): rec2dr.setdefault(r, d)
         rec2dr[s.pack.neutral] = s.dr.m.stance
@@ -2888,12 +2986,12 @@ class Builder:
         def make(d, depth=0):
             if d in s.dr2rec: return s.dr2rec[d]
             if depth > 3 or s.dr.is_attack(d) or d == m.stance or d >= len(m.moves): return None
-            anim, lacet = s.cv.ch.move(d)
+            anim, root_yaw = s.cv.ch.move(d)
             n = min(s.cv.ch.frames(anim), 255)
             w = s.dr_end(d)[1]
             if w and w < n - 1: n = w + 1
             r = s.pack.add_record(s.pack.neutral, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-            s.pack.set_clip(r, s.cv.poses(anim, lacet, list(range(n))))
+            s.pack.set_clip(r, s.cv.poses(anim, root_yaw, list(range(n))))
             w = min(w or n, n)
             # Ending as DR's: lying on the record playing DR's next move (Bmt_hasaiE2 -> dwDWN_01U, 82).
             nx = s.dr_next(d)
@@ -2921,14 +3019,14 @@ class Builder:
                 entries = [list(e) for e in s.pack.cancels(k)]
                 if any(e[1] >> 8 == 1 and e[3] == BASE_ID + r for e in entries): continue
                 # Before the follow-ups without input its window meets: the engine takes the first that
-                # holds, and Mukurowari's TTT1 0x10 entries (its hit follow-up, the landing kz_ho_11) took
+                # holds, and a DR move's TTT1 0x10 entries (its hit follow-up, the landing kz_ho_11) took
                 # the hit before DR's kz_ho_10_2. Not with a DR state test besides (Jz_shoryu34 ->
                 # Jz_shoryuH on 0x8001 too, which DR's Command List demo hits without): those stay last.
                 at = next((j for j, e in enumerate(entries) if e[0] == 0xc000 or
                            (len(conds) == 1 and e[0] == 0x10 and e[5] <= min(de, 255) and e[6] >= min(ds, 255))), len(entries))
                 # A window opening on DR's hit frame, on the record's (LATE_REORDER): Tekken 3 reads hit_landed
-                # on the frame the record hits only, and the sheet's bounds put Paul's d+4 a frame before
-                # DR's (14, DR 15..15 -> pol_sk00H: never taken).
+                # on the frame the record hits only, and the sheet's bounds put a DR d+4 a frame before
+                # DR's (14, DR 15..15 to its on-hit follow-up: never taken).
                 lag = s.pack.records[k][45] - m.moves[p]['first']
                 if s.name in LATE_REORDER and ds == m.moves[p]['first'] and lag and abs(lag) <= 2: ds, de, sf = ds + lag, de + lag, sf + lag
                 entries.insert(at, [0x10, 1 << 8, 0, BASE_ID + r, 2 if s.continues(p, d, sf) else 6,
@@ -2950,16 +3048,16 @@ class Builder:
         just before the one taking it (windows overlapping). Returns the entries moved."""
         m, moved = s.dr.m, 0
         s.on_hit()
-        # The moves after DR's on-hit records (Demolition Man: pol_sk00H, 2 -> rakuyo2JST, 1+2 ->
-        # Pl_raklpW), off the sheet since only a hit opens them: hidden() again.
+        # The moves after DR's on-hit records (a DR string's on-hit follow-up and the moves after it),
+        # off the sheet since only a hit opens them: hidden() again.
         if s.name in LATE_REORDER:
             for n, ri in s.hidden():
-                # Their reactions and pushes as DR's (reactions() ran before them: Pl_raklpW kept the copied
-                # move's row, Demolition Man's last hit sent the victim half as far as DR's).
+                # Their reactions and pushes as DR's (reactions() ran before them: a follow-up kept the copied
+                # move's row, a DR string's last hit sent the victim half as far as DR's).
                 s.report.setdefault('after_hits', []).append((n, ri, bool(s.react(s.by_name[n], ri))))
         s.recoveries()
-        # Their ends into a lying record half_turns() turned turn the fighter too (Incomplete Somersault:
-        # Pl_smrk00C into dwKAM_00D, Paul swung round on the floor at the change).
+        # Their ends into a lying record half_turns() turned turn the fighter too (a move ending lying,
+        # into dwKAM_00D: the fighter swung round on the floor at the change).
         if s.name in LATE_REORDER:
             s.report['recovery_turns'] = s.turn_ends({k for _, k, *_ in s.report.get('recoveries', [])})
         # A common move's start that DR plays without a hit (Jin's Corpse Thrust: DR d+1 is Jz_bodylp00,
@@ -2998,7 +3096,7 @@ class Builder:
             if p is None: continue
             dr = []
             for c, req, d in m.cancels(s.dr.raw[p][5]):
-                # DR's entries for this fighter only too (Devil Jin's walk back: b+1+3 -> Dv_5atemi_L,
+                # DR's entries for this fighter only too (a DR walk back: b+1+3 to a parry,
                 # condition 143 26, before the 1+3 throw; Tekken 3 took the throw).
                 if d >= len(m.moves) or not m.usable(c) or not (m.unconditional(req) or s.own_character(req)): continue
                 try: code = s.code_of(m.label(c).replace(' ', ''))
@@ -3040,8 +3138,8 @@ class Builder:
             entries = [list(e) for e in s.pack.cancels(k)]
             # TTT1's follow-ups without input to a record no DR move plays (1, 2 went on to TTT1's 171
             # at frame 10, before DR's 3 could come): DR's move has none of them. A parry's catch window
-            # stays (TTT1's b+1+3: 553 a frame, then 554 with the reversals, condition 0x49; Devil Jin's
-            # Dv_5atemi_L on 553 lost it and caught nothing).
+            # stays (TTT1's b+1+3: 553 a frame, then 554 with the reversals, condition 0x49; a DR parry
+            # on 553 lost it and caught nothing).
             playing = set(s.dr2rec.values()) | {s.pack.neutral}
             catches = lambda r: any(x[1] >> 8 in (0x49, 0x4a, 0x4b) for x in s.pack.cancels(r))
             kept = [e for e in entries if not (e[0] == 0x10 and not e[1] and e[3] >= BASE_ID and e[3] - BASE_ID not in playing
@@ -3082,9 +3180,9 @@ class Builder:
             d = s.by_name.get(name)
             if d is None or d in s.dr2rec: continue
             k = s.pack.add_record(s.pack.neutral, NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-            anim, lacet = s.cv.ch.move(d)
+            anim, root_yaw = s.cv.ch.move(d)
             n = min(s.cv.ch.frames(anim), 255)
-            s.pack.set_clip(k, s.cv.poses(anim, lacet, list(range(n))))
+            s.pack.set_clip(k, s.cv.poses(anim, root_yaw, list(range(n))))
             free = min(s.dr.step(d)[0], n - 1)
             entries = []
             for x, rec in list(s.dr2rec.items()):
@@ -3111,7 +3209,7 @@ class Builder:
         sBL_h* / sBL_m*, no damage) onto the TTT1 parry the same command starts (546, its window 547 of
         reversals 0x49 / 0x4A / 0x4B): the attempt and its window on DR's animation, the reversals
         replaced by Tekken 3's high / mid parries with a limb (0x46 / 0x47, cancel_on_hit_cond_test),
-        each to a record on DR's block move, back to the stance at DR's frame (A2 rule 11). DR's parries
+        each to a record on DR's block move, back to the stance at DR's frame. DR's parries
         of given opponent moves (317) go, as 0x4A / 0x4B did."""
         m, done = s.dr.m, []
         joint_row = {j: r for r, j in s.cv.rj.items()}
@@ -3156,9 +3254,9 @@ class Builder:
                         if r is None:
                             r = s.pack.add_record(after if after is not None else window,
                                                   NEW_PROVENANCE + 4 * (len(s.pack.records) - s.ttt1.count))
-                            anim, lacet = s.cv.ch.move(x)
+                            anim, root_yaw = s.cv.ch.move(x)
                             n = min(s.cv.ch.frames(anim), 255)
-                            s.pack.set_clip(r, s.cv.poses(anim, lacet, list(range(n))))
+                            s.pack.set_clip(r, s.cv.poses(anim, root_yaw, list(range(n))))
                             back = min(s.dr_end(x)[1] or n - 1, 255)
                             s.pack.set_cancels(r, [(0xc000, 0, 0, 3, 6, back, 255, back)])
                             done.append((r, m.moves[x]['name']))
@@ -3182,11 +3280,11 @@ class Builder:
         return done
 
     def movement(s, limit=400):
-        """Stance, walks, dashes, crouch, jumps... with DR's animations (decision 2 of the design):
+        """Stance, walks, dashes, crouch, jumps... with DR's animations:
         the two graphs walked together from the stance, through the entries without a hit, a pack
         record paired with the DR move its same command leads to (T3 text = DR label, at most two
         frames apart in length: T5 kept T3's lengths, 20 / 20 for the walk, 30 / 30 for the dash).
-        Retimed on the record's length; the mechanics stay the pack's (A2 rule 13)."""
+        Retimed on the record's length; the mechanics stay the pack's."""
         m, t = s.dr.m, s.ttt1
         def dr_edges(p):
             seen = []
@@ -3218,8 +3316,8 @@ class Builder:
         # The crouch, a loop like the stance: Tekken 3's alias 40, DR's alias 2, DR's own length.
         crouch = t.resolve(t.alia.get(40, 40))
         if crouch is not None and crouch != s.pack.neutral:
-            anim, lacet = s.cv.ch.move(m.aliases[2])
-            s.pack.set_clip(crouch, s.pack_root(crouch, s.cv.poses(anim, lacet, list(range(s.cv.ch.frames(anim))))))
+            anim, root_yaw = s.cv.ch.move(m.aliases[2])
+            s.pack.set_clip(crouch, s.pack_root(crouch, s.cv.poses(anim, root_yaw, list(range(s.cv.ch.frames(anim))))))
             pairs[crouch] = m.aliases[2]; todo.append((crouch, m.aliases[2]))
         while todo and len(pairs) < limit:
             k, p = todo.pop(0)
@@ -3237,25 +3335,138 @@ class Builder:
         done = []
         for k, p in pairs.items():
             if k in (s.pack.neutral, crouch): continue
-            anim, lacet = s.cv.ch.move(p)
+            anim, root_yaw = s.cv.ch.move(p)
             n, fk = s.cv.ch.frames(anim), frames(k)
             times = [i * (n - 1) / max(fk - 1, 1) for i in range(fk)]
-            s.pack.set_clip(k, s.pack_root(k, s.cv.poses(anim, lacet, times)))
+            s.pack.set_clip(k, s.pack_root(k, s.cv.poses(anim, root_yaw, times)))
             done.append((k, m.moves[p]['name'], fk, n))
         s.report['movement'] = done
         s.pairs = pairs
         return done
 
+    def ground_named(s):
+        """{pack record: name of the DR move it plays} for the records of DR's floor: dr2rec, lying_states'
+        pairs, deaths' records and their loops."""
+        m, named = s.dr.m, {}
+        for d, k in s.dr2rec.items(): named.setdefault(k, m.moves[d]['name'])
+        for k, nm in s.report.get('lying', []): named.setdefault(k, nm)
+        for nm, k in s.report.get('deaths', {}).get('records', {}).items():
+            named.setdefault(k, nm)
+            loop = s.pack_next(k)
+            if loop is not None: named.setdefault(loop, nm + ' (loop)')
+        return named
+
+    def ground_ends(s):
+        """DR's rolls up end as DR's do. Their records kept TTT1's entries at the roll's end on the sides'
+        conditions (0x10, 0x2500 and 0x2600: Co_AOzen at 31 to TTT1's 458 and 460, Co_AOkou to 477 and 479),
+        TTT1 animations of no DR move, rising turned half round against DR's roll: the victim's body turned
+        110 degrees at once (Devil Jin's u/f+4, 2026-11-26). They go to the roll's own end, DR's
+        (Co_zenCr00, Co_kouCr00). Returns [(record, old target, new target)] (report: ground_ends)."""
+        named, out = s.ground_named(), []
+        for k, nm in sorted(named.items()):
+            if not re.match(GROUND_MOVES, nm) or k >= len(s.pack.records): continue
+            es = s.pack.cancels(k)
+            end = next((e[3] for e in es if e[0] == 0xc000 and e[3] >= BASE_ID), None)
+            if end is None: continue
+            new = []
+            for e in es:
+                t = e[3] - BASE_ID
+                if e[0] == 0x10 and e[1] in (0x2500, 0x2600) and 0 <= t < len(s.pack.records) and t not in named:
+                    out.append((k, t, end - BASE_ID)); e = (*e[:3], end, *e[4:])
+                new.append(e)
+            if new != list(es): s.pack.set_cancels(k, new)
+        s.report['ground_ends'] = out
+        return out
+
+    def ground_records(s):
+        """The pack records a DR reaction's victim keeps playing on the floor (GROUND_MOVES): each record
+        playing a DR move of that name (dr2rec, lying_states' pairs, deaths' records and their loops), and
+        the records they go on to without a command (end, 0x10 and 0x3810 entries) up to the crouch or the
+        stance: Co_AOzen's end at 31 on its sides' conditions (0x2500, 0x2600) went to TTT1's 458 and 460, Tekken
+        3's states 210 and 212 for a victim on its own moves, which turned it half round. Returns the sorted
+        record numbers (report: ground)."""
+        named = s.ground_named()
+        out = {k for k, nm in named.items() if re.match(GROUND_MOVES, nm) and k < len(s.pack.records)}
+        stops = {s.pack.neutral, s.ttt1.resolve(40)}
+        todo = sorted(out)
+        while todo:
+            for e in s.pack.cancels(todo.pop()):
+                t = e[3] - BASE_ID
+                if e[0] in (0xc000, 0x10, 0x3810) and 0 <= t < len(s.pack.records) and t not in out | stops:
+                    if t < s.ttt1.count and s.ttt1.is_attack(t): continue
+                    out.add(t); todo.append(t); named.setdefault(t, f'record {t}')
+        out = sorted(out)
+        s.report['ground'] = [(k, named[k]) for k in out]
+        return out
+
+    def lying_states(s):
+        """DR's lying states on the pack's records of them (Tekken 3's down records, their TTT1 animations
+        kept): the records the reactions both games share end on, paired with the move DR's reaction goes
+        on to (reaction_owners()), then the two graphs walked together from there, as movement() does: the
+        end entries, and the entries without a hit and without a condition of the same command, at most
+        two frames apart in length (TTT1 77 dwDWN_00U, 82 dwDWN_01U, 81 dwKAM_00U...). Their follow-ups are
+        then DR's moves (hidden(): the rising kicks on TTT1's records of them). Unpaired, they were no DR
+        move's: no_ttt1() took 3, 4 and d+4 out of the lists lying face up, and ended face down's kick
+        starts in the stance, Jin stood up without kicking (B193). Returns [(record, DR move)]."""
+        m, t = s.dr.m, s.ttt1
+        frames = lambda k: struct.unpack_from('<I', s.pack.records[k], 24)[0] & 0xff
+        mapped = set(s.dr2rec.values())
+        votes = defaultdict(Counter)
+        for x, k in s.reaction_owners(s.reaction_attacks()).items():
+            end = [e[3] - BASE_ID for e in s.pack.cancels(k) if e[0] == 0xc000 and e[3] >= BASE_ID]
+            nxt = s.dr_next(x)
+            if end and nxt is not None: votes[end[0]][nxt] += 1
+        pairs, todo = {}, []
+        def pair(k, d):
+            if k in pairs or k in mapped or d in s.dr2rec or d in pairs.values() or k >= t.count: return
+            if t.is_attack(k) or s.dr.is_attack(d) or abs(m.moves[d]['anim_len'] - frames(k)) > 2: return
+            pairs[k] = d; todo.append((k, d))
+        for k, c in sorted(votes.items()): pair(k, c.most_common(1)[0][0])
+        while todo:
+            k, d = todo.pop(0)
+            end = [e[3] - BASE_ID for e in s.pack.cancels(k) if e[0] == 0xc000 and e[3] >= BASE_ID]
+            nxt = s.dr_next(d)
+            if end and nxt is not None: pair(end[0], nxt)
+            dr = defaultdict(list)
+            for cmd, req, x in m.cancels(s.dr.raw[d][5]):
+                if x < len(m.moves) and m.usable(cmd) and m.unconditional(req): dr[m.label(cmd).replace(' ', '')].append(x)
+            for e in s.pack.cancels(k):
+                if e[0] == 0xc000 or e[1] or e[3] < BASE_ID: continue
+                tx = t.text(e[0])
+                if tx and len(dr.get(tx.replace(' ', ''), ())) == 1: pair(e[3] - BASE_ID, dr[tx.replace(' ', '')][0])
+        for k, d in pairs.items(): s.dr2rec[d] = k
+        s.lying_moves = set(pairs.values())
+        # Turned away, the head towards the opponent (Tekken 3's condition 36 on TTT1's entries, DR's 65 or
+        # 66 to Co_AokilkL0, Co_AokirkL0): TTT1's rising kicks of that side stay (no_ttt1()). TTT1 plays each
+        # on two records with a half turn between them (431, then 432 after the turn), DR on one animation
+        # turning round: DR's on the first record ended it into TTT1's second half.
+        turned = []
+        for k, d in sorted(pairs.items()):
+            dr = defaultdict(set)
+            for cmd, req, x in m.cancels(s.dr.raw[d][5]):
+                if x < len(m.moves) and m.usable(cmd) and s.dr.is_attack(x) and s.dr_conds(req) in ([(65, 0)], [(66, 0)]):
+                    dr[m.label(cmd).replace(' ', '')].add(x)
+            for e in s.pack.cancels(k):
+                if e[1] != 36 << 8 or e[3] < BASE_ID or e[0] == 0xc000: continue
+                tx, r = t.text(e[0]), e[3] - BASE_ID
+                if not tx or not dr.get(tx.replace(' ', '')) or not t.is_attack(r) or r in s.ttt1_kept: continue
+                while r is not None and r not in s.ttt1_kept and r < t.count:
+                    s.ttt1_kept.add(r); turned.append(r)
+                    r = s.pack_next(r)
+        s.report['lying'] = [(k, m.moves[d]['name']) for k, d in sorted(pairs.items())]
+        s.report['lying_ttt1_kept'] = turned
+        return s.report['lying']
+
     def side_steps(s):
         """The pack's side steps on DR's (SIDE_STEPS): the step's record and its end's together on DR's
-        animation, the root the pack's. DR's step then leads on (hidden(): Devil Twister on N+2)."""
+        animation, the root the pack's. DR's step then leads on (hidden(): a DR follow-up on N+2)."""
         frames = lambda k: struct.unpack_from('<I', s.pack.records[k], 24)[0] & 0xff
         done = []
         for head, tail, name in SIDE_STEPS.get(s.name, ()):
             k, kt, p = s.by_addr[head], s.by_addr[tail], s.by_name[name]
-            anim, lacet = s.cv.ch.move(p)
+            anim, root_yaw = s.cv.ch.move(p)
             n, fk, ft = s.cv.ch.frames(anim), frames(k), frames(kt)
-            poses = s.cv.poses(anim, lacet, [i * (n - 1) / max(fk + ft - 1, 1) for i in range(fk + ft)])
+            poses = s.cv.poses(anim, root_yaw, [i * (n - 1) / max(fk + ft - 1, 1) for i in range(fk + ft)])
             s.pack.set_clip(k, s.pack_root(k, poses[:fk]))
             s.pack.set_clip(kt, s.pack_root(kt, poses[fk:]))
             s.dr2rec[p] = k; s.pairs[k] = p; s.step_tails[kt] = (p, fk)
@@ -3264,7 +3475,7 @@ class Builder:
         return done
 
     def step_moves(s):
-        """The attacks DR's side step leads to that the pack lacks (Paul's SS+1 / SS+3, 143 on him), for a
+        """The attacks DR's side step leads to that the pack lacks (a DR moveset's SS+1 / SS+3, 143 on itself), for a
         fighter whose follow-ups hidden() does not take that deep: made with their entries from the step.
         Returns [(DR move, record)]."""
         if s.name in DEEP_FOLLOWUPS: return []
@@ -3274,27 +3485,133 @@ class Builder:
                 mv = m.moves[d]
                 if d in s.dr2rec or not mv['damage'] or mv['damage'] >= 16384: continue
                 x = s.dr.row(d)
-                r = {'DR coup': mv['name'], 'DR niveau': x['level'], 'DR 1re active': str(x['first']),
-                     'DR dégâts': str(x['damage']), 'DR garde': '' if x.get('block') is None else str(x['block']),
-                     'DR réaction touche': x.get('hit_rx', ''), 'DR réaction contre': x.get('ch_rx', ''),
-                     'statut': 'suite DR du pas de côté'}
-                try: s.new(r['DR coup'], r, own_only=True)
+                r = {'DR move': mv['name'], 'DR level': x['level'], 'DR first active': str(x['first']),
+                     'DR damage': str(x['damage']), 'DR block': '' if x.get('block') is None else str(x['block']),
+                     'DR hit reaction': x.get('hit_rx', ''), 'DR counter reaction': x.get('ch_rx', ''),
+                     'status': 'DR follow-up from the side step'}
+                try: s.new(r['DR move'], r, own_only=True)
                 except (SystemExit, KeyError, ValueError): continue
                 if d in s.dr2rec: done.append((mv['name'], s.dr2rec[d]))
         return done
+
+    def run_moves(s):
+        """TTT1's tackle from the run (its mount, punches, escapes) and its stomp on a lying opponent play DR's
+        animations (Co_runtac00, Co_runspA00 and what follows), whole, on both sides: the two trees walked
+        together, a record's entries matched to the DR move's by button, the others in order, the victim's
+        record (its hit entry) to DR's reaction. TTT1 took the moves from Tekken 5: a pair is played only when
+        the lengths agree. Returns {record: DR move name} and [(record, DR move name, TTT1 length, DR length)]
+        left on TTT1's."""
+        p, t, m = s.pack, s.ttt1, s.dr.m
+        n = len(p.records)
+        rec = lambda v: v - BASE_ID if BASE_ID <= v < BASE_ID + n else None
+        starts = {}
+        for k in range(n):
+            es = p.cancels(k)
+            if not any(e[1] >> 8 == RUN_STOMP for e in es): continue
+            for e in es:
+                if e[1] >> 8 in RUN_DR and rec(e[3]) is not None: starts.setdefault(e[1] >> 8, rec(e[3]))
+        todo = [(k, s.by_name[RUN_DR[c]]) for c, k in starts.items() if RUN_DR[c] in s.by_name]
+        return s.walk_pairs(todo, lambda d: m.moves[d]['name'].startswith(RUN_DR_FAMILY))
+
+    def walk_pairs(s, todo, own):
+        """run_moves()'s walk from the pairs todo [(record, DR move)]: each record plays its DR move whole when
+        the lengths agree, its entries and its victim paired with the DR move's. own(DR move): moves it may take."""
+        p, t, m = s.pack, s.ttt1, s.dr.m
+        n = len(p.records)
+        rec = lambda v: v - BASE_ID if BASE_ID <= v < BASE_ID + n else None
+        done, left, seen = {}, [], set()
+        while todo:
+            k, d = todo.pop(0)
+            if k in seen or k == p.neutral or not own(d): continue
+            seen.add(k)
+            if (p.word(k, 6) & 0xff) == m.moves[d]['anim_len'] and s.whole(k, d): done[k] = m.moves[d]['name']
+            else: left.append((k, m.moves[d]['name'], p.word(k, 6) & 0xff, m.moves[d]['anim_len']))
+            tk = [(e[0], rec(e[3])) for e in p.cancels(k) if e[0] != 0xc000 and rec(e[3]) is not None]
+            dk = []
+            for cmd, req, dd in m.cancels(m.moves[d]['cancel']):
+                if dd < len(m.moves) and all(dd != x for _, x in dk): dk.append((cmd, dd))
+            button = lambda cmd: (cmd >> 16) & 0xf if cmd else 0
+            for c, kk in tk:
+                if c & 0xf:
+                    dd = next((x for cmd, x in dk if button(cmd) == c & 0xf), None)
+                    if dd is not None: todo.append((kk, dd))
+            todo += list(zip([kk for c, kk in tk if not c & 0xf], [x for cmd, x in dk if not button(cmd)]))
+            he, rx = t.hit_entry_of(k), s.dr.reactions(d)
+            if he and rx and rec(he[0]) is not None and rx[1] < len(m.moves): todo.append((rec(he[0]), rx[1]))
+        return done, left
+
+    def dr_entries_to(s, d, dd):
+        """The entries of DR move d that lead to dd: [(their dr_conds() list, (first frame, last frame))]."""
+        m, out = s.dr.m, []
+        c = s.dr.raw[d][5]
+        for k in range(256):
+            row = struct.unpack_from('<IIIIHHHH', s.dr.ram, m.off(c) + k * 24)
+            if row[0] in (0x8000, 0x8006): break
+            if m.resolve(row[2]) == dd: out.append((s.dr_conds(row[1]), (row[4], row[5])))
+        return out
+
+    def same_followups(s):
+        """TTT1's grabs following a DR move (an attack taken under a throw's side condition and range) that DR has
+        too and the pack has not converted (Heaven's Door: Devil Jin's Dragon Uppercut,
+        u/f with the grab's side conditions, TTT1's 409 for DR's Dv_dsrp00n, both 112 frames): an entry of a
+        record a DR move plays (as TTT1 wrote it), to a TTT1 record no DR move plays, whose input the DR move
+        also has, to a DR move of the same length no record plays. That record plays the DR move whole, its
+        victim and what follows too (walk_pairs), and keeps its entry (no_ttt1()). Returns walk_pairs()'s."""
+        p, m = s.pack, s.dr.m
+        n = len(p.records)
+        mine = set(s.dr2rec.values())
+        same = lambda a, b: (a & ~0x10) == (b & ~0x10)
+        seeds, s.followups_kept = [], set()
+        for d, k in list(s.dr2rec.items()):
+            if not 0 <= k < len(s.ttt1_lists) or d >= len(m.moves): continue   # a record TTT1 had
+            dk = []
+            for cmd, req, dd in m.cancels(m.moves[d]['cancel']):
+                if not cmd or dd >= len(m.moves) or dd in s.dr2rec: continue
+                try: dk.append((s.code_of(m.label(cmd).replace(' ', '')), dd))
+                except (ValueError, KeyError): pass
+            for e in s.ttt1_lists[k]:
+                tr = e[3] - BASE_ID
+                if e[0] >= 0x8000 or not 0 <= tr < n or tr in mine or tr == p.neutral or tr == k: continue
+                if not p.word(tr, 5) & 0xffff or p.word(tr, 0) not in s.ttt1_clips: continue   # an attack no_ttt1() drops
+                if e[2] not in GRAB_RANGES: continue          # taken as a grab is (the side's condition and range)
+                dd = next((x for c, x in dk if same(c, e[0]) and m.moves[x]['anim_len'] == p.word(tr, 6) & 0xff), None)
+                if dd is None: continue
+                seeds.append((tr, dd)); s.followups_kept.add(tr)
+                # DR's sides and window for it (Heaven's Door: seven side conditions on frames 22..25, TTT1 one
+                # side on 22..23, too strict in play, 2026-11-26), else TTT1's entry as it was.
+                dr = [(c, w) for c, w in s.dr_entries_to(d, dd) if len(c) == 1 and c[0][1] in GRAB_RANGES]
+                new = [(e[0], c[0][0] << 8 | e[1] & 0xff, c[0][1], e[3], e[4], w[0], w[1], w[1]) for c, w in dr] or [tuple(e)]
+                es = [tuple(x) for x in p.cancels(k) if not (x[3] == e[3] and x[0] == e[0])]
+                at = next((i for i, x in enumerate(es) if x[0] == 0xc000), len(es))
+                p.set_cancels(k, es[:at] + new + es[at:])
+        generic = ('motOrigin', '___________', 'sDm_', 'sDw_', 'dw', 'sGrd', 'Co_Uke', 'Co_AO', 'cOKI', 'sOKI')
+        done, left = s.walk_pairs(seeds, lambda d: not m.moves[d]['name'].startswith(generic))
+        s.followups_kept |= set(done)
+        return done, left
 
     def no_ttt1(s):
         """No TTT1 attack left (NO_TTT1): an entry the fighter can take to a record hitting on its TTT1
         animation leads to DR's move of that command from the DR move its list plays (the parents()
         entries, unconditional), or goes; an end entry goes to the stance. A side step's end first gets
-        its step's DR entries (Devil Twister on all of DR's 40 frames). Returns (redirected, removed)."""
+        its step's DR entries (a DR follow-up on all of DR's 40 frames). Returns (redirected, removed)."""
         # A record a DR move plays is DR's (a new throw's attempt keeps the TTT1 grab it was copied from).
         mine = set(s.dr2rec.values())
-        kept = set()
-        if s.name in TTT1_THROWS_KEPT:
+        kept = set(s.ttt1_kept)                     # lying_states(): the turned-away rising kicks
+        kept |= getattr(s, 'followups_kept', set())  # same_followups(): DR's follow-ups on TTT1's records
+        if True:                                     # every moveset: DR's mounts are not converted
             # Every TTT1 record after a throw (TTT1's, or DR's tackle on TTT1's mount), up to the moves DR plays.
             after = lambda k: [e[3] - BASE_ID for e in s.pack.cancels(k) if BASE_ID <= e[3] < BASE_ID + len(s.pack.records)]
             throws = [k for k in range(len(s.pack.records)) if s.pack.word(k, 5) & 0xffff >= 16384]
+            throws += sorted({e[3] - BASE_ID for k in range(len(s.pack.records)) for e in s.pack.cancels(k)
+                              if e[1] >> 8 == RUN_STOMP and BASE_ID <= e[3] < BASE_ID + len(s.pack.records)})
+            run = [k for k in range(len(s.pack.records)) if any(e[1] >> 8 == RUN_STOMP for e in s.pack.cancels(k))]
+            tackle = next((tuple(e) for k in run for e in s.pack.cancels(k) if e[1] >> 8 == RUN_CONTACT
+                           and BASE_ID <= e[3] < BASE_ID + len(s.pack.records)), None)
+            for k in run if tackle else ():
+                es = [tuple(e) for e in s.pack.cancels(k)]
+                if any(e[1] >> 8 == RUN_CONTACT for e in es): continue
+                at = next(i for i, e in enumerate(es) if e[1] >> 8 == RUN_STOMP)
+                s.pack.set_cancels(k, es[:at] + [tackle] + es[at:])
             todo = [x for k in throws for x in ([k] if k not in mine else after(k))]
             while todo:
                 k = todo.pop()
@@ -3377,7 +3694,7 @@ class Builder:
                     touched = True
                     if e[0] == 0xc000:
                         out.append((*e[:3], 3, *e[4:])); redirected += 1; continue
-                    to = dr_codes(rec2dr.get(k), e[0]) if not e[1] else                         back_codes(rec2dr.get(k), e[0], e[1] >> 8) if s.name in BACK_TURNED_DR and e[1] >> 8 in BACK_TURNED                         and not e[1] & 0xff else []
+                    to = dr_codes(rec2dr.get(k), e[0]) if not e[1] else                         back_codes(rec2dr.get(k), e[0], e[1] >> 8) if e[1] >> 8 in BACK_TURNED                         and not e[1] & 0xff else []
                     for c, ri in to:
                         if not any(x[0] == c and not x[1] and x[3] == BASE_ID + ri for x in out):
                             out.append((c, *e[1:3], BASE_ID + ri, *e[4:])); redirected += 1
@@ -3390,6 +3707,7 @@ class Builder:
     def write(s, out, poses_idle):
         out.mkdir(parents=True, exist_ok=True)
         pushes = s.air_pushes()                         # into the tables before they are written
+        s.ground_ends()
         data = s.pack.build()
         if len(data) > 16 * 1024 * 1024:
             # Past load_combat's bound: the old blobs set_cancels / set_clip left behind go (Jin, 2026-10-31).
@@ -3403,12 +3721,17 @@ class Builder:
         (out / f'{s.Name}-DR-idle.poses').write_bytes(b''.join(struct.pack('<57H', *p) for p in poses_idle))
         (out / f'{s.Name}-DR-tables.jst').write_bytes(bytes(s.tables))
         if s.name in REACH: (out / f'{s.Name}-DR-reach.txt').write_text(f'{REACH[s.name]}\n')
-        if s.name in HANDS: (out / f'{s.Name}-DR-hands.bin').write_bytes(s.hands_file(s.hands()))
+        if s.name in HANDS:
+            lists = s.hand_lists(out)
+            (out / f'{s.Name}-DR-hands.bin').write_bytes(s.hands_file(s.hands_long(lists) if lists else s.hands()))
         if pushes: (out / f'{s.Name}-DR-airpush.txt').write_text(''.join(f'{a} {c}\n' for a, c in sorted(pushes.items())))
         if s.air: (out / f'{s.Name}-DR-air.txt').write_text(''.join(f'{a} {r}\n' for a, r in sorted(s.air.items())))
+        ground = s.ground_records()
+        if ground: (out / f'{s.Name}-DR-ground.txt').write_text(''.join(f'{k} {2 if re.match(RISE_MOVES, nm) else 1}\n'
+                                                                         for k, nm in s.report['ground']))
         import dr_move_sounds as MS
         if MS.table(s.name):
-            # F35: DR's cries (-voices.juv) and DR's swings, impacts and timed sounds added to TTT1's .jus.
+            # DR's cries (-voices.juv) and DR's swings, impacts and timed sounds added to TTT1's .jus.
             MS.build(s.name, out, s.pack_dir / f'{s.Name}-TTT1-sfx.jus')
         else:
             for tail in ('sfx.jus',):
@@ -3422,23 +3745,23 @@ def build(name, out, moves=None, pack_dir=None):
     """<Name>-DR-* into out, from the TTT1 catalogue pack_dir (default: the main checkout's)."""
     b = Builder(name, pack_dir)
     idle = b.stance()
-    kind = lambda r: r['statut'].split(' ')[0]
-    # DR's move decides when DR has one: Devil Jin's d/f+1+2 (Hades Hammer, 21) is d+1+2 in Tekken 3 and
-    # TTT1, a throw there.
-    throw = lambda r: r['DR dégâts'] == 'prise' if r['DR coup'] else 'prise' in (r['T3 dégâts'], r['TTT1 dégâts'])
+    kind = lambda r: status_kind(r['status'])
+    # DR's move decides when DR has one: a DR d/f+1+2 (21 damage) can be a throw on d+1+2 in Tekken 3
+    # and TTT1.
+    throw = lambda r: r['DR damage'] == 'throw' if r['DR move'] else 'throw' in (r['T3 damage'], r['TTT1 damage'])
     chosen = [c for c in (moves or b.rows) if c in b.rows]
-    common = [c for c in chosen if kind(b.rows[c]) in ('identique', 'modifié', 'commande') and not throw(b.rows[c])]
-    new = sorted((c for c in chosen if kind(b.rows[c]) in ('nouveau', 'remplacé') and not throw(b.rows[c])), key=lambda c: c.count(', '))
-    gone = [c for c in chosen if kind(b.rows[c]) == 'absent']
+    common = [c for c in chosen if kind(b.rows[c]) in ('identical', 'modified', 'command changed') and not throw(b.rows[c])]
+    new = sorted((c for c in chosen if kind(b.rows[c]) in ('new in DR', 'replaced') and not throw(b.rows[c])), key=lambda c: c.count(', '))
+    gone = [c for c in chosen if kind(b.rows[c]) == 'missing from DR']
     left = []
     # A throw both games have; a new one goes to new_throw() even when the sheet's TTT1 column names the
     # move another command gives there (Jin's u/f+1+2 is u/f+1 in TTT1), and a throw DR lacks is absent.
-    own_ttt1 = lambda r: r['TTT1 coup'] and 'TTT1 = ' not in r['notes']
-    throws = [c for c in chosen if throw(b.rows[c]) and b.rows[c]['DR coup'] and own_ttt1(b.rows[c]) and kind(b.rows[c]) != 'absent']
+    own_ttt1 = lambda r: r['TTT1 move'] and 'TTT1 = ' not in r['notes']
+    throws = [c for c in chosen if throw(b.rows[c]) and b.rows[c]['DR move'] and own_ttt1(b.rows[c]) and kind(b.rows[c]) != 'missing from DR']
     for cmd in common + new:
         if cmd == (new or [None])[0]:
             # The throws both games have, before the new moves: their attempts are then moves kept,
-            # which a new move's entries do not take (Tetsuzan's d/b|d|d/f+1+2 took d/b+1+2).
+            # which a new move's entries do not take (a DR move on d/b|d|d/f+1+2 took d/b+1+2).
             for tc in throws:
                 b.throw(tc, b.rows[tc])
                 print(f'{tc}: throw, records ' + ', '.join(f'{k}={n}' for k, n in b.report['moves'][tc]['throw_records']) + f', variants {b.report["moves"][tc]["variants"]}')
@@ -3464,6 +3787,7 @@ def build(name, out, moves=None, pack_dir=None):
         for cmd in throws:
             b.throw(cmd, b.rows[cmd])
             print(f'{cmd}: throw, records ' + ', '.join(f'{k}={n}' for k, n in b.report['moves'][cmd]['throw_records']))
+    if name in DEEP_FOLLOWUPS: print(f"lying states on DR's: {b.lying_states()}")
     for n, ri in b.hidden(): print(f'{n}: DR follow-up off the sheet, record {ri}')
     for n, ri in b.on_down(): print(f'{n}: DR follow-up on a fighter down, record {ri}')
     for n, ri in b.back_turned(): print(f'{n}: DR attack with the back turned, record {ri}')
@@ -3471,7 +3795,7 @@ def build(name, out, moves=None, pack_dir=None):
     lv = b.charge_levels()
     if lv: left = [(c, why) for c, why in left if c not in b.report['moves']]   # the first level, made there
     if lv: print(f'charge levels: records {lv}, {b.report["charge"]}')
-    new_throws = [c for c in chosen if throw(b.rows[c]) and b.rows[c]['DR coup'] and not own_ttt1(b.rows[c]) and kind(b.rows[c]) != 'absent']
+    new_throws = [c for c in chosen if throw(b.rows[c]) and b.rows[c]['DR move'] and not own_ttt1(b.rows[c]) and kind(b.rows[c]) != 'missing from DR']
     for cmd in list(new_throws):
         try:
             b.new_throw(cmd, b.rows[cmd])
@@ -3488,6 +3812,13 @@ def build(name, out, moves=None, pack_dir=None):
         b.pack.set_cancels(ri, [(e[0], e[1], e[2], BASE_ID + mine, *e[4:]) if e[0] == 0x10 and e[1] == cond and e[3] == BASE_ID + k else e
                                 for e in b.pack.cancels(ri)])
         print(f'shared side: record {ri} now leads to {mine} ({b.dr.m.moves[dm]["name"]}) instead of {k}')
+    done, left_run = b.run_moves()
+    print('run moves on DR animations: ' + ', '.join(f'{k}={n}' for k, n in done.items()))
+    for k, n, a, d in left_run: print(f'run move left on TTT1: record {k} ({a} frames), {n} ({d} frames)')
+    b.report['run_moves'] = dict(done=done, left=left_run)
+    done, left_f = b.same_followups()
+    print('follow-ups both games have, on DR animations: ' + ', '.join(f'{k}={n}' for k, n in done.items()))
+    b.report['same_followups'] = dict(done=done, left=left_f)
     removed = sum(b.absent(c, b.rows[c]) for c in gone)
     if not new:
         moves = b.movement()
@@ -3552,7 +3883,7 @@ def build(name, out, moves=None, pack_dir=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('name', choices=('paul', 'jin', 'deviljin'))
+    ap.add_argument('name', choices=NAMES)
     ap.add_argument('--moves', nargs='*', help='commands of the sheet (default: all of them)')
     ap.add_argument('--out', type=Path, default=X.WORK / 'roster')
     a = ap.parse_args()

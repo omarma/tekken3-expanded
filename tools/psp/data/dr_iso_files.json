@@ -1,5 +1,5 @@
 {
- "_": "Tables des fichiers de TKPDATA1.BIN / TKPDATA0.BIN (EBOOT de ULUS10139, RAM 0x08AFC234) : [secteur dans l archive, taille en octets (4294967295 = absent), debut du SHA-1 du clair]. Graine du fichier n : 0x0A802600 + n * 0x00200201. tools/psp/dr_iso.py table <ram>.",
+ "_": "File tables of TKPDATA1.BIN / TKPDATA0.BIN (EBOOT of ULUS10139, RAM 0x08AFC234): [sector in the archive, size in bytes (4294967295 = absent), start of the SHA-1 of the plain data]. Seed of file n: 0x0A802600 + n * 0x00200201. tools/psp/dr_iso.py table <ram>.",
  "TKPDATA1.BIN": [
   [0, 4294967295, "000000000000"],
   [0, 404352, "045fd0d3be1c"],

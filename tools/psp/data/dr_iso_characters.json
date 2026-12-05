@@ -1,5 +1,5 @@
 {
- "_": "Personnages de Dark Resurrection dans TKPDATA1.BIN : premier fichier de chaque groupe de 16 (un groupe par costume ; +8 moveset, +9 animations, +11 modele). tools/psp/dr_iso.py scan --write.",
+ "_": "Dark Resurrection characters in TKPDATA1.BIN: first file of each group of 16 (one group per costume; +8 moveset, +9 animations, +11 model). tools/psp/dr_iso.py scan --write.",
  "Paul": {
   "moveset_name": "[ポール]",
   "groups": [

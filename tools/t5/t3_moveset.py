@@ -2,23 +2,20 @@
 """Tekken 3 native moveset of a fighter, in the same table as
 tools/t5/t5_moveset.py, to compare the two games move by move.
 
-    python3 tools/t5/t3_moveset.py --disc paul [--out file.tsv]  # no game run: the disc image alone
-    python3 tools/t5/t3_moveset.py --live [--out file.tsv]     # through slot.py: runs the game
+    python3 tools/t5/t3_moveset.py --disc jin [--out file.tsv]  # no game run: the disc image alone
     python3 tools/t5/t3_moveset.py --ram workspace/t5/t3-ram.bin [--out file.tsv]
 
 --disc builds the RAM the game would have from the disc image (disc/'s track
 1 as its cue names it, tools/disc_track.py, and disc/SLUS_004.02, tools/bns_tool.py): the executable at
 0x80010000, then the fighter's move block (TEKKEN3.BNS entry 280 + key, the
 file char_file_queue reads as 0x4A + n) and the shared one (entry 279, 0x49)
-relocated as movelist_relocate does (Tekken 3 PS1 decompilation,
-t3-ps1/src/combat/8002BFE8.c): offsets made addresses, MoveRec.frames = the
+relocated as movelist_relocate does (the game's code,
+0x8002BFE8): offsets made addresses, MoveRec.frames = the
 first byte of the animation, damage + the throw damage of its properties
 (kind 0xB, move_damage_total), move_table words to record addresses.
 
---live starts the debug build without a player (tools/test_devil_jin.py
-helpers: Practice, plain Jin, the dummy standing), saves the 2 MiB RAM and
-player 1's move header next to it (workspace/t5/t3-ram.bin, .json), then
-reads them. Only Jin (the stock selector cursor path).
+--ram reads a saved 2 MiB RAM and, next to it (.json), player 1's move
+header and move key.
 
 PS1 cancel lists: 12-byte entries (command, condition, parameter,
 destination alias, transition, window start, end, starting frame). Command
@@ -28,8 +25,8 @@ directions, one per keypad number 1..9; 0xC000 ends a list (recovery),
 12 * destination with its row count in byte +11 (0xC00D ends it; found at
 0x8002DE84). Condition: low byte = whose rule (0 anyone, key + 1 the
 fighter), high byte = a state test. The move header (0x800ADC20 + 4 *
-player) holds the alias table at +12; a record is 56 bytes (MoveRec of the
-decompilation, t3-ps1/d5/t3_types.h): +8 low half = hit level (coded as in
+player) holds the alias table at +12; a record is 56 bytes (MoveRec in the
+game's code): +8 low half = hit level (coded as in
 Tekken 5: 0x10F low, 0x217 mid, 0x412 / 0x512 high), +12 cancel list,
 +0x14 damage (low half), +24 low byte = frames, +0x2C frames the victim
 stays frozen at the impact (hitstun), +45 / +46 first / last active frame,
@@ -38,7 +35,7 @@ of reaction_pairs, 0x800174C4 + 2 * n when the top 4 bits are set).
 Input sequences 0xC00E.. / 0xC7FF..: input_seq_table_a / _b (0x800954D0,
 0x800955CC), each a window then words keypad direction | buttons << 8.
 """
-import argparse, json, struct, subprocess, sys, time
+import argparse, json, struct, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -225,32 +222,17 @@ def disc_ram(name):
     return bytes(ram), OWN_AT, key
 
 
-def live():
-    """RAM of a Practice fight with plain Jin (player 1), no player."""
-    sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'psxrecomp/tools')]
-    import test_devil_jin as t
-    t.PRACTICE = True
-    WORK.mkdir(parents=True, exist_ok=True)
-    def grab(g):
-        time.sleep(2)
-        (WORK / 't3-ram.bin').write_bytes(bytes.fromhex(g.q(cmd='read_ram', addr='80000000', len=0x200000)['hex']))
-        (WORK / 't3-ram.json').write_text(json.dumps(dict(header=g.value(0x800adc20), key=g.value(t.ACTOR + 0x16, 2))))
-    t.case((ROOT / 'build-opt-dbg').resolve(), 't3-moveset', t.SQUARE, then=grab)
-    return WORK / 't3-ram.bin'
-
-
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--disc', choices=sorted(KEYS), help='fighter read from the disc image, no game run')
-    ap.add_argument('--live', action='store_true')
     ap.add_argument('--ram', type=Path)
     ap.add_argument('--out', type=Path)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.disc:
         m = Moveset(*disc_ram(a.disc))
     else:
-        ram_path = live() if a.live else a.ram
-        if not ram_path: raise SystemExit('--disc, --live or --ram')
+        ram_path = a.ram
+        if not ram_path: raise SystemExit('--disc or --ram')
         info = json.loads(ram_path.with_suffix('.json').read_text())
         m = Moveset(ram_path.read_bytes(), info['header'], info['key'])
     lines = ['notation\talias\tfirst\tlast\tanim\tdamage']

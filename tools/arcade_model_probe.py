@@ -36,7 +36,7 @@ class ProbeError(ValueError):
 # The TTT1 sets the import accepts, World first. The US C1, US B and Japan C1
 # program ROMs differ from the World's only in the version header
 # (ROM+0x20041-0x201FF): the game program they unpack and every other chip are
-# the same (TIPS.md § 96).
+# the same.
 TTT_SETS = ("tektagt", "tektagtuc1", "tektagtub", "tektagtjc1")
 
 

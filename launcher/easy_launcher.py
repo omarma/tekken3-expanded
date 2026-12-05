@@ -102,8 +102,8 @@ def gui(test_hook=None,android_only=False,android_setup=False):
             root=self.scroll_area(outer)
             ttk.Label(root,text='TEKKEN 3',style='Title.TLabel').pack(anchor='w')
             ttk.Label(root,text='Build the Android version of your game.' if android_only
-                      else 'Choose your files. We’ll build the game for your Android phone.' if android_setup
-                      else 'Choose your files. We’ll take care of the setup.',
+                      else 'Choose your files. The setup builds the game for your Android phone.' if android_setup
+                      else 'Choose your files. The setup takes care of the rest.',
                       style='Muted.TLabel').pack(anchor='w',pady=(4,22))
             saved=backend.load_json(backend.STATE/'last-inputs.json')
             self.disc=tk.StringVar(value=saved.get('disc',''))
@@ -190,21 +190,28 @@ def gui(test_hook=None,android_only=False,android_setup=False):
             pad=outer.winfo_reqheight()-self.canvas.winfo_reqheight()-footer.winfo_reqheight()   # padding and the footer's gap
             self.window.minsize(min(width,int(420*scale)),min(height,pad+footer.winfo_reqheight()+int(90*scale)))
         def setup_page(self,root):
-            self.file_row(root,'Tekken 3 · USA PlayStation disc',self.disc,[('Disc image','*.cue *.bin *.iso')])
+            self.file_row(root,'Tekken 3 · PlayStation disc (USA, Europe or Japan)',self.disc,[('Disc image','*.cue *.bin *.iso')])
             self.check=ttk.Checkbutton(root,text='Include Tekken Tag Tournament Content (TTT1 characters, TTT stages and music)',variable=self.ttt1,command=self.update_ttt1)
             self.check.pack(anchor='w',pady=(18,6));self.controls.append(self.check)
             self.file_row(root,'TTT1 arcade · tektagt.zip',self.ttt,[('Arcade ZIP','*.zip')],ttt1=True)
-            self.file_row(root,'Tekken 3 arcade · tekken3.zip (optional: arcade difficulty levels and arcade stages)',self.tekken3,[('Arcade ZIP','*.zip')],ttt1=True)
-            # Optional: the TTT stages' PS2 music (BGM SELECT: REMIXED) and the endings' music.
-            self.file_row(root,'Tekken Tag Tournament · USA PS2 disc (optional: PS2 music of the TTT stages and TTT Cinematics)',
-                          self.ttt_disc,[('Disc image','*.cue *.bin *.iso')],ttt1=True)
+            # B203: what each optional file gives, in full. tekken3.zip stays with the TTT content: its
+            # stages and 2D art need no TTT1 characters in prepare, but no setup has ever been run so,
+            # its selector portraits are read by the TTT1 roster, and its difficulty levels by the import.
+            self.file_row(root,'Tekken 3 arcade · tekken3.zip (optional)',self.tekken3,[('Arcade ZIP','*.zip')],ttt1=True,
+                          note='The arcade stages, the arcade 2D art (HUD lettering, round timer and round marks, selector '
+                               'portraits) and the arcade difficulty levels. Read with the Tekken Tag Tournament Content.')
+            self.file_row(root,'Tekken Tag Tournament · USA PS2 disc (optional)',
+                          self.ttt_disc,[('Disc image','*.cue *.bin *.iso')],ttt1=True,
+                          note="The PS2 music of the TTT stages (BGM SELECT: REMIXED) and the PS2 effects: Devil's and Angel's "
+                               "lasers, the strong-hit effects of the Mishima and Unknown, Unknown's katana and dagger. With TTT "
+                               "Cinematics: the endings' music, Ganryu's bouquet and Unknown's ending movie.")
             # The TTT settings stay together; Tekken 5 DR Content comes after them (B155).
             self.cinematics_check=ttk.Checkbutton(root,text="Add-on: TTT Cinematics",variable=self.cinematics)
             self.cinematics_check.pack(anchor='w',pady=(6,6));self.controls.append(self.cinematics_check);self.ttt1_controls.append(self.cinematics_check)
             # Tekken 5 DR Content (experimental, F34): ticked, the Dark Resurrection content is copied
-            # from the player's PSP disc; for now Jin's DR moveset. Unticked, none of it.
-            self.dr_check=ttk.Checkbutton(root,text="Add-on: Tekken 5 DR Content (experimental: it will hold Tekken 5 Dark Resurrection's content;"
-                                          " for now only Jin's traditional karate moveset)",variable=self.dr_content,command=self.update_ttt1)
+            # from the player's PSP disc (dr/released.txt). Unticked, none of it.
+            self.dr_check=ttk.Checkbutton(root,text="Add-on: Tekken 5 DR Content (experimental: Jin's and Paul's"
+                                          " Dark Resurrection movesets, and Devil Jin)",variable=self.dr_content,command=self.update_ttt1)
             self.dr_check.pack(anchor='w',pady=(6,6));self.controls.append(self.dr_check);self.ttt1_controls.append(self.dr_check)
             self.file_row(root,"Tekken: Dark Resurrection · USA PSP disc, copied by Tekken 5 DR Content (needs PPSSPP, installed or portable)",
                               self.dr_iso,[('Disc image','*.iso')],ttt1=True)
@@ -220,20 +227,22 @@ def gui(test_hook=None,android_only=False,android_setup=False):
                       ('Only the Android game is built, for an arm64 phone.\nThe first time also downloads the Android tools (about 1 GB).\n'
                        if self.android_setup else '')+('Tools download automatically; ' if os.name=='nt' else 'Needs cmake, ninja and SDL3 (brew install cmake ninja sdl3); '
                           if sys.platform=='darwin' else 'Needs cmake, ninja and a compiler (Setup Tekken 3.sh checks them); ')
-                      +'the first setup with the TTT1 characters takes about 20 minutes.',
+                      +'the first setup with the TTT1 characters takes 10 to 15 minutes.',
                       style='Muted.TLabel',justify='left').pack(anchor='w',pady=(12,20))
         def android_page(self,root):
             ttk.Label(root,text='Your game is set up. This builds the same game for Android phones (arm64),\n'
                       'with the characters and options you chose. The first time downloads the\n'
                       'Android tools (about 1 GB) and takes a while; later builds are quicker.',
                       style='Muted.TLabel',justify='left').pack(anchor='w',pady=(0,20))
-        def file_row(self,parent,label,value,types,ttt1=False,folder=False):
+        def file_row(self,parent,label,value,types,ttt1=False,folder=False,note=None):
+            """note: what the file gives, a muted line under its field."""
             frame=ttk.Frame(parent);frame.pack(fill='x',pady=(0,9))
             ttk.Label(frame,text=label).pack(anchor='w',pady=(0,5))
             row=ttk.Frame(frame);row.pack(fill='x')
             entry=ttk.Entry(row,textvariable=value,width=58);entry.pack(side='left',fill='x',expand=True)
             button=ttk.Button(row,text='Browse',command=lambda:self.browse_folder(value) if folder else self.browse(value,types))
             button.pack(side='right',padx=(9,0))
+            if note:ttk.Label(frame,text=note,style='Muted.TLabel',wraplength=585,justify='left').pack(anchor='w',pady=(4,0))
             self.controls.extend((entry,button))
             if ttt1:self.ttt1_controls.extend((entry,button))
             return frame
@@ -277,7 +286,7 @@ def gui(test_hook=None,android_only=False,android_setup=False):
                 # An update reads only the files it needs: the disc for a new release,
                 # the ROM for a new TTT1 import.
                 disc,rom=backend.needs(self.ttt1.get(),self.tekken3.get() or None,self.cinematics.get())
-                if disc and not Path(self.disc.get()).is_file():self.detail.set('Choose your Tekken 3 USA disc image first.');return
+                if disc and not Path(self.disc.get()).is_file():self.detail.set('Choose your Tekken 3 disc image first.');return
                 if rom and not Path(self.ttt.get()).is_file():
                     self.detail.set('Choose your TTT1 arcade ZIP, or turn off Include Tekken Tag Tournament Content.');return
                 # The optional files (B85): one given but not usable, missing included.
@@ -316,7 +325,8 @@ def gui(test_hook=None,android_only=False,android_setup=False):
             self.status.set('Checking your optional files');self.detail.set('');self.window.update_idletasks()
             problems=backend.optional_problems(ttt1,(ttt1 and self.tekken3.get()) or None,(ttt1 and self.ttt_disc.get()) or None,
                                                self.cinematics.get(),pc,(ttt1 and self.dr_content.get() and self.dr_iso.get()) or None,
-                                               ttt1 and self.dr_content.get(),self.ppsspp.get().strip() or None)
+                                               ttt1 and self.dr_content.get(),self.ppsspp.get().strip() or None,
+                                               ttt1=(ttt1 and self.ttt.get().strip()) or None)
             if not problems or self.ask_optional(problems):return True
             names=' and '.join(p['file'] for p in problems)
             self.status.set('Choose another '+names+('' if not self.android_only else ' in Setup Tekken 3'))

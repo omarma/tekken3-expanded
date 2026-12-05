@@ -1,10 +1,9 @@
-"""Glyphes de la police des noms PS1 (bitmaps de noms du disque US), par lettre.
+"""Glyphs of the PS1 name font (name bitmaps of the US disc), letter by letter.
 
-Les lettres d'un nom se touchent : on coupe sur les colonnes sans encre sombre
-(indices 1..5), puis, si un nom donne moins de blocs que de lettres, on scinde
-le bloc le plus large a sa colonne la plus claire. Chaque nom etant dessine a la
-main, une meme lettre varie d'un nom a l'autre : on garde la premiere trouvee
-dans l'ordre de NAMES.
+The letters of a name touch: cut on the columns without dark ink (indices
+1..5), then, if a name gives fewer blocks than letters, split the widest block
+at its lightest column. Each name being hand-drawn, the same letter varies from
+one name to another: the first one found in the order of NAMES is kept.
 """
 import struct
 from pathlib import Path
@@ -25,7 +24,7 @@ def name_bitmap(bundle):
     return Image.frombytes('L', (words * 4, h), bytes(v for c in px for v in (c & 15, c >> 4)))
 
 def ink_components(im):
-    """Composantes 8-connexes d'encre sombre (indices 1..5), de gauche a droite."""
+    """8-connected components of dark ink (indices 1..5), left to right."""
     W, H = im.size; px = im.load()
     ink = {(x, y) for x in range(W) for y in range(H) if 1 <= px[x, y] <= 5}
     comps = []
@@ -39,10 +38,10 @@ def ink_components(im):
     return sorted(comps, key=lambda c: min(x for x, _ in c))
 
 def split_components(im, comps):
-    """Lettres qui se chevauchent en colonne sans se toucher (le pied du A sous
-    la panse du P dans PAUL) : une lettre par composante, cadree sur son encre
-    comme une coupe par colonne ; chaque pixel non vide du cadre va a la
-    composante la plus proche, ceux des voisines sont effaces."""
+    """Letters that overlap in columns without touching (the foot of the A under
+    the bowl of the P in PAUL): one letter per component, framed on its ink
+    like a column cut; each non-empty pixel of the frame goes to the nearest
+    component, those of the neighbours are erased."""
     W, H = im.size; px = im.load(); out = []
     for k, c in enumerate(comps):
         s = min(x for x, _ in c); e = max(x for x, _ in c) + 1
@@ -72,9 +71,9 @@ def segment(im, n):
         c = min(range(s + 2, e - 2), key=lambda x: dark[x])
         runs[i:i + 1] = [(s, c), (c + 1, e)]; cuts.append(c)
     if len(runs) != n: return None
-    # Une coupe forcee qui tranche une composante d'encre : legitime si deux
-    # lettres se touchent (XIAOYU, HEIHACHI), fausse si chaque lettre est une
-    # composante a part (P et A de PAUL, PANDA ; Y de BRYAN).
+    # A forced cut through an ink component: right if two letters touch
+    # (XIAOYU, HEIHACHI), wrong if each letter is a component of its own
+    # (P and A of PAUL, PANDA; Y of BRYAN).
     if cuts:
         comps = ink_components(im)
         if len(comps) == n and any(min(x for x, _ in cc) < c < max(x for x, _ in cc)
@@ -105,8 +104,8 @@ def alphabet():
                 out.setdefault(ch, (entry, s, e, r[2] if len(r) > 2 else im.crop((s, 0, e, 16))))
     return out
 
-# Glyphes absents de la police, dessines sur la metrique du E (barres en 1-2 et
-# 13-14, fut de deux pixels) : '#' encre, '.' fond.
+# Glyphs missing from the font, drawn on the metrics of the E (bars at 1-2 and
+# 13-14, two-pixel stem): '#' ink, '.' background.
 DRAWN = {
     'Z': ["......", "######", "######", "....##", "....##", "...##.", "...##.", "..##..",
           "..##..", ".##...", ".##...", "##....", "##....", "######", "######", "......"],
@@ -117,6 +116,11 @@ DRAWN = {
           "##..##", ".####.", ".####.", ".####.", "..##..", "..##..", "..##..", "......"],
     '2': [".....", ".###.", "##.##", "...##", "...##", "...##", "..##.", "..##.",
           ".##..", ".##..", "##...", "##...", "##...", "#####", "#####", "....."],
+    # F, 5: for the name plates of more characters; F is the font's E without its bottom bar
+    'F': [".......", ".######", ".######", ".#.....", ".#.....", ".#.....", ".#.....", ".#####.",
+          ".#####.", ".#.....", ".#.....", ".#.....", ".#.....", ".#.....", ".#.....", "......."],
+    '5': [".....", "#####", "#####", "##...", "##...", "##...", "####.", "#####",
+          "...##", "...##", "...##", "...##", "##.##", "#####", ".###.", "....."],
 }
 
 def draw(ch):
@@ -128,31 +132,31 @@ def draw(ch):
     return g
 
 def name_image(text, max_width=76):
-    """Bitmap 16 px de haut, largeur multiple de 4. Espace inter-lettres reduit
-    si le nom depasse max_width (76 px, le plus long nom d origine : YOSHIMITSU)."""
+    """Bitmap 16 px high, width a multiple of 4. Letter spacing is reduced if
+    the name exceeds max_width (76 px, the longest original name: YOSHIMITSU)."""
     abc = alphabet(); glyphs = []; prov = {}
     for ch in text:
-        if ch == ' ': glyphs.append(None); continue          # espace : largeur choisie plus bas
+        if ch == ' ': glyphs.append(None); continue          # space: width chosen below
         if ch in abc:
             e, s, t, g = abc[ch]; glyphs.append(g); prov[ch] = dict(bns_entry=e, columns=[s, t])
         elif ch in DRAWN:
             glyphs.append(draw(ch)); prov[ch] = 'dessine'
         else:
-            raise ValueError(f'lettre {ch!r} absente de la police et non dessinee')
+            raise ValueError(f'letter {ch!r} missing from the font and not drawn')
     for gap, margin, space in ((1, 1, 3), (0, 1, 3), (0, 0, 2), (0, 0, 1)):
-        # Espace transparent : un bloc de contour plein restait visible entre
-        # les mots (plaque DEVIL JIN).
+        # Transparent space: a solid outline block stayed visible between
+        # the words (DEVIL JIN plate).
         glyphs = [g if g is not None else Image.new('L', (space, 16), 0) for g in
                   [None if (c == ' ') else g for c, g in zip(text, glyphs)]]
         width = margin * 2 + sum(g.width for g in glyphs) + gap * (len(glyphs) - 1)
         width = (width + 3) // 4 * 4
         if width <= max_width: break
     else:
-        raise ValueError(f'{text} : {width} px, plus que {max_width}')
-    # Hors des lettres (marge, espace inter-lettres, complement a 4) : le
-    # contour seulement contre un pixel non transparent d'une lettre voisine,
-    # transparent (0) ailleurs, comme les noms d'origine ; un fond plein
-    # dessinait une barre contre les bords ouverts (haut du L, du J).
+        raise ValueError(f'{text}: {width} px, more than {max_width}')
+    # Outside the letters (margin, letter spacing, padding to 4): the outline
+    # only next to a non-transparent pixel of a neighbouring letter,
+    # transparent (0) elsewhere, like the original names; a solid background
+    # drew a bar against the open edges (top of the L, of the J).
     img = Image.new('L', (width, 16), 0); x = margin; owner = [False] * width
     for c, g in zip(text, glyphs):
         img.paste(g, (x, 0)); owner[x:x + g.width] = [c != ' '] * g.width; x += g.width + gap

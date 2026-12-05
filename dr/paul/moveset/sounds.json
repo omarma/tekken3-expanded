@@ -1,0 +1,947 @@
+{
+ "_doc": "Paul's DR move sounds (as F35 for Jin; tools/psp/dr_move_sounds.py, tools/psp/dr_pack.py move_sounds). Numbers only, measured in DR (PPSSPP, SAS SetVoice / SetPitch / SetKeyOn logged frame by frame, Practice, Paul against Jin, the 96 commands of the sheet hit and whiffed, then Jin hitting Paul, 2026-11-26). voice: his bank (group +12) at its SAS pitch (0x800 = 22 050 Hz), by category in .juv rank order (attack n = DR's 0x20nn), DR's draw of an attack cry among the first `pool`, `odds` times in 256 (127 cries in 263 plain moves, #0..#3 alike); damage: the cries Jin's hits drew; KO chosen by ear (2026-11-26: 12 and 13; 14 is his name, left out); victory: the cries of his DR victory poses (Pl_Win_G: 0x2001 at frame 46, Pl_Win_H_n: 0x2006 at frame 225); `gain`: brought to the TTT1 guests' attack cries (median of the loudest 50 ms of the drawn cries, 15 771 against DR's 8 990), soft-limited. sounds: [bank, sample, SAS pitch (0x1000 = 44 100 Hz), gain, delay s], each layer of a sound; gains as Jin's (Paul-TTT1-sfx.jus has Jin-TTT1-sfx.jus's levels): the swings 0.131, the impacts and timed sounds 0.125. moves: per DR move, its swing (one sound: a whiff) and its impact (a hit: the sounds besides the swing), the most frequent of the takes. rules: the moves not measured, by hitting limb (punch, kick) and DR's damage. timed: DR's 0x815A codes (default: 0x10nn / 0x60nn / 0x70nn -> 'c<nn>', sample nn of 4991 at 16 000 Hz; 0x900n a body falling). line_gains: his lines (file +10, 0x80DD of his ceremonies) on Devil Jin's rule (dr/deviljin/moveset/voices.json, tools/psp/dr_sounds.py): 0.2, the intro's (4, Pl_Start_B) half that under the announcer; 0 is 4's take, unused.",
+ "radical": "Paul",
+ "voice": {
+  "dr": "Paul",
+  "pitch": 2048,
+  "pool": 4,
+  "odds": 124,
+  "voices": {
+   "attack": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "damage": [
+    7,
+    8,
+    9,
+    10,
+    11
+   ],
+   "ko": [
+    12,
+    13
+   ],
+   "victory": [
+    1,
+    6
+   ]
+  },
+  "gain": 1.754
+ },
+ "sounds": {
+  "c0": [
+   [
+    4991,
+    0,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c11": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c12": [
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c16": [
+   [
+    4991,
+    16,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c18": [
+   [
+    4991,
+    18,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c19": [
+   [
+    4991,
+    19,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c20": [
+   [
+    4991,
+    20,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c22": [
+   [
+    4991,
+    22,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c23": [
+   [
+    4991,
+    23,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c24": [
+   [
+    4991,
+    24,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c30": [
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c31": [
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c32": [
+   [
+    4991,
+    32,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c33": [
+   [
+    4991,
+    33,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c35": [
+   [
+    4991,
+    35,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c6": [
+   [
+    4991,
+    6,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c7": [
+   [
+    4991,
+    7,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "fall": [
+   [
+    4991,
+    20,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s1.5ce-11.5ce-31.5ce": [
+   [
+    4991,
+    1,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s1.5ce-12.5ce-30.5ce": [
+   [
+    4991,
+    1,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s1.5ce-12.5ce-31.5ce": [
+   [
+    4991,
+    1,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s1.5ce-7.5ce-30.5ce": [
+   [
+    4991,
+    1,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    7,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s11.5ce-12.5ce-30.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s11.5ce-15.5ce-30.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    15,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s11.5ce-16.5ce-30.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    16,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s11.5ce-17.5ce-30.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    17,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s11.5ce-30.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s11.5ce-31.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s12.5ce-12.5ce-31.5ce": [
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s12.5ce-31.5ce": [
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s15.5ce-30.5ce": [
+   [
+    4991,
+    15,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s15.5ce-31.5ce": [
+   [
+    4991,
+    15,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s16.5ce-30.5ce": [
+   [
+    4991,
+    16,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s17.5ce-30.5ce": [
+   [
+    4991,
+    17,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s30.5ce": [
+   [
+    4991,
+    30,
+    1486,
+    0.131,
+    0
+   ]
+  ],
+  "s31.5ce": [
+   [
+    4991,
+    31,
+    1486,
+    0.131,
+    0
+   ]
+  ],
+  "s6.813-30.5ce": [
+   [
+    4991,
+    6,
+    2067,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s6.813-31.5ce": [
+   [
+    4991,
+    6,
+    2067,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s7.5ce-30.5ce": [
+   [
+    4991,
+    7,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s7.5ce-31.5ce": [
+   [
+    4991,
+    7,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ]
+ },
+ "moves": {
+  "Co_jplp00": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Co_jplp00B": {
+   "swing": "s30.5ce"
+  },
+  "Co_jplp00F": {
+   "swing": "s30.5ce"
+  },
+  "Co_jprk00": {
+   "swing": "s31.5ce"
+  },
+  "Co_jprk00B": {
+   "swing": "s31.5ce"
+  },
+  "Co_s_tlk00": {
+   "swing": "s31.5ce"
+  },
+  "Co_syark00": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Co_t_slk00": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Co_t_slk00B": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Co_t_slkF": {
+   "swing": "s31.5ce",
+   "impact": "s16.5ce-30.5ce"
+  },
+  "Co_t_slp00": {
+   "swing": "s30.5ce",
+   "impact": "s6.813-30.5ce"
+  },
+  "Co_t_srk00": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Co_t_srkF": {
+   "swing": "s31.5ce",
+   "impact": "s17.5ce-30.5ce"
+  },
+  "Pl_Swkawara": {
+   "swing": "s30.5ce"
+  },
+  "Pl_Swlk": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Pl_Swlkrp00": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-31.5ce"
+  },
+  "Pl_Swpong": {
+   "swing": "s30.5ce",
+   "impact": "s1.5ce-12.5ce-31.5ce"
+  },
+  "Pl_TetsuzanA": {
+   "swing": "s30.5ce",
+   "impact": "s12.5ce-31.5ce"
+  },
+  "Pl_abise": {
+   "swing": "s31.5ce",
+   "impact": "s16.5ce-30.5ce"
+  },
+  "Pl_agohiza": {
+   "swing": "s31.5ce"
+  },
+  "Pl_hadoh03": {
+   "swing": "s30.5ce",
+   "impact": "s12.5ce-12.5ce-31.5ce"
+  },
+  "Pl_harp01": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "Pl_harp01Err": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "Pl_hazlp01": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-31.5ce"
+  },
+  "Pl_hazlpSw": {
+   "swing": "s30.5ce",
+   "impact": "s1.5ce-12.5ce-31.5ce"
+  },
+  "Pl_hiziluE": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "Pl_lk00": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-17.5ce-30.5ce"
+  },
+  "Pl_lk00F": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-17.5ce-30.5ce"
+  },
+  "Pl_lp00": {
+   "swing": "s30.5ce",
+   "impact": "s6.813-30.5ce"
+  },
+  "Pl_lp00F": {
+   "swing": "s30.5ce",
+   "impact": "s6.813-30.5ce"
+  },
+  "Pl_lprpF": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Pl_midlp": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-12.5ce-30.5ce"
+  },
+  "Pl_namatekki": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "Pl_rk00": {
+   "swing": "s31.5ce"
+  },
+  "Pl_rk00B": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Pl_rk00F": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-16.5ce-30.5ce"
+  },
+  "Pl_rp00": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Pl_rp00F": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Pl_rplkf": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-16.5ce-30.5ce"
+  },
+  "Pl_rplksf": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "Pl_s_trk00": {
+   "swing": "s31.5ce"
+  },
+  "Pl_sdtetsuE": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "Pl_spfk": {
+   "swing": "s30.5ce",
+   "impact": "s1.5ce-11.5ce-31.5ce"
+  },
+  "Pl_t_slpF": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Pl_t_slpF2": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Pl_t_slpF3": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "Pl_t_slpFRv": {
+   "swing": "s30.5ce",
+   "impact": "s1.5ce-7.5ce-30.5ce"
+  },
+  "Pl_t_srp00": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "Pl_t_srp00B": {
+   "swing": "s30.5ce",
+   "impact": "s1.5ce-12.5ce-30.5ce"
+  },
+  "Pl_t_srpF": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "SPPlA_lkrp": {
+   "swing": "s30.5ce",
+   "impact": "s6.813-30.5ce"
+  },
+  "SPPlA_rplk": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "SPPlA_rplu": {
+   "swing": "s30.5ce",
+   "impact": "s6.813-31.5ce"
+  },
+  "SPPlA_uprp": {
+   "swing": "s30.5ce",
+   "impact": "s6.813-30.5ce"
+  },
+  "SPPlB_lklp": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-30.5ce"
+  },
+  "SPPlB_lprk": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-31.5ce"
+  },
+  "SPPlB_rkrp": {
+   "swing": "s30.5ce",
+   "impact": "s7.5ce-31.5ce"
+  },
+  "SPPlC_lprp": {
+   "swing": "s30.5ce",
+   "impact": "s12.5ce-31.5ce"
+  },
+  "k_rakuyo": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-31.5ce"
+  },
+  "kawa_rakG": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "pl_hz_002": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "pl_hz_01": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "pol_kawara": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "pol_ki00": {
+   "swing": "s30.5ce",
+   "impact": "s11.5ce-30.5ce"
+  },
+  "pol_ki01": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "pol_ki02H": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-17.5ce-30.5ce"
+  },
+  "pol_ki02M": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-15.5ce-30.5ce"
+  },
+  "pol_sjk00": {
+   "swing": "s31.5ce"
+  },
+  "pol_sjk00B": {
+   "swing": "s31.5ce"
+  },
+  "pol_sjk00FRv": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-16.5ce-30.5ce"
+  },
+  "pol_sjk10B": {
+   "swing": "s31.5ce"
+  },
+  "pol_sjk10F": {
+   "swing": "s31.5ce",
+   "impact": "s11.5ce-16.5ce-30.5ce"
+  },
+  "pol_sk00": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  },
+  "rakuyo2": {
+   "swing": "s30.5ce"
+  },
+  "rakuyo2JST": {
+   "impact": "s11.5ce-31.5ce"
+  },
+  "rakuyo2JST0": {
+   "swing": "s31.5ce",
+   "impact": "s15.5ce-30.5ce"
+  }
+ },
+ "rules": {
+  "swing": {
+   "punch": "s30.5ce",
+   "kick": "s31.5ce"
+  },
+  "impact": {
+   "punch": [
+    [
+     7,
+     "s6.813-30.5ce"
+    ],
+    [
+     13,
+     "s7.5ce-30.5ce"
+    ],
+    [
+     24,
+     "s11.5ce-30.5ce"
+    ],
+    [
+     99999,
+     "s12.5ce-31.5ce"
+    ]
+   ],
+   "kick": [
+    [
+     15,
+     "s15.5ce-30.5ce"
+    ],
+    [
+     22,
+     "s16.5ce-30.5ce"
+    ],
+    [
+     99999,
+     "s17.5ce-30.5ce"
+    ]
+   ]
+  }
+ },
+ "timed": {
+  "0x9000": "fall",
+  "0x9002": "fall",
+  "0x9003": "fall"
+ },
+ "line_gains": [
+  0.1,
+  0.2,
+  0.2,
+  0.2,
+  0.1
+ ]
+}

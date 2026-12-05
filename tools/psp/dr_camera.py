@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Dark Resurrection's move cameras, for Tekken 3 (src/tekken3_dr_camera.c, PSP-DR.md A3 "Caméra").
+"""Dark Resurrection's move cameras, for Tekken 3 (src/tekken3_dr_camera.c).
 
-    python tools/psp/dr_camera.py tracks take.frames.json... [--char jin] [--out tools/psp/data/dr_camera_<char>.json]
-    python tools/psp/dr_camera.py pack OUT/Paul-DR-camera.txt --report report.json [--tracks ...] [--sheet ...]
+    python tools/psp/dr_camera.py tracks take.frames.json... --char KEY [--out dr/<key>/moveset/camera.json]
+    python tools/psp/dr_camera.py pack OUT/Jin-DR-camera.txt --report report.json [--tracks ...] [--sheet ...]
 
-`tracks` turns takes into a track per DR move, kept in tools/psp/data (numbers, 21 KB for Paul: the
-user's choice of 2026-10-25, the takes need PPSSPP and the game). `pack` writes the runtime's file for
+`tracks` turns takes into a track per DR move, kept in tools/psp/data (numbers, about 20 KB a
+character: design choice of 2026-10-25, the takes need PPSSPP and the game). `pack` writes the runtime's file for
 a pack from dr_pack.py's report (its records); tools/dr_setup.py calls it after dr_pack.py.
 
 In DR a move's extra property 0x815f (entry (0x8001 | 0x815f << 16, value), read as the move starts)
@@ -34,7 +34,7 @@ starts with its record and lasts until the field of view is back to 55, blended 
 Tekken 3's camera. Records: each pack record whose DR move has a track; a move without one uses the
 track of the move named in SHARED.
 
-DR draws a throw's camera among several (Jin's 1+3: three in 24 takes, PSP-DR.md J7). `tracks` sorts
+DR draws a throw's camera among several (Jin's 1+3: three in 24 takes). `tracks` sorts
 a throw's takes into variants (eye turned the same way round the thrower, within VARIANT degrees all
 along) and keeps each variant's middle take, weighted by its takes; Tekken 3 then draws among them as
 camera_seq_load draws its own (rand() & 0xFFF against cumulative thresholds).
@@ -49,18 +49,21 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(ROOT / 'tools/t5')]
+sys.path[:0] = [str(HERE), str(ROOT / 'tools'), str(ROOT / 'tools/t5')]
 
 CAMERA = 0x815f
 HIT = {6}
 DR_FOV = 55.0
 ACROSS, UP = 0.96, 0.95
 BLEND_IN, BLEND_OUT = 8, 16
-# Moves with no take of their own, played with another's: the just frame's late press.
-SHARED = {'Pl_hazlp01': 'Pl_hazlpJST'}
+# Moves with no take of their own, played with another's (a just frame's late press with the just frame's),
+# from the profiles (dr/<key>/moveset/profile.py, section DR_CAMERA).
+SHARED = {}
+import dr_profile
+dr_profile.fill('dr_camera', globals())
 
 
-def camera_values(name='Paul'):
+def camera_values(name):
     """{DR move name: value of its property 0x815f}, read from the ISO."""
     import dr_iso as D
     import t5_moveset as T
@@ -82,7 +85,7 @@ def camera_values(name='Paul'):
 def records(report, sheet):
     """{DR move name: [pack records]}: a command's record (the sheet's DR move, or the report's own
     name for moves off the sheet) and the records a throw lists."""
-    dr_of = {r['commande']: r['DR coup'] for r in csv.DictReader(open(sheet, encoding='utf-8'), delimiter='\t')}
+    dr_of = {r['command']: r['DR move'] for r in csv.DictReader(open(sheet, encoding='utf-8'), delimiter='\t')}
     out = {}
     for cmd, m in report['moves'].items():
         name = dr_of.get(cmd) or cmd
@@ -182,12 +185,12 @@ def variants(takes):
 
 
 NL = '\n'
-TRACKS = HERE / 'data/dr_camera_paul.json'
 
 
 def cmd_tracks(a):
-    values = camera_values(a.char.capitalize())
-    a.out = a.out or HERE / f'data/dr_camera_{a.char}.json'
+    import dr_convert
+    values = camera_values(dr_convert.fighter(a.char)[0])
+    a.out = a.out or dr_profile.moveset_file(a.char, 'camera.json')
     found, takes = {}, {}
     for path in a.takes:
         frames = json.loads(path.read_text())['frames']
@@ -218,7 +221,7 @@ def cmd_tracks(a):
     print(f'{a.out}: {len(found)} tracks')
 
 
-def pack(out, report, tracks=TRACKS, sheet=ROOT / 'fiches/dr-paul.tsv', log=print):
+def pack(out, report, tracks, sheet, log=print):
     """<Name>-DR-camera.txt for a pack: the tracks on the records of dr_pack.py's report (a dict).
     Returns the number of tracks written."""
     found = json.loads(Path(tracks).read_text())['tracks']
@@ -261,13 +264,13 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     t = sub.add_parser('tracks')
     t.add_argument('takes', type=Path, nargs='+')
-    t.add_argument('--char', default='paul')
-    t.add_argument('--out', type=Path, help='default tools/psp/data/dr_camera_<char>.json')
+    t.add_argument('--char', required=True)
+    t.add_argument('--out', type=Path, help='default dr/<char>/moveset/camera.json')
     p = sub.add_parser('pack')
     p.add_argument('out', type=Path)
     p.add_argument('--report', type=Path, required=True)
-    p.add_argument('--tracks', type=Path, default=TRACKS)
-    p.add_argument('--sheet', type=Path, default=ROOT / 'fiches/dr-paul.tsv')
+    p.add_argument('--tracks', type=Path, required=True)
+    p.add_argument('--sheet', type=Path, required=True)
     a = ap.parse_args()
     {'tracks': cmd_tracks, 'pack': cmd_pack}[a.cmd](a)
 

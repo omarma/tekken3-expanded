@@ -221,6 +221,18 @@ void gpu_ws_set_clear_reveal(int on) { ws_clear_reveal = on ? 1 : 0; }
  * pulls back); clearing the sidecar shows those gaps as black holes. */
 static int ws_nw_world_history = 0;
 void gpu_ws_set_nw_world_history(int on) { ws_nw_world_history = on ? 1 : 0; }
+
+/* Letterbox fill. A game that leaves black rows above and below its picture
+ * by clipping its drawing area (Tekken 3: rows 20..467 of a 480-line screen)
+ * still submits the geometry those rows would show. While enabled, a drawing
+ * area set to exactly [top, bottom] is widened to [0, full_bottom]; any other
+ * area is used as given. Rendering only: no guest state changes. */
+static int letterbox_fill_on;
+static uint32_t letterbox_top, letterbox_bottom, letterbox_full_bottom;
+void gpu_set_letterbox_fill(int on, uint32_t top, uint32_t bottom, uint32_t full_bottom) {
+    letterbox_fill_on = on && top < bottom && bottom < full_bottom && full_bottom < 512u;
+    letterbox_top = top; letterbox_bottom = bottom; letterbox_full_bottom = full_bottom;
+}
 void gpu_ws_set_nw_full_mirror(int on) { ws_nw_full_mirror = on ? 1 : 0; }
 int gpu_ws_nw_background_history_enabled(void) {
     return ws_clear_reveal && ws_nw_full_mirror;
@@ -4299,6 +4311,22 @@ static void setup_textured_draw(uint32_t color24, int semi_trans, int raw_textur
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
 }
 
+/* Palettes whose textured polygons are drawn semi-transparent whatever their
+ * command: a game mod sets them for a model the game itself only draws opaque
+ * (Tekken 3 Expanded: strands of a Dark Resurrection character, .semi file).
+ * Only texels with the STP bit blend, in the mode of the polygon's texpage.
+ * Empty by default: nothing changes for anything else. */
+enum { FORCED_SEMI_SLOTS = 8 };
+static uint16_t forced_semi_clut[FORCED_SEMI_SLOTS];
+void gpu_force_semi_clut(unsigned slot, uint16_t clut) {
+    if (slot < FORCED_SEMI_SLOTS) forced_semi_clut[slot] = clut;
+}
+static int gpu_clut_forced_semi(uint16_t clut) {
+    for (unsigned i = 0; i < FORCED_SEMI_SLOTS; i++)
+        if (forced_semi_clut[i] && forced_semi_clut[i] == clut) return 1;
+    return 0;
+}
+
 /* Execute textured triangle (GP0 0x24-0x27) */
 static void gp0_exec_textured_tri(void) {
     uint32_t color24 = gp0_cmd_buf[0] & 0xFFFFFFu;
@@ -4314,6 +4342,7 @@ static void gp0_exec_textured_tri(void) {
     u[1] = gp0_cmd_buf[4] & 0xFF;        v[1] = (gp0_cmd_buf[4] >> 8) & 0xFF;
     u[2] = gp0_cmd_buf[6] & 0xFF;        v[2] = (gp0_cmd_buf[6] >> 8) & 0xFF;
     uint16_t clut = (uint16_t)(gp0_cmd_buf[2] >> 16);
+    semi_trans |= gpu_clut_forced_semi(clut);
     uint16_t clut_x = (clut & 0x3F) * 16;
     uint16_t clut_y = (clut >> 6) & 0x1FF;
     /* Texpage from word 4 bits 16-31 */
@@ -4356,6 +4385,7 @@ static void gp0_exec_textured_quad(void) {
     u[2] = gp0_cmd_buf[6] & 0xFF;  v[2] = (gp0_cmd_buf[6] >> 8) & 0xFF;
     u[3] = gp0_cmd_buf[8] & 0xFF;  v[3] = (gp0_cmd_buf[8] >> 8) & 0xFF;
     uint16_t clut = (uint16_t)(gp0_cmd_buf[2] >> 16);
+    semi_trans |= gpu_clut_forced_semi(clut);
     uint16_t clut_x = (clut & 0x3F) * 16;
     uint16_t clut_y = (clut >> 6) & 0x1FF;
     uint16_t tpage_word = (uint16_t)(gp0_cmd_buf[4] >> 16);
@@ -4450,6 +4480,7 @@ static void gp0_exec_shaded_textured_tri(void) {
     u[1] = gp0_cmd_buf[5] & 0xFF;  v[1] = (gp0_cmd_buf[5] >> 8) & 0xFF;
     u[2] = gp0_cmd_buf[8] & 0xFF;  v[2] = (gp0_cmd_buf[8] >> 8) & 0xFF;
     uint16_t clut = (uint16_t)(gp0_cmd_buf[2] >> 16);
+    semi_trans |= gpu_clut_forced_semi(clut);
     uint16_t clut_x = (clut & 0x3F) * 16;
     uint16_t clut_y = (clut >> 6) & 0x1FF;
     uint16_t tpage_word = (uint16_t)(gp0_cmd_buf[5] >> 16);
@@ -4495,6 +4526,7 @@ static void gp0_exec_shaded_textured_quad(void) {
     u[2] = gp0_cmd_buf[8] & 0xFF;   v[2] = (gp0_cmd_buf[8] >> 8) & 0xFF;
     u[3] = gp0_cmd_buf[11] & 0xFF;  v[3] = (gp0_cmd_buf[11] >> 8) & 0xFF;
     uint16_t clut = (uint16_t)(gp0_cmd_buf[2] >> 16);
+    semi_trans |= gpu_clut_forced_semi(clut);
     uint16_t clut_x = (clut & 0x3F) * 16;
     uint16_t clut_y = (clut >> 6) & 0x1FF;
     uint16_t tpage_word = (uint16_t)(gp0_cmd_buf[5] >> 16);
@@ -4588,6 +4620,15 @@ static void gp0_exec_mono_rect(void) {
     int h = (gp0_cmd_buf[2] >> 16) & 0xFFFFu;
     if (w > 1023) w = 1023;
     if (h > 511)  h = 511;
+    /* Tekken Ball's sky is this flat rectangle from the top of its drawing
+     * area (packet 800B6644 of the fight overlay, 368 wide from y = 20); its
+     * clouds and the beach panorama start lower. Under letterbox fill it
+     * starts at the top of the screen, so the filled band is sky. */
+    if (letterbox_fill_on && x0 == 0 && y0 == (int32_t)letterbox_top && w == 368 &&
+        (gp0_cmd_source_addr & 0x1fffffu) == 0xB6644u &&
+        psx_read_word(0x800B5A48u) == 0x27bdff48u) {
+        h += (int)letterbox_top; y0 = 0;
+    }
     ws_expand_fullscreen_rect(&x0, y0, &w, h);
     x0 += ws_nw_hud_shift(x0, w);   /* native-wide HUD corner re-anchor (no-op else) */
     x0 += draw_offset_x; y0 += draw_offset_y;
@@ -4906,6 +4947,7 @@ static void gp0_exec_draw_area_tl(void) {
     uint32_t param = gp0_cmd_buf[0] & 0x00FFFFFFu;
     draw_area_left = param & 0x3FF;
     draw_area_top  = (param >> 10) & 0x3FF;
+    if (letterbox_fill_on && draw_area_top == letterbox_top) draw_area_top = 0;
     gr_set_draw_area((int)draw_area_left, (int)draw_area_top,
                      (int)draw_area_right, (int)draw_area_bottom);
     ws_nw_sync_target();  /* back buffer (draw_area_left) → wide mirror surface */
@@ -4922,6 +4964,8 @@ static void gp0_exec_draw_area_br(void) {
     uint32_t param = gp0_cmd_buf[0] & 0x00FFFFFFu;
     draw_area_right  = param & 0x3FF;
     draw_area_bottom = (param >> 10) & 0x3FF;
+    if (letterbox_fill_on && draw_area_bottom == letterbox_bottom)
+        draw_area_bottom = letterbox_full_bottom;
     gr_set_draw_area((int)draw_area_left, (int)draw_area_top,
                      (int)draw_area_right, (int)draw_area_bottom);
     ws_nw_sync_target();  /* back buffer (draw_area_left) → wide mirror surface */
@@ -5989,21 +6033,24 @@ static void hivram_execute_command(uint8_t opcode) {
 /* Sprite HD substitutes (mod_plugins.h, psx_mod_gpu_sprite_hd_set): the
  * game's sprite keeps its packet, place and blending; above native
  * resolution its texels come from a finer copy in the upper half. */
-#define SPRITE_HD_SLOTS 64
+#define SPRITE_HD_SLOTS 512
 typedef struct {
     uint32_t uv;
     uint16_t page, w, h, hx, hy, hw, hh;
-    uint8_t on;
+    uint8_t on, indexed;        /* indexed: 4- or 8-bit copy (the page's depth), drawn with the sprite's own CLUT */
 } SpriteHd;
 static SpriteHd s_sprite_hd[SPRITE_HD_SLOTS];
 static unsigned s_sprite_hd_on;
+/* Debug command sprite_hd: 0 draws every sprite and polygon as the game has it
+ * (the sprite and texture substitutes off), to compare. */
+int g_gpu_sprite_hd_off;
 
 int psx_mod_gpu_sprite_hd_set(unsigned slot, unsigned page, uint32_t uv,
                               unsigned w, unsigned h, unsigned hx, unsigned hy,
                               unsigned hw, unsigned hh) {
     /* The copy lies inside one 15-bit texture page of the upper half (256 x
      * 256 texels from a 64-halfword column). */
-    if (!s_hivram || slot >= SPRITE_HD_SLOTS || !w || !h || !hw || !hh ||
+    if (!s_hivram || slot >= SPRITE_HD_SLOTS || !h || !hw || !hh ||
         hy < 512 || hx % 64u + hw > 256u || (hy - 512u) % 256u + hh > 256u ||
         hx + hw > 1024u || hy + hh > 1024u)
         return 0;
@@ -6014,6 +6061,23 @@ int psx_mod_gpu_sprite_hd_set(unsigned slot, unsigned page, uint32_t uv,
     s_sprite_hd[slot].hx = (uint16_t)hx; s_sprite_hd[slot].hy = (uint16_t)hy;
     s_sprite_hd[slot].hw = (uint16_t)hw; s_sprite_hd[slot].hh = (uint16_t)hh;
     s_sprite_hd[slot].on = 1;
+    s_sprite_hd[slot].indexed = 0;
+    return 1;
+}
+
+int psx_mod_gpu_sprite_hd_set_indexed(unsigned slot, unsigned page, uint32_t uv,
+                                      unsigned w, unsigned h, unsigned hx, unsigned hy,
+                                      unsigned hw, unsigned hh) {
+    /* hw 4- or 8-bit texels (the depth of `page`) from halfword column hx,
+     * inside one texture page of the upper half (256 texels x 256 lines). */
+    unsigned per_hw = (page >> 7 & 3) == 1 ? 2u : 4u;
+    if (!s_hivram || slot >= SPRITE_HD_SLOTS || !h || !hw || !hh || (page >> 7 & 3) > 1 ||
+        hy < 512 || (hx % 64u) * per_hw + hw > 256u || (hy - 512u) % 256u + hh > 256u ||
+        hy + hh > 1024u || hx >= 1024u)
+        return 0;
+    if (!psx_mod_gpu_sprite_hd_set(slot, page, uv & 0xFFFFu, w, h, hx, hy, hw, hh))
+        return 0;
+    s_sprite_hd[slot].indexed = 1;
     return 1;
 }
 
@@ -6023,16 +6087,115 @@ void psx_mod_gpu_sprite_hd_clear(unsigned slot) {
     s_sprite_hd_on--;
 }
 
+/* Sprite region substitutes (mod_plugins.h, psx_mod_gpu_sprite_hd_region_set):
+ * a sprite or textured polygon of the page whose texels all lie inside a
+ * registered w x h region is drawn from the matching part of the region's
+ * finer copy, scaled; for sprites that show windows of an image (a scrolling
+ * background's tiles) and for polygons that scale a font's glyph. */
+#define SPRITE_REGION_SLOTS 256
+typedef struct {
+    uint16_t page, u0, v0, w, h, hx, hy, hw, hh;
+    uint8_t on, indexed;
+} SpriteRegion;
+static SpriteRegion s_sprite_region[SPRITE_REGION_SLOTS];
+static unsigned s_sprite_region_on;
+static uint32_t s_sprite_region_pages;   /* bit (page & 31): some region on that page */
+
+static void sprite_region_pages_update(void) {
+    s_sprite_region_pages = 0;
+    for (unsigned i = 0; i < SPRITE_REGION_SLOTS; i++)
+        if (s_sprite_region[i].on) s_sprite_region_pages |= 1u << (s_sprite_region[i].page & 31u);
+}
+
+int psx_mod_gpu_sprite_hd_region_set(unsigned slot, unsigned page, unsigned u0, unsigned v0,
+                                     unsigned w, unsigned h, unsigned hx, unsigned hy,
+                                     unsigned hw, unsigned hh, int indexed) {
+    unsigned depth = page >> 7 & 3u, per_hw = indexed ? (depth == 1 ? 2u : 4u) : 1u;
+    if (!s_hivram || slot >= SPRITE_REGION_SLOTS || !w || !h || !hw || !hh ||
+        u0 + w > 256u || v0 + h > 256u || (indexed && depth > 1) ||
+        hy < 512 || (hx % 64u) * per_hw + hw > 256u || (hy - 512u) % 256u + hh > 256u ||
+        hy + hh > 1024u || hx >= 1024u || (!indexed && hx + hw > 1024u))
+        return 0;
+    SpriteRegion *r = &s_sprite_region[slot];
+    if (!r->on) s_sprite_region_on++;
+    *r = (SpriteRegion){ (uint16_t)(page & 0x19Fu), (uint16_t)u0, (uint16_t)v0, (uint16_t)w, (uint16_t)h,
+                         (uint16_t)hx, (uint16_t)hy, (uint16_t)hw, (uint16_t)hh, 1, (uint8_t)(indexed != 0) };
+    s_sprite_region_pages |= 1u << (page & 31u);
+    return 1;
+}
+
+void psx_mod_gpu_sprite_hd_region_clear(unsigned slot) {
+    if (slot >= SPRITE_REGION_SLOTS || !s_sprite_region[slot].on) return;
+    s_sprite_region[slot].on = 0;
+    s_sprite_region_on--;
+    sprite_region_pages_update();
+}
+
+/* The region holding the sprite (page, texels u, v, w x h), drawn dw x h at
+ * x, y from its copy: 1, or 0 (none). */
+static int sprite_region_draw(unsigned page, int x, int y, int dw, int h, int w, uint32_t uv) {
+    unsigned u = uv & 255u, v = (uv >> 8) & 255u;
+    if (!(s_sprite_region_pages >> (page & 31u) & 1u)) return 0;
+    for (unsigned i = 0; i < SPRITE_REGION_SLOTS; i++) {
+        const SpriteRegion *r = &s_sprite_region[i];
+        if (!r->on || r->page != page || u < r->u0 || v < r->v0 ||
+            u + (unsigned)w > r->u0 + r->w || v + (unsigned)h > r->v0 + r->h)
+            continue;
+        /* the window, in the copy's texels (rounded to the nearest) */
+        int a0 = (int)(((u - r->u0) * r->hw * 2u + r->w) / (2u * r->w));
+        int a1 = (int)(((u + (unsigned)w - r->u0) * r->hw * 2u + r->w) / (2u * r->w));
+        int b0 = (int)(((v - r->v0) * r->hh * 2u + r->h) / (2u * r->h));
+        int b1 = (int)(((v + (unsigned)h - r->v0) * r->hh * 2u + r->h) / (2u * r->h));
+        unsigned row = r->hy - 512u;
+        int ok = gr_set_high_vram(s_hivram, 1, 0);
+        if (ok) {
+            if (r->indexed) {
+                /* texels from the half, colours from the game's CLUT in the lower half */
+                unsigned depth = r->page >> 7 & 3;
+                uint16_t tp = (uint16_t)(r->hx / 64u | (row >= 256u) << 4 | semi_transparency << 5 | depth << 7);
+                int bu = (int)(r->hx % 64u) * (depth ? 2 : 4), bv = (int)(row % 256u);
+                uint16_t clut = (uint16_t)(uv >> 16);
+                gr_draw_textured_rect_scaled(x, y, dw, h, bu + a0, bv + b0, bu + a1, bv + b1,
+                                             (clut & 0x3F) * 16, (clut >> 6) & 0x1FF, tp);
+            } else {
+                uint16_t tp = (uint16_t)(r->hx / 64u | (row >= 256u) << 4 | semi_transparency << 5 | 2u << 7);
+                int bu = (int)(r->hx % 64u), bv = (int)(row % 256u);
+                gr_draw_textured_rect_scaled(x, y, dw, h, bu + a0, bv + b0, bu + a1, bv + b1, 0, 0, tp);
+            }
+            s_hivram_prims++;
+        }
+        gr_set_high_vram(s_hivram, 0, 0);
+        return ok;
+    }
+    return 0;
+}
+
 /* Draws the sprite (dw x h at x, y; w texels wide, word 2 = uv) from its
  * substitute and returns 1, or returns 0 to draw it as it is. */
 static int sprite_hd_draw(int x, int y, int dw, int h, int w, uint32_t uv) {
-    if (!s_sprite_hd_on || !s_hivram || gr_scale() <= 1) return 0;
+    if ((!s_sprite_hd_on && !s_sprite_region_on) || !s_hivram || gr_scale() <= 1 || g_gpu_sprite_hd_off) return 0;
     unsigned page = texpage_x | texpage_y << 4 | texpage_colors << 7;
     for (unsigned i = 0; i < SPRITE_HD_SLOTS; i++) {
         const SpriteHd *s = &s_sprite_hd[i];
-        if (!s->on || s->uv != uv || s->page != page || s->w != (unsigned)w || s->h != (unsigned)h)
+        if (!s->on || s->uv != (s->indexed ? uv & 0xFFFFu : uv) || s->page != page ||
+            (s->w && s->w != (unsigned)w) || s->h != (unsigned)h)
             continue;
         unsigned row = s->hy - 512u;
+        if (s->indexed) {
+            /* texels from the half, colours from the game's CLUT in the lower half */
+            unsigned depth = s->page >> 7 & 3;
+            uint16_t tp4 = (uint16_t)(s->hx / 64u | (row >= 256u) << 4 | semi_transparency << 5 | depth << 7);
+            int u4 = (int)(s->hx % 64u) * (depth ? 2 : 4), v4 = (int)(row % 256u);
+            uint16_t clut = (uint16_t)(uv >> 16);
+            int ok = gr_set_high_vram(s_hivram, 1, 0);
+            if (ok) {
+                gr_draw_textured_rect_scaled(x, y, dw, h, u4, v4, u4 + s->hw, v4 + s->hh,
+                                             (clut & 0x3F) * 16, (clut >> 6) & 0x1FF, tp4);
+                s_hivram_prims++;
+            }
+            gr_set_high_vram(s_hivram, 0, 0);
+            return ok;
+        }
         uint16_t tpage = (uint16_t)(s->hx / 64u | (row >= 256u) << 4 |
                                     semi_transparency << 5 | 2u << 7);
         int u0 = s->hx % 64u, v0 = (int)(row % 256u);
@@ -6045,7 +6208,7 @@ static int sprite_hd_draw(int x, int y, int dw, int h, int w, uint32_t uv) {
         gr_set_high_vram(s_hivram, 0, 0);
         return 0;
     }
-    return 0;
+    return s_sprite_region_on ? sprite_region_draw(page, x, y, dw, h, w, uv) : 0;
 }
 
 /* Texture HD substitutes (mod_plugins.h, psx_mod_gpu_texture_hd_set): a
@@ -6084,10 +6247,62 @@ void psx_mod_gpu_texture_hd_clear(unsigned slot) {
     s_texture_hd_on--;
 }
 
+/* The textured polygon in gp0_cmd_buf, all its UVs inside a sprite region of
+ * its page (a font's glyph scaled, say): drawn from the region's copy, its
+ * UVs scaled to it (an indexed copy through the polygon's own CLUT); 1, or 0
+ * to draw it as it is. Its colours, shading and blending stay the game's. */
+static int region_poly(uint8_t opcode) {
+    if (!s_hivram || gr_scale() <= 1 || g_gpu_sprite_hd_off) return 0;
+    unsigned n = (opcode & 8u) ? 4u : 3u, step = (opcode & 0x10u) ? 3u : 2u;
+    uint16_t tpage_word = (uint16_t)(gp0_cmd_buf[2u + step] >> 16);
+    unsigned page = tpage_word & 0x19Fu;
+    if (!(s_sprite_region_pages >> (page & 31u) & 1u)) return 0;
+    unsigned umin = 255, umax = 0, vmin = 255, vmax = 0;
+    for (unsigned k = 0; k < n; k++) {
+        uint32_t uv = gp0_cmd_buf[2u + step * k];
+        unsigned u = uv & 255u, v = (uv >> 8) & 255u;
+        if (u < umin) umin = u;
+        if (u > umax) umax = u;
+        if (v < vmin) vmin = v;
+        if (v > vmax) vmax = v;
+    }
+    for (unsigned i = 0; i < SPRITE_REGION_SLOTS; i++) {
+        const SpriteRegion *r = &s_sprite_region[i];
+        if (!r->on || r->page != page || umin < r->u0 || vmin < r->v0 ||
+            umax > r->u0 + r->w || vmax > r->v0 + r->h)
+            continue;
+        uint32_t saved[12];
+        memcpy(saved, gp0_cmd_buf, sizeof saved);
+        unsigned row = r->hy - 512u, depth = r->indexed ? (r->page >> 7 & 3u) : 2u;
+        unsigned bu = r->indexed ? (r->hx % 64u) * (depth ? 2u : 4u) : r->hx % 64u, bv = row % 256u;
+        for (unsigned k = 0; k < n; k++) {
+            uint32_t *uv = &gp0_cmd_buf[2u + step * k];
+            unsigned u = *uv & 255u, v = (*uv >> 8) & 255u;
+            unsigned hu = bu + ((u - r->u0) * r->hw * 2u + r->w) / (2u * r->w);
+            unsigned hv = bv + ((v - r->v0) * r->hh * 2u + r->h) / (2u * r->h);
+            if (hu > 255u) hu = 255u;
+            if (hv > 255u) hv = 255u;
+            *uv = (*uv & 0xFFFF0000u) | hv << 8 | hu;
+        }
+        uint16_t hd_page = (uint16_t)(r->hx / 64u | (row >= 256u) << 4 | (tpage_word & 0x60u) | depth << 7);
+        gp0_cmd_buf[2u + step] = (gp0_cmd_buf[2u + step] & 0xFFFFu) | (uint32_t)hd_page << 16;
+        int drawn = gr_set_high_vram(s_hivram, 1, 0);
+        if (drawn) {
+            gp0_execute_command_now();
+            s_hivram_prims++;
+        }
+        gr_set_high_vram(s_hivram, 0, 0);
+        memcpy(gp0_cmd_buf, saved, sizeof saved);
+        set_tpage_from_poly(tpage_word);   /* later sprites read the game's page */
+        return drawn;
+    }
+    return 0;
+}
+
 /* Draws the textured polygon in gp0_cmd_buf from its substitute and returns
  * 1, or returns 0 to draw it as it is. */
 static int texture_hd_poly(uint8_t opcode) {
-    if (!s_hivram || gr_scale() <= 1) return 0;
+    if (!s_hivram || gr_scale() <= 1 || g_gpu_sprite_hd_off) return 0;
     unsigned n = (opcode & 8u) ? 4u : 3u, step = (opcode & 0x10u) ? 3u : 2u;
     uint16_t tpage_word = (uint16_t)(gp0_cmd_buf[2u + step] >> 16), clut = (uint16_t)(gp0_cmd_buf[2] >> 16);
     unsigned clut_y = (clut >> 6) & 0x1FFu, clut_x = (clut & 0x3Fu) * 16u;
@@ -6139,6 +6354,9 @@ static void gp0_execute_command(void) {
     }
     if (s_texture_hd_on && opcode >= 0x20u && opcode < 0x40u && (opcode & 4u) &&
         texture_hd_poly(opcode))
+        return;
+    if (s_sprite_region_on && opcode >= 0x20u && opcode < 0x40u && (opcode & 4u) &&
+        region_poly(opcode))
         return;
     if (!tex_alias.on || opcode < 0x20u || opcode >= 0x80u || !(opcode & 4u)) {
         gp0_execute_command_now();

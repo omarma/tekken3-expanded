@@ -2,17 +2,16 @@
  * the neutral-only reference; mode 2 uses the experimental combat adapter. */
 #include "psx_runtime.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_sha256.h"
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_ttt1_basis.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_ttt1_combat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-extern unsigned tekken3_ttt1_motion_mode(void);
-extern unsigned tekken3_ttt1_player_motion_mode(unsigned player);
-extern uint32_t tekken3_ttt1_guest_skeleton(unsigned player);
-extern const uint16_t *tekken3_ttt1_decoded_pose(uint32_t input);
 extern void __real_func_8003AD10(CPUState *cpu);
 static uint16_t idle[100][57];
 static int loaded;
@@ -27,7 +26,7 @@ static int was_neutral;
 enum { ACTOR_SLOTS=8 };
 static uint32_t pose_actor(CPUState *cpu) {
     for(unsigned p=0;p<ACTOR_SLOTS;p++) {
-        uint32_t actor=0x800a9228+p*0x188c;
+        uint32_t actor=tekken3_actor(p);
         if(cpu->gpr[5]==actor+0xf74)return actor;
         /* The transition blender decodes the previous pose into its stack
          * before subtracting it from this actor's saved local matrices, and
@@ -44,7 +43,7 @@ static uint32_t pose_actor(CPUState *cpu) {
  * (mode 4) keeps its own, so the TTT1 poses change basis for it as for a
  * native thrown by a guest. */
 static int arcade_skeleton(uint32_t actor) {
-    return (actor==0x800a9228 || actor==0x800aaab4) && tekken3_ttt1_guest_skeleton(actor==0x800aaab4)!=0;
+    return (actor==TEKKEN3_ACTOR0 || actor==TEKKEN3_ACTOR1) && tekken3_ttt1_guest_skeleton(actor==TEKKEN3_ACTOR1)!=0;
 }
 static void change_basis(uint32_t output) {
     for(unsigned bone=0;bone<18;bone++) {
@@ -86,7 +85,7 @@ static void rotation(const uint16_t *angle,int32_t *matrix) {
     int32_t s[3],c[3];
     for(unsigned i=0;i<3;i++) {
         uint16_t a=i==2?angle[i]:(uint16_t)-angle[i];
-        uint32_t table=0x8001e8c4+((a>>3)&0x1ffe);
+        uint32_t table=TEKKEN3_SIN_TABLE+((a>>3)&0x1ffe);
         s[i]=(int16_t)psx_mod_read_half(table);
         c[i]=(int16_t)psx_mod_read_half(table+0x800);
     }
@@ -124,15 +123,15 @@ void __wrap_func_8003AD10(CPUState *cpu) {
         native_needs_basis=donor;
     }
     unsigned mode=tekken3_ttt1_motion_mode();
-    const uint32_t actor=0x800a9228;
+    const uint32_t actor=TEKKEN3_ACTOR0;
     int entry=cpu->pc==0 || cpu->pc==0x8003ad10;
     int player_one=entry && cpu->gpr[5]==actor+0xf74;
-    uint32_t record=psx_mod_read_word(actor+0x54);
+    uint32_t record=psx_mod_read_word(actor+TEKKEN3_ACTOR_MOVE);
     uint32_t clip=record>=0x80010000 && record<0x80200000 ? psx_mod_read_word(record):0;
     int neutral=clip>=0x80010000 && clip<0x80200000 &&
         psx_mod_read_word(clip)==0x38553880 && psx_mod_read_word(clip+4)==0x25242c28;
     if(player_one && mode==1 && neutral && load_motion()) {
-        unsigned native_frame=(psx_mod_read_half(actor+0x58)-1u)%128;
+        unsigned native_frame=(psx_mod_read_half(actor+TEKKEN3_ACTOR_FRAME)-1u)%128;
         if(!was_neutral) stance_frame=0;
         else if(native_frame!=previous_frame) stance_frame=(stance_frame+1)%100;
         previous_frame=native_frame;was_neutral=1;

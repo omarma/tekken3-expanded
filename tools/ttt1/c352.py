@@ -2,7 +2,7 @@
 
 tools/ttt1/sfx.py keeps, for each sound, the writes the H8 sound driver made
 to the chip (tools/ttt1_sfx_oracle.lua, TTT1_REGS) at the 88200 Hz sample
-they took effect: rendering them over the user's c352.bin gives what MAME
+they took effect: rendering them over a local c352.bin gives what MAME
 wrote with -wavwrite, sample for sample.
 
 The chip follows MAME's BSD-3-Clause c352.cpp by R. Belmont and superctr

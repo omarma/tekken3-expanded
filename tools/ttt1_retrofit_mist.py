@@ -5,29 +5,35 @@ without a new import (B65, import version 7).
 TTT1 spits the mist through a virtual limb 25: Nina's Evil Mist and Yoshimitsu's
 Poison Breath, and a shared record of Nina's and Anna's. Before version 7 the
 converter found no bone for it and wrote limb 0: no cloud, no hit. It now writes
-the marker 0x3C (tools/ttt1/moves.py MIST_LIMB), which the runtime gives the
+a marker (tools/ttt1/combat_semantics.py hit_limbs), which the runtime gives the
 engine as T3's own effect limb 25. The records are known by their TTT1 address
 (the pack's provenance), the same on every verified ROM: Unknown's donors and the
-natives' TTT1 moves, which are copies of them.
+natives' TTT1 moves, which are copies of them. Their four TTT1 limbs are 25, 0, 0, 0;
+what goes into the pack is what the converter makes of them today.
 
     python3 tools/ttt1_retrofit_mist.py workspace/ttt1-import/roster
 """
 import struct, sys
 from pathlib import Path
 
-MIST_LIMB = 0x3c
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'ttt1'))
+import jmv
+from combat_semantics import TTT1_MIST, hit_limbs
+
 # TTT1 records with limb 25 (all of them, checked against every selector capture).
 MIST_RECORDS = {0x80050428: 'Nina Evil Mist', 0x8007b424: 'Nina', 0x80054730: 'Yoshimitsu Poison Breath',
                 0x8007b458: 'Anna'}
+# Their limbs as the converter writes them, and as it wrote them before version 7.
+LIMBS, BEFORE = struct.pack('<I', hit_limbs(TTT1_MIST, None, None, {}, None)), bytes(4)
 
 
 def retrofit(data):
     """Rewrites `data` (a v4 combat pack) in place; number of records changed."""
     done = 0
-    for i in range(struct.unpack_from('<I', data, 12)[0]):
-        _, provenance, rp, _ = struct.unpack_from('<4I', data, 32 + i * 16)
-        if provenance in MIST_RECORDS and data[rp + 40:rp + 44] == b'\0\0\0\0':
-            data[rp + 40] = MIST_LIMB; done += 1
+    for i, entry in enumerate(jmv.entries(data)):
+        at = jmv.limbs_at(data, i)
+        if entry.provenance in MIST_RECORDS and data[at:at + 4] == BEFORE:
+            data[at:at + 4] = LIMBS; done += 1
     return done
 
 

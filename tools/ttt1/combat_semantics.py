@@ -4,7 +4,12 @@ These are field translations, not a nearest-move/template selection. Addresses
 refer to the TTT1 RAM captured at the selector and the Tekken 3 executable,
 as used by moves.py.
 """
+import json
+from pathlib import Path
 import struct
+from jmv import LASER_LIMB, MIST_LIMB, BLADE_MID, BLADE_TIP
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def flags(value):
@@ -28,9 +33,49 @@ def flags(value):
 WINDOW_KINDS = {12: 14, 13: 12, 14: 13}
 
 
+def window_kind(value):
+    return value >> 11 & 31
+
+
 def attributes(value):
-    kind = value >> 11 & 31
+    kind = window_kind(value)
     return value & ~(31 << 11) | WINDOW_KINDS.get(kind, kind) << 11
+
+
+# Hit limbs (record +0x28, one byte each) are bone indices. 0..17 are shared with the PS1
+# skeleton; 18+ are TTT1 accessory bones (Kunimitsu: 22) and three virtual limbs:
+# 24, the tip of a laser (Devil, Angel) -> the runtime's beam (LASER_LIMB);
+# 25, the mist (Nina's Evil Mist, Anna's, Yoshimitsu's Poison Breath; T3 has the same
+# limb) -> T3's own cloud (MIST_LIMB);
+# 22 and 23 of Unknown (TTT1 body 33), points of her glowing blade, fixed in her hand
+# bone 10 (runtime limb_position).
+TTT1_LASER, TTT1_MIST = 24, 25
+BLADE_BODY, BLADE_LIMBS = 33, {22: BLADE_TIP, 23: BLADE_MID}
+# TTT1 laser clip -> beam type (tools/data/ttt1_lasers.json, measured in MAME).
+LASER_TYPES = {int(k, 16): v for k, v in json.loads((ROOT / 'tools/data/ttt1_lasers.json').read_text())['clips'].items()} \
+    if (ROOT / 'tools/data/ttt1_lasers.json').exists() else {}
+
+
+def hit_limbs(value, clip, body, limb_map, lost):
+    """A record's four hit limbs as the pack stores them: the runtime allocates the native
+    descriptor and evaluates the sweep from the animated skeleton. An accessory bone is
+    renumbered to the PS1 bone of the part that holds it (limb_map, from the model layout).
+    clip: the record's clip, which gives a laser its beam type; body: the character's TTT1
+    body; lost(limb): told of each limb no mesh carries (Kunimitsu 22), written 0: the
+    runtime sweeps the other limb from its previous position."""
+    limbs=bytearray(struct.pack('<I',value));source=bytes(limbs)
+    for k in range(4):
+        if limbs[k]>=18:
+            if limbs[k]==TTT1_LASER:
+                limbs[k]=LASER_LIMB
+                SFX_INDEXES.add(LASER_SOUND)   # its sound, played by the runtime
+                if k==0:limbs[1]=LASER_TYPES.get(clip,1)   # second byte: beam type
+            elif limbs[k]==TTT1_MIST:limbs[k]=MIST_LIMB
+            elif limbs[k] in limb_map:limbs[k]=limb_map[limbs[k]]
+            elif body==BLADE_BODY and limbs[k] in BLADE_LIMBS:limbs[k]=BLADE_LIMBS[limbs[k]]
+            else:
+                limbs[k]=0;lost(source[k])
+    return struct.unpack('<I',limbs)[0]
 
 
 def properties(ram, pointer):

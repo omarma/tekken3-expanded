@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Springs of the accessory bones (tails, hair, skirts, coat tails...) of a TTT1
-model slot, as the arcade swings them (F03, TIPS.md § 78).
+model slot, as the arcade swings them (F03).
 
 TTT1's accessory solver (0x80163B68) takes its parameters from a table of six
 pointers per model slot at 0x8019D674 (one per bone 18..23, 0 = rigid), loaded
@@ -10,7 +10,7 @@ in every guest block; +2 smoothing of the tip; +4 / +6 stiffness and damping;
 (+14 bone collided with, +16..+20 offset, +22 radius). Tekken 3's solver
 (0x80037CBC) reads the same fields from +4 on. Mode 2 keeps the tip outside a
 cylinder around bone +14 (+22 = radius); mode 1 (accessory_bound_target,
-ttt-ps1 src/fin/80163554.c) bounds the bone's direction by the direction of a
+TTT1's code at 0x80163554) bounds the bone's direction by the direction of a
 point of bone +14 (+16..+20): +22 is then an entry of the sign table
 0x8019E22C (6 bytes, pitch weight at +4, yaw weight at +5), and the bone does
 not turn past w_yaw * yaw + w_pitch * pitch of that point (Heihachi's coat tail
@@ -28,6 +28,14 @@ The bound weights are 0 but in mode 1: s8 pitch weight (low byte), s8 yaw
 weight (high byte) of the sign table entry +22 (0 in a file before import
 version 17: no bound, as before).
 
+Mode 3 is this file's, not the arcade's: the solver aims one bone by hand on
+Anna's LP and LK models (slots 0x24 / 0x25, her dress's front panel, TTT1 bone
+19, accessory_bone_solve's n == 1). After the spring, accessory_target_dir_compute
+(0x8016470C) points it at the point +18 units from the joint of bone +14
+towards the joint of bone +16, when those joints are at least +18 units
+apart; then its yaw is at least 0x1000 and its pitch is turned back by 0x4000
+when that point is behind (x < 0). Its block is otherwise mode 0 (see AIMED).
+
 Read at load by read_accessories() (src/tekken3_ttt1_mod.c). No file: every
 accessory bone stays rigid.
 
@@ -40,6 +48,11 @@ TABLE = 0x19D674                         # 0x8019D674 in a RAM image from 0x8000
 SIGNS = 0x19E22C                         # 0x8019E22C: sign table, 6 bytes per entry (mode 1 bounds)
 ENTRY, BONES = 28, (18, 19, 20, 21)
 PS1_ROW = {b: b + 3 for b in BONES}      # PS1 part 18..21 -> row 21..24
+# Bones the arcade aims by hand (accessory_bone_solve, 0x80163B68: charno - 0x24 < 2 and
+# n == 1) -> (from joint, to joint, distance), written as mode 3. Body joints 0..17 keep their
+# number in the PS1 skeleton (convert.BASE_S2T), as the collision bone of mode 2.
+AIMED = {(0x24, 19): (13, 16, 0x140), (0x25, 19): (13, 16, 0x140)}
+AIM_MODE = 3
 
 
 def blocks(ram, slot):
@@ -78,8 +91,17 @@ def entries(ram, slot, s2t):
     table, out = blocks(ram, slot), {}
     for b in BONES:
         t = s2t.get(PS1_ROW[b])
-        if t is not None and t >= 24 and t - 6 in table: out[b] = (t - 6, table[t - 6], bound(ram, table[t - 6]))
+        if t is not None and t >= 24 and t - 6 in table: out[b] = (t - 6, aimed(slot, t - 6, table[t - 6]), bound(ram, table[t - 6]))
     return out
+
+
+def aimed(slot, bone, block):
+    """The block of a TTT1 bone, as mode 3 with its joints and distance when the arcade aims it
+    by hand (AIMED); the block itself otherwise."""
+    aim = AIMED.get((slot, bone))
+    if aim is None: return block
+    assert block[6] == 0, f'slot {slot} bone {bone}: an aimed bone with collision mode {block[6]}'
+    return block[:6] + [AIM_MODE, *aim, 0, 0]
 
 
 def pack(entries_):

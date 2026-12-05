@@ -32,7 +32,7 @@ weapons are rebuilt the same way, on their own outline:
   opaque pass, then from the additive one for the glow drawn on the same
   polygons.
 Reductions that removed vertices (quadric edge collapse) thinned the blades
-into lines or ate the guards; the user turned them down.
+into lines or ate the guards; they were rejected.
 """
 from __future__ import annotations
 

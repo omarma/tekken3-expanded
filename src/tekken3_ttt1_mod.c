@@ -1,13 +1,26 @@
 /* Local, opt-in import probe. Assets are loaded from an explicit private
  * directory and never embedded in or distributed with the executable. */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
+#include "tekken3_t3_roster.h"
+#include "tekken3_bytes.h"
+#include "tekken3_files.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_ttt1_roster.h"
+#include "tekken3_native_moves.h"
+#include "tekken3_cine.h"
+#include "tekken3_ttt1_combat.h"
+#include "tekken3_ttt1_selector.h"
+#include "tekken3_ttt1_voices.h"
 #include "psx_runtime.h"
 #include "gpu_render.h"
+#include "gpu.h"
 #include "psx_sha256.h"
 #include "psx_sdl.h"
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_stage_source.h"
 #include "tekken3_arcade_stages.h"
+#include "tekken3_dr_hands.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +37,9 @@ enum { HILT_POINTS=16, HILT_QUADS=14, STICK_POINTS=20, STICK_QUADS=18, STICK_WEA
 enum { TAIL_SEGMENTS=4, TAIL_POINTS=96, TAIL_QUADS=80, TAIL_FLOOR=-70 };   /* floor: y = 0, y down; minus the ball's radius */
 typedef struct {
     unsigned generation,costume;char prefix[48];
-    unsigned char file[65536];unsigned size;
+    /* 128 KiB: a TTT1 guest fits in 64, a DR model with wings and clawed hands
+     * does not; the mods' memory (4 MiB, 0x9F000000) has the room. */
+    unsigned char file[131072];unsigned size;
     uint32_t relocation[512];unsigned reloc_count;
     unsigned char textures[65536];unsigned textures_size;
     uint32_t memory,first_block,payload;
@@ -33,6 +48,10 @@ typedef struct {
      * `textures` of the pixels of expression 0 (that image) to face_count. */
     unsigned face_x,face_y,face_w,face_h,face_blink,face_count,face_flag[2];
     unsigned face_image[FACE_MAX+1];
+    /* Jin's forehead (B196): expression brow_expression also shows the image whose pixels
+     * are at brow_image[1] over the shown forehead (brow_x, brow_y), any other expression
+     * that forehead's own pixels (brow_image[0]); brow_image[0] 0 for none. */
+    unsigned brow_expression,brow_x,brow_y,brow_w,brow_h,brow_image[2];
     /* Tetsujin's and Kinjin's scrolling reflection (F38, tekken3_ttt1_shine_tick):
      * offsets in `textures` of the pixels of its two tiles, 0 for none. */
     unsigned shine_image[2];
@@ -40,6 +59,9 @@ typedef struct {
      * arcade's block of the TTT1 bone drawn on each, none for a rigid bone, and
      * the pitch / yaw weights of its mode 1 bound (0, 0: none). */
     int16_t accessory[4][12];signed char bound[4][2];unsigned char swings[4],accessories_changed;
+    /* Palettes drawn semi-transparent (.semi: a Dark Resurrection character's
+     * strands), relative to the player's palette rows. */
+    uint16_t semi[4];unsigned semi_count;
     /* Hilt of Unknown's blade (.hilt, tools/ttt1/hilt.py): per style (moveset), the
      * T3 hand bone and 16 points in its frame; 14 quads, corners and UVs; 0 styles: none. */
     unsigned hilt_styles,hilt_costume;uint16_t hilt_material;
@@ -63,6 +85,9 @@ typedef struct {
         double joint[TAIL_SEGMENTS+1][3],last[TAIL_SEGMENTS+1][3],frame[TAIL_SEGMENTS][9];
         int live;unsigned parity;
     } tail;
+    /* Where the costume's beam leaves its head (.beam, tools/psp/dr_paint/part.py: the gem
+     * of a forehead), a point in the frame of the head's bone; has_beam 0: no file. */
+    int has_beam;int16_t beam[3];
 } GuestModel;
 static GuestModel models[2];
 static uint32_t control;
@@ -101,9 +126,14 @@ uint32_t tekken3_ttt1_guest_skeleton(unsigned player);
  * tattooed forehead replace the images the model shows
  * (tools/ttt1_devil_jin.py). The selector latches the request; it only takes
  * effect for a player whose actor is Jin (ID 9) in his punch costume. */
-enum { JIN_ID=9, DEVIL_JIN_GENERATION=0x4a494e00u };
+enum { DEVIL_JIN_GENERATION=0x4a494e00u };
 static int devil_jin[2];
+/* A DR character of key deviljin on the DARK RESURRECTION page takes the
+ * easter egg's place: the gesture is gone, both punches on Jin pick Jin.
+ * Without it, the easter egg stays. */
+int tekken3_devil_jin_egg(void) {return tekken3_guest_id("deviljin")<0;}
 void tekken3_devil_jin_set(unsigned player,int on) {
+    if(on && !tekken3_devil_jin_egg())return;
     if(player>1 || devil_jin[player]==!!on)return;
     devil_jin[player]=!!on;
     fprintf(stderr,"Devil Jin: P%u %s\n",player+1,on?"requested (both punches)":"cleared");
@@ -111,8 +141,8 @@ void tekken3_devil_jin_set(unsigned player,int on) {
 int tekken3_devil_jin_requested(unsigned player) {return player<2 && devil_jin[player];}
 int tekken3_devil_jin_player(unsigned player) {
     return player<2 && devil_jin[player] &&
-        psx_mod_read_half(0x800a9240+player*0x188c)==JIN_ID &&
-        (psx_mod_read_half(0x800a923c+player*0x188c)&3)==0;
+        tekken3_actor_half(player,TEKKEN3_ACTOR_ID)==TEKKEN3_T3_JIN &&
+        (tekken3_actor_half(player,0x14)&3)==0;
 }
 /* F32: a native on its TTT1 model. Like Devil Jin, the fighter keeps
  * everything of Tekken 3 (moves, mode 3, sounds, voices, hit effects,
@@ -135,11 +165,9 @@ int tekken3_devil_jin_player(unsigned player) {
  * benches: 0 keeps every native on its PS1 model, a list of keys
  * ("jin,paul") only those natives; unset, "all" or 1, every native. */
 typedef struct { unsigned id; const char *key,*name; } NativeModel;
-static const NativeModel native_models[]={
-    {0,"paul","Paul"},{1,"law","Law"},{2,"lei","Lei"},{3,"king","King"},{4,"yoshimitsu","Yoshimitsu"},
-    {5,"nina","Nina"},{6,"hwoarang","Hwoarang"},{7,"xiaoyu","Xiaoyu"},{8,"eddy","Eddy"},{JIN_ID,"jin","Jin"},
-    {10,"julia","Julia"},{11,"kuma","Kuma"},{12,"bryan","Bryan"},{13,"heihachi","Heihachi"},{14,"ogre","Ogre"},
-    {15,"mokujin","Mokujin"},{16,"gunjack","Gunjack"},{18,"anna","Anna"},{20,"trueogre","Trueogre"}};
+#define NATIVE_F(id, NAME, key, files, shown) {id,key,files},
+#define NATIVE_N(id, NAME, key, shown)
+static const NativeModel native_models[]={ TEKKEN3_T3_ROSTER(NATIVE_F, NATIVE_N) };
 enum { NATIVE_MODELS=sizeof native_models/sizeof *native_models, NATIVE_VARIANTS=8,
        NATIVE_MODEL_GENERATION=0x4e415400u };
 static int native_model_enabled(unsigned i) {
@@ -183,7 +211,6 @@ static int native_variant_present(unsigned i,unsigned v) {
 }
 /* The entry of player's fighter (ID, costume 0..2) drawn by its TTT1 model,
  * -1 if none; *variant its model (the button that picked it). */
-extern int tekken3_native_model_variant(unsigned slot,unsigned id,unsigned costume);
 static int native_model_entry(unsigned player,unsigned id,unsigned costume,unsigned *variant) {
     for(unsigned i=0;i<NATIVE_MODELS;i++) {
         if(native_models[i].id!=id || !native_model_enabled(i))continue;
@@ -236,15 +263,14 @@ static int native_model_by_costume(unsigned id,unsigned costume,unsigned *varian
     }
     return -1;
 }
-extern int tekken3_cine_pending(void);
 /* A cinematic of the engine plays (or loads its scene) and this player's actor is a native: its
  * TTT1 model from its ID and costume (+0x18, +0x14), whatever the fight's selection was. The
  * native plays the scene's poses on its TTT1 moves (mode 4, tekken3_native_moves_force), which
  * on its TTT1 model need no change of basis (tekken3_ttt1_guest_skeleton). */
 static int cine_native(unsigned player,unsigned *variant) {
     if(player>1 || !e5_on() || !tekken3_cine_pending() || devil_jin[player])return -1;
-    unsigned id=psx_mod_read_half(0x800a9240+player*0x188c);
-    return id<23?native_model_by_costume(id,psx_mod_read_half(0x800a923c+player*0x188c),variant):-1;
+    unsigned id=tekken3_actor_half(player,TEKKEN3_ACTOR_ID);
+    return id<23?native_model_by_costume(id,tekken3_actor_half(player,0x14),variant):-1;
 }
 static int embu_native_wanted(unsigned player,unsigned *variant);
 static int embu_native_drawn(unsigned player);
@@ -259,40 +285,40 @@ static int ogre_cutscene(void);
  * files were never read and the boss wore whatever the slot last held,
  * Kazuya from the boot (B182, GH#236: Law and Kuma as Kazuya). */
 static int force_boss(unsigned player) {
-    return player==1 && psx_mod_read_word(0x800afa88)==8 && psx_mod_read_word(0x800ae204)==8;
+    return player==1 && tekken3_mode()==TEKKEN3_MODE_TEKKEN_FORCE && tekken3_screen()==TEKKEN3_SCREEN_FIGHT;
 }
+static int jin_body(unsigned player);
 static int native_model_wanted(unsigned player,unsigned *variant) {
-    if(player>1)return -1;
-    if(e5_on() && psx_mod_read_word(0x800ae204)==6)return embu_native_wanted(player,variant);
+    if(player>1 || jin_body(player))return -1;
+    if(e5_on() && tekken3_screen()==TEKKEN3_SCREEN_EMBU)return embu_native_wanted(player,variant);
     if(e5_on() && tekken3_cine_pending())return cine_native(player,variant);
     /* Ogre's cutscene puts Heihachi in the human's actor without a new
      * loading choice: the actor's own native (E5). */
     if((e5_on() && ogre_cutscene()) || force_boss(player))
-        return native_model_entry(player,psx_mod_read_half(0x800a9240+player*0x188c),
-                                  psx_mod_read_half(0x800a923c+player*0x188c)&3,variant);
-    return native_model_entry(player,psx_mod_read_half(0x800add5c+player*2),psx_mod_read_half(0x800add98+player*2)&3,variant);
+        return native_model_entry(player,tekken3_actor_half(player,TEKKEN3_ACTOR_ID),
+                                  tekken3_actor_half(player,0x14)&3,variant);
+    return native_model_entry(player,psx_mod_read_half(TEKKEN3_FIGHTER_IDS+player*2),psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+player*2)&3,variant);
 }
 /* On its TTT1 moves (the MOVESET card, the CPU's draw: mode 4) too since E6;
  * before, only in a cinematic (E5). */
-extern unsigned tekken3_native_moves_id(unsigned player);
 /* The game's own cutscene before True Ogre (state 8, phases 16 and 17), not the engine's. */
 static int ogre_cutscene(void) {
-    unsigned phase=psx_mod_read_half(0x800ae224);
-    return psx_mod_read_word(0x800ae204)==8 && (phase==16 || phase==17) && !tekken3_cine_pending();
+    unsigned phase=tekken3_phase();
+    return tekken3_screen()==TEKKEN3_SCREEN_FIGHT && (phase==16 || phase==17) && !tekken3_cine_pending();
 }
 int tekken3_ttt1_native_model_player(unsigned player) {
-    if(player>1)return 0;
+    if(player>1 || jin_body(player))return 0;            /* Jin's DR body is his model there */
     if(tekken3_devil_jin_player(player))return 1;
-    if(e5_on() && psx_mod_read_word(0x800ae204)==6)return embu_native_drawn(player);
+    if(e5_on() && tekken3_screen()==TEKKEN3_SCREEN_EMBU)return embu_native_drawn(player);
     if(e5_on() && tekken3_cine_pending())return cine_native(player,NULL)>=0;
     return (e6_on() || tekken3_native_moves_id(player)>=23) &&
-         native_model_entry(player,psx_mod_read_half(0x800a9240+player*0x188c),
-                            psx_mod_read_half(0x800a923c+player*0x188c)&3,NULL)>=0;
+         native_model_entry(player,tekken3_actor_half(player,TEKKEN3_ACTOR_ID),
+                            tekken3_actor_half(player,0x14)&3,NULL)>=0;
 }
 /* B169: Xiaoyu in her school uniform never plays win pose 1 (0xD67, her handstand): Tekken 3
- * gives it up for that costume's model 0x26 (fighter_win_pose_start 0x8002D45C, t3-ps1
- * src/combat/8002D178.c: one of the three others, vsync % 3), TTT1 for its charno 0x27, the
- * Start model (ttt-ps1 src/combat/800FD268.c). A Xiaoyu drawn by a TTT1 model (a CPU COSTUME
+ * gives it up for that costume's model 0x26 (fighter_win_pose_start 0x8002D45C in
+ * the game's code: one of the three others, vsync % 3), TTT1 for its charno 0x27, the
+ * Start model (TTT1's code at 0x800FD268). A Xiaoyu drawn by a TTT1 model (a CPU COSTUME
  * draw, the Random fill's) keeps the game's costume: for that call the game is shown 0x26 when
  * her model is the uniform (variant 4, file P5), her punch costume's model otherwise. */
 enum { XIAOYU_ID=7, XIAOYU_UNIFORM_MODEL=0x26, XIAOYU_PUNCH_MODEL=0x0e, XIAOYU_UNIFORM_VARIANT=4 };
@@ -329,7 +355,55 @@ int tekken3_devil_jin_moves(unsigned player) {
         fprintf(stderr,"Devil Jin: %s\n",available?"TTT1 moves with Devil's grafted (DevilJin-TTT1)":"Jin's native moves");
     }
     return available && player<2 && devil_jin[player] &&
-        psx_mod_read_half(0x800add5c+player*2)==JIN_ID && psx_mod_read_half(0x800add98+player*2)==0;
+        psx_mod_read_half(TEKKEN3_FIGHTER_IDS+player*2)==TEKKEN3_T3_JIN && psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+player*2)==0;
+}
+/* Jin on his DR moveset with its own model (Jin-DR-arcade-P1.3dm, when the DR
+ * import makes it): drawn like the easter egg, his DR model in his own
+ * envelope, with his DR moves (mode 2); he keeps his cries, name and key
+ * like Devil Jin. Four costumes: square P1, cross P2, triangle and Start
+ * P3, circle P4 (tekken3_native_moves_circle). */
+static int jin_body(unsigned player) {
+    return player<2 && !devil_jin[player] && tekken3_native_body(player) && tekken3_native_moves_id(player)==TEKKEN3_T3_JIN;
+}
+int tekken3_jin_body_player(unsigned player) {
+    return jin_body(player) && tekken3_actor_half(player,TEKKEN3_ACTOR_ID)==TEKKEN3_T3_JIN;
+}
+/* Jin drawn with a body not his own that keeps his cries, name and key:
+ * Devil Jin (the easter egg) or Jin on his DR moves. */
+int tekken3_jin_drawn_player(unsigned player) {
+    return tekken3_devil_jin_player(player) || tekken3_jin_body_player(player);
+}
+/* The DR body replaces Jin's punch-costume envelope only (install_header): on
+ * the loading screen, the costume the game is about to load for Jin is read
+ * once (0x800ADD98 + 2 * player: kick 1, Start / triangle 2, circle from the
+ * card) and set back to punch, as a guest always loads Jin's punch model;
+ * body_costume keeps the choice for the DR files. A Continue loads again with
+ * punch written there: the choice stands until a selector is open again.
+ * TEKKEN3_JIN_DR_COSTUME=1..4 forces it (test benches pick without the card). */
+static unsigned body_costume[2];
+static int body_latched[2],body_forced[2];
+static unsigned jin_body_costume(unsigned player) {
+    const char *forced=getenv("TEKKEN3_JIN_DR_COSTUME");
+    if(forced && *forced>='1' && *forced<='4')return (unsigned)(*forced-'1');
+    if(player<2 && body_forced[player])return body_costume[player];
+    unsigned c=psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+player*2)&3;
+    return c==1 && tekken3_native_moves_circle(player)?3:c>2?0:c;
+}
+static void jin_body_loading(void) {
+    unsigned screen=tekken3_screen();
+    for(unsigned p=0;p<2;p++) {
+        if(screen==9 || screen==10){body_forced[p]=0;body_latched[p]=0;continue;}
+        if(screen!=11){body_latched[p]=0;continue;}
+        if(body_latched[p] || !jin_body(p) || psx_mod_read_half(TEKKEN3_FIGHTER_IDS+p*2)!=TEKKEN3_T3_JIN)continue;
+        body_latched[p]=1;
+        uint16_t c=psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+p*2);
+        if(!body_forced[p] || (c&3)) {
+            body_costume[p]=(c&3)==1 && tekken3_native_moves_circle(p)?3:(c&3)>2?0:(c&3);
+            body_forced[p]=1;
+        }
+        if(c&3)psx_mod_write_half(TEKKEN3_FIGHTER_COSTUMES+p*2,(uint16_t)(c&~3u));
+        fprintf(stderr,"Jin DR body: P%u costume %u, Jin's punch model loaded under it\n",p+1,body_costume[p]+1);
+    }
 }
 static const char *data_prefix(unsigned player) {
     if(player<2 && devil_jin[player])return "Jin-TTT1";
@@ -351,10 +425,10 @@ static const char *name_for(unsigned player) {
     }
     return tekken3_guest_name_for(player);
 }
-/* TRACE COMPARATIVE, sous TEKKEN3_GUEST_TRACE=1 (KAZUYA-TRACE.md).
- * Emet une ligne de forme IDENTIQUE pour les deux invites, a chaque etape du
- * chargement, pour que deux executions se comparent ligne a ligne. Le prefixe
- * `TRACE|` isole ces lignes du reste du journal. */
+/* COMPARATIVE TRACE, under TEKKEN3_GUEST_TRACE=1.
+ * Emits a line of IDENTICAL shape for both guests at each step of the
+ * loading, so that two runs compare line by line. The `TRACE|` prefix sets
+ * these lines apart from the rest of the log. */
 static int trace_on=-1;
 static int tracing(void) {
     if(trace_on<0) trace_on=getenv("TEKKEN3_GUEST_TRACE")?1:0;
@@ -380,23 +454,14 @@ const char *tekken3_ttt1_asset_root(void) {
         if(!base)return NULL;
         /* The TTT1 catalogue staged beside the executable. */
         int n=snprintf(path,sizeof path,"%smods/ttt1",base);
-#if !defined(PSX_SDL3)
-        SDL_free((void*)base);
-#endif
+        tekken3_base_path_free(base);
         if(n<0 || n>=(int)sizeof path){path[0]=0;return NULL;}
     }
     return path;
 }
-extern void tekken3_ttt1_combat_tick(void);
-extern void tekken3_ttt1_ball_sword_tick(void);
-extern void tekken3_ttt1_selector_tick(void);
-extern void tekken3_ttt1_voices_tick(void);
-extern int tekken3_ttt1_roster_enabled(void);
-extern int tekken3_guest_character(unsigned id);
-extern unsigned tekken3_native_moves_id(unsigned player);
 static int guest_player(unsigned player) {
-    if(tekken3_ttt1_native_model_player(player))return 1;
-    return tekken3_ttt1_roster_enabled()?tekken3_guest_character(psx_mod_read_half(0x800a9240+player*0x188c))>=0:
+    if(tekken3_ttt1_native_model_player(player) || tekken3_jin_body_player(player))return 1;
+    return tekken3_ttt1_roster_enabled()?tekken3_guest_character(tekken3_actor_half(player,TEKKEN3_ACTOR_ID))>=0:
         player==0 && psx_mod_read_byte(0x80098106)==9;
 }
 void tekken3_ttt1_select(int enabled) {
@@ -425,9 +490,6 @@ void tekken3_ttt1_after_init(void) { if(initializing>0) initializing--; }
  * own, changing from one of its frames on (the engine's `model` steps,
  * src/tekken3_cine.c): Jin, then Devil Jin, in Kazuya's TTT ending; NULL
  * for its own. */
-extern int tekken3_cine_frame(void);
-extern int tekken3_cine_pending(void);
-extern const char *tekken3_cine_model(unsigned player,int *known);
 static const char *embu_model(unsigned player) {
     int known;
     const char *engine=tekken3_cine_model(player,&known);
@@ -436,9 +498,6 @@ static const char *embu_model(unsigned player) {
 static const char *model_prefix(unsigned player) {
     const char *m=player<2?embu_model(player):NULL;
     return m?m:data_prefix(player);
-}
-static uint32_t word(const unsigned char *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
 }
 /* Reads "<root>/<data prefix>-<suffix>" whatever its length, up to `max`, and
  * returns the byte count. The old form demanded one character's exact size. */
@@ -455,15 +514,17 @@ static size_t read_asset(unsigned player, const char *root, const char *suffix, 
     return complete ? n : 0;
 }
 static uint16_t half(const unsigned char *p);
-/* Offset in the .tim of the pixels of the w x h image at (x, y), 0 if none. */
+/* Offset in the .tim of the pixels of the w x h image at (x, y), 0 if none. The image may
+ * be the top rows of a taller one at the same place and width (B194: Anna's slot 106 shows
+ * a 16 x 48 face from 16 x 64 images, tools/ttt1/model/texpack.py _holds_face). */
 static unsigned tim_image(const GuestModel *m,unsigned x,unsigned y,unsigned w,unsigned h) {
     for(unsigned o=0;o+8<m->textures_size;) {
-        if(word(m->textures+o)!=16)return 0;
-        unsigned flags=word(m->textures+o+4);o+=8;
-        if(flags&8)o+=word(m->textures+o);
-        unsigned n=word(m->textures+o);
+        if(tekken3_rd32(m->textures+o)!=16)return 0;
+        unsigned flags=tekken3_rd32(m->textures+o+4);o+=8;
+        if(flags&8)o+=tekken3_rd32(m->textures+o);
+        unsigned n=tekken3_rd32(m->textures+o);
         if(half(m->textures+o+4)==x && half(m->textures+o+6)==y && half(m->textures+o+8)==w &&
-           half(m->textures+o+10)==h && o+12+w*h*2<=m->textures_size)return o+12;
+           half(m->textures+o+10)>=h && o+12+w*h*2<=m->textures_size)return o+12;
         o+=n;
     }
     return 0;
@@ -473,9 +534,9 @@ static unsigned tim_image(const GuestModel *m,unsigned x,unsigned y,unsigned w,u
  * (Jin's in the TTT endings, tools/ttt1_devil_jin.py --eyes). */
 static void read_face(unsigned player,const char *root,unsigned costume) {
     GuestModel *m=&models[player];
-    unsigned char b[4+2*(6+2*FACE_MAX+2)];
+    unsigned char b[4+2*(6+2*FACE_MAX+2+7)];
     char path[4096];
-    m->face_count=0;m->face_image[0]=0;
+    m->face_count=0;m->face_image[0]=0;m->brow_image[0]=0;
     if(snprintf(path,sizeof path,"%s/%s-arcade-P%u.face",root,model_prefix(player),costume)>=(int)sizeof path)return;
     FILE *f=fopen(path,"rb");
     if(!f)return;
@@ -494,6 +555,19 @@ static void read_face(unsigned player,const char *root,unsigned costume) {
         }
     }
     m->face_count=count;
+    /* Then, for Jin only (B196, tools/ttt1_import.py forehead()): the forehead's expression,
+     * the shown forehead (x, y), its replacement (x, y), their size. */
+    const unsigned char *brow=b+16+4*count+4;
+    if(n>=(size_t)(brow-b)+14) {
+        m->brow_expression=half(brow);m->brow_x=half(brow+2);m->brow_y=half(brow+4);
+        m->brow_w=half(brow+10);m->brow_h=half(brow+12);
+        m->brow_image[0]=tim_image(m,m->brow_x,m->brow_y,m->brow_w,m->brow_h);
+        m->brow_image[1]=tim_image(m,half(brow+6),half(brow+8),m->brow_w,m->brow_h);
+        if(!m->brow_image[0] || !m->brow_image[1]) {
+            fprintf(stderr,"%s model: forehead images not in the textures\n",name_for(player));
+            m->brow_image[0]=0;
+        }
+    }
 }
 /* F38: TTT1 gives models 100 and 107 (Tetsujin, Kinjin) a reflection that slides
  * with the camera (set_character_extra_parts 0x801650D8 -> table 0x8019FA4C,
@@ -537,6 +611,68 @@ static void read_accessories(unsigned player,const char *root,unsigned costume) 
     }
     fprintf(stderr,"%s model: accessory springs on bones %s%s%s%s\n",name_for(player),
             m->swings[0]?"18 ":"",m->swings[1]?"19 ":"",m->swings[2]?"20 ":"",m->swings[3]?"21":"");
+}
+/* The costume's semi-transparent palettes: 'SEM1', count, 0, then per palette
+ * its word relative to the player's palette rows ((row << 6) | x / 16). The
+ * engine draws a model's polygons opaque; the GPU blends the texels with the
+ * STP bit of these palettes (gpu_force_semi_clut, armed in semi_tick while the
+ * player is this guest). No file, or TEKKEN3_DR_STRANDS=threshold: opaque. */
+static void read_semi(unsigned player,const char *root,unsigned costume) {
+    GuestModel *m=&models[player];
+    unsigned char b[8+2*4];char path[4096];
+    m->semi_count=0;
+    const char *e=getenv("TEKKEN3_DR_STRANDS");
+    if(e && !strcmp(e,"threshold"))return;
+    if(snprintf(path,sizeof path,"%s/%s-arcade-P%u.semi",root,model_prefix(player),costume)>=(int)sizeof path)return;
+    FILE *f=fopen(path,"rb");
+    if(!f)return;
+    size_t n=fread(b,1,sizeof b,f);fclose(f);
+    if(n<8 || memcmp(b,"SEM1",4))return;
+    unsigned count=half(b+4);
+    for(unsigned i=0;i<count && i<4 && 8+2*i+2<=n;i++)m->semi[m->semi_count++]=(uint16_t)half(b+8+2*i);
+    fprintf(stderr,"%s model: %u semi-transparent palette(s)\n",name_for(player),m->semi_count);
+}
+static void semi_tick(void) {
+    for(unsigned p=0;p<2;p++) {
+        int on=control && psx_mod_read_byte(control) && guest_player(p);
+        for(unsigned i=0;i<4;i++) {
+            unsigned w=on && i<models[p].semi_count?models[p].semi[i]:0;
+            /* rows 504 + 4 * player + row (upload_textures_now) */
+            gpu_force_semi_clut(p*4+i,w?(uint16_t)((w&0x3f)|(((w>>6)+504+p*4)<<6)):0);
+        }
+    }
+}
+/* The costume's beam origin: 'BEM1', then 3 s16, a point in the frame of the head's bone
+ * (model units, the world's). The arcade starts a laser at the head's joint plus a fixed
+ * offset in the fighter's yaw, whatever way the head leans (laser_beams,
+ * tekken3_ttt1_combat.c): right for its own heads, inside the skull of a head built on
+ * other proportions as soon as it tilts (a Dark Resurrection head: the beam left the hair
+ * instead of the gem of the forehead). No file (every arcade guest): the arcade's start. */
+static void read_beam(unsigned player,const char *root,unsigned costume) {
+    GuestModel *m=&models[player];
+    unsigned char b[10];char path[4096];
+    m->has_beam=0;
+    if(snprintf(path,sizeof path,"%s/%s-arcade-P%u.beam",root,model_prefix(player),costume)>=(int)sizeof path)return;
+    FILE *f=fopen(path,"rb");
+    if(!f)return;
+    size_t n=fread(b,1,sizeof b,f);fclose(f);
+    if(n<10 || memcmp(b,"BEM1",4))return;
+    for(unsigned i=0;i<3;i++)m->beam[i]=(int16_t)half(b+4+2*i);
+    m->has_beam=1;
+    fprintf(stderr,"%s model: beam from (%d, %d, %d) of the head\n",name_for(player),m->beam[0],m->beam[1],m->beam[2]);
+}
+/* That point in the world for the fighter drawn with the costume (the head's bone: its
+ * matrix at actor + 0x8F4 + 2 * 68, its position 0x14 further); 0 without one. */
+int tekken3_ttt1_beam_start(unsigned player,uint32_t actor,int32_t out[3]) {
+    if(player>1 || !control || !models[player].has_beam || !guest_player(player))return 0;
+    const GuestModel *m=&models[player];
+    uint32_t head=actor+0x8f4+2*68;
+    for(unsigned i=0;i<3;i++) {
+        int32_t r0=(int16_t)psx_mod_read_half(head+i*6),r1=(int16_t)psx_mod_read_half(head+i*6+2),
+                r2=(int16_t)psx_mod_read_half(head+i*6+4);
+        out[i]=(int32_t)psx_mod_read_word(head+0x14+i*4)+((r0*m->beam[0]+r1*m->beam[1]+r2*m->beam[2])>>12);
+    }
+    return 1;
 }
 /* The costume's blade hilt: 'HLT1', u16 styles (2), u16 quads (14), u16 material,
  * u16 0, per style u16 moveset, u16 T3 bone, 16 x 3 s16 points, then per quad 4
@@ -600,8 +736,8 @@ static void read_stick(unsigned player,const char *root,unsigned costume) {
 }
 static void material_words(unsigned player,unsigned mat,uint32_t *v,unsigned nv);
 int tekken3_f32_native_drawn(unsigned player);
-/* The weapon of body 15 for the moves it fights with, as TTT1's fighter_draw asks
- * fighter_quad_strip_f0004_draw_maybe at every frame: Mokujin drawn by his TTT1 model on
+/* The weapon of body 15 for the moves it fights with, as TTT1's fighter_draw has the
+ * routine at 0x80103940 draw its quad strip at every frame: Mokujin drawn by his TTT1 model on
  * Yoshimitsu's moves (actor +0x16 = the block's key; T3 would show part 18 of its PS1 model, empty
  * on the TTT1 one), Tetsujin / Kinjin on the drawn donor's TTT1 moveset (4 Yoshimitsu: the sword,
  * 26 Kunimitsu: the dagger; the guest's own key is 23). Bone, point count, points and corners,
@@ -611,7 +747,7 @@ int tekken3_ttt1_stick(unsigned player,unsigned *bone,unsigned *count,const int1
     if(player>1)return 0;
     GuestModel *m=&models[player];
     if(!m->sticks)return 0;
-    uint32_t actor=0x800a9228+player*0x188c;
+    uint32_t actor=tekken3_actor(player);
     unsigned key;
     if(tekken3_ttt1_roster_enabled() && tekken3_guest_character(psx_mod_read_half(actor+0x18))>=0)
         key=tekken3_guest_moveset(player);
@@ -711,7 +847,7 @@ static double tail_norm(double *v) {
 int tekken3_ttt1_tail(unsigned player,unsigned parity) {
     if(player>1)return 0;
     struct Tail *t=&models[player].tail;
-    uint32_t actor=0x800a9228+player*0x188c;
+    uint32_t actor=tekken3_actor(player);
     if(!t->segments || !tekken3_ttt1_roster_enabled() || tekken3_guest_character(psx_mod_read_half(actor+0x18))<0 ||
        tekken3_guest_moveset(player)!=t->key){t->live=0;return 0;}
     const uint32_t m=actor+0x8f4+t->bone*68;
@@ -735,7 +871,7 @@ int tekken3_ttt1_tail(unsigned player,unsigned parity) {
         for(unsigned s=0;s<n;s++)for(unsigned i=0;i<3;i++)j[s+1][i]=j[s][i]+rest[i]*t->seg[s].length;
         memcpy(l,j,sizeof t->joint);t->live=1;t->parity=parity;
     }
-    int paused=psx_mod_read_word(0x80095494) || psx_mod_read_word(0x80095468);
+    int paused=psx_mod_read_word(TEKKEN3_PAUSED) || psx_mod_read_word(TEKKEN3_FIGHT_FREEZE);
     for(unsigned i=0;i<3;i++)j[0][i]=root[i];
     if(parity!=t->parity && !paused) {
         const double damping=t->damping/256.0,stiffness=t->stiffness/256.0,gravity=t->gravity/16.0;
@@ -866,24 +1002,26 @@ static int read_model(unsigned player) {
     read_face(player,root,costume);
     read_shine(player);
     read_accessories(player,root,costume);
+    read_semi(player,root,costume);
+    read_beam(player,root,costume);
     read_hilt(player,root,costume);
     read_stick(player,root,costume);
     read_tail(player,root,costume);
     /* PS1 model converted by tools/ttt1_import.py: 27 rows. */
-    if (word(m->file)!=27 || word(m->file+8)!=0x4b4d4433 || word(m->file+16)!=0x5f8) return 0;
-    m->first_block=word(m->file+24); m->payload=word(m->file+16);
+    if (tekken3_rd32(m->file)!=27 || tekken3_rd32(m->file+8)!=0x4b4d4433 || tekken3_rd32(m->file+16)!=0x5f8) return 0;
+    m->first_block=tekken3_rd32(m->file+24); m->payload=tekken3_rd32(m->file+16);
     fprintf(stderr,"%s model: costume %u, %u B, m->textures %u B, %u relocations\n",
             name_for(player),costume,m->size,m->textures_size,m->reloc_count);
     TRACE("T1|model_bytes=%u|texture_bytes=%u|m->reloc_count=%u\n",
           m->size,m->textures_size,m->reloc_count);
     TRACE("T2|rows=%u|scale=%u|magic=%08X|word4=%08X\n",
-          word(m->file),word(m->file+4),word(m->file+8),word(m->file+16));
+          tekken3_rd32(m->file),tekken3_rd32(m->file+4),tekken3_rd32(m->file+8),tekken3_rd32(m->file+16));
     if(tracing()) for(unsigned r=0;r<30;r++) {
         const unsigned char *p=m->file+16+r*56;
         TRACE("T2row|row=%2u|w0=%08X|w1=%08X|w2=%08X|w3=%08X|w4=%08X|w5=%08X|"
               "w6=%08X|w7=%08X|w8=%08X|w9=%08X|w10=%08X|w11=%08X|w12=%08X|w13=%08X\n",
-              r,word(p),word(p+4),word(p+8),word(p+12),word(p+16),word(p+20),word(p+24),
-              word(p+28),word(p+32),word(p+36),word(p+40),word(p+44),word(p+48),word(p+52));
+              r,tekken3_rd32(p),tekken3_rd32(p+4),tekken3_rd32(p+8),tekken3_rd32(p+12),tekken3_rd32(p+16),tekken3_rd32(p+20),tekken3_rd32(p+24),
+              tekken3_rd32(p+28),tekken3_rd32(p+32),tekken3_rd32(p+36),tekken3_rd32(p+40),tekken3_rd32(p+44),tekken3_rd32(p+48),tekken3_rd32(p+52));
     }
     if(tracing()) {
         unsigned lo=0xffffffff,hi=0;
@@ -893,7 +1031,7 @@ static int read_model(unsigned player) {
     }
     for (unsigned i=0;i<m->reloc_count;i++) {
         uint32_t r=m->relocation[i];
-        if ((r&3) || r>m->size-4 || word(m->file+r)>=m->size) return 0;
+        if ((r&3) || r>m->size-4 || tekken3_rd32(m->file+r)>=m->size) return 0;
     }
     return 1;
 }
@@ -901,10 +1039,10 @@ static int read_model(unsigned player) {
  * area is sized for the largest m->memory, so a switch rewrites it in place. */
 static void install_model(unsigned player) {
     GuestModel *m=&models[player];
-    for (unsigned i=0;i<m->size;i+=4) psx_mod_write_word(m->memory+i,word(m->file+i));
+    for (unsigned i=0;i<m->size;i+=4) psx_mod_write_word(m->memory+i,tekken3_rd32(m->file+i));
     for (unsigned i=0;i<m->reloc_count;i++) {
         uint32_t r=m->relocation[i];
-        psx_mod_write_word(m->memory+r,word(m->file+r)+m->memory);
+        psx_mod_write_word(m->memory+r,tekken3_rd32(m->file+r)+m->memory);
     }
     TRACE("T4|control=%08X|guest=%08X|arena0=%08X|arena1=%08X|model_bytes=%u\n",
           control,m->memory,arena[0],arena[1],m->size);
@@ -923,8 +1061,6 @@ static void load_assets(void) {
  * only holds imports that passed them. */
 /* F36 (GH#204): the costume a CPU guest is drawn in, drawn among the costumes it has files for
  * (tekken3_cpu_guest_costume, the CPU COSTUME row); else the game's. Not in a cinematic. */
-extern int tekken3_cpu_guest_costume(unsigned slot,unsigned id,unsigned have);
-extern unsigned tekken3_guest_costume_files_for(unsigned player,unsigned *id);
 static unsigned guest_costume(unsigned p) {
     unsigned costume=tekken3_guest_costume(p),id=0;
     if(embu_model(p))return costume;
@@ -933,24 +1069,25 @@ static unsigned guest_costume(unsigned p) {
     unsigned have=tekken3_guest_costume_files_for(p,&id);
     /* That guest is the fight's: the loading choice, or in the fight the actor (a Team Battle
      * member); not the previous fight's guest the identity keeps until the next one. */
-    if(!have || (psx_mod_read_half(0x800add5c+p*2)!=id &&
-                 (psx_mod_read_word(0x800ae204)!=8 || psx_mod_read_half(0x800a9240+p*0x188c)!=id)))return costume;
+    if(!have || (psx_mod_read_half(TEKKEN3_FIGHTER_IDS+p*2)!=id &&
+                 (tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || tekken3_actor_half(p,TEKKEN3_ACTOR_ID)!=id)))return costume;
     int drawn=tekken3_cpu_guest_costume(p,id,have);
     return drawn<0?costume:(unsigned)drawn;
 }
 static void follow_models(void) {
     for(unsigned p=0;p<2;p++) {
         unsigned variant=0;
-        int native=devil_jin[p]?-1:native_model_wanted(p,&variant);
-        /* A native's costume is its variant: files P<variant + 1>. */
+        int native=devil_jin[p] || jin_body(p)?-1:native_model_wanted(p,&variant);
+        /* A native's costume is its variant: files P<variant + 1>; Jin's DR body its DR costume. */
         unsigned generation=devil_jin[p]?DEVIL_JIN_GENERATION:
                             native>=0?NATIVE_MODEL_GENERATION+(unsigned)native:tekken3_guest_generation(p),
-                 costume=devil_jin[p]?0:native>=0?variant:guest_costume(p);
+                 costume=devil_jin[p]?0:jin_body(p)?jin_body_costume(p):native>=0?variant:guest_costume(p);
         if(!control || (models[p].generation==generation && models[p].costume==costume))continue;
         /* A native on its TTT1 moves keeps its own model, but the Embu's and
-         * a cinematic's natives (F32 E5), and since E6 one with a TTT1 model. */
-        if(tekken3_native_moves_id(p)<23 &&
-           !(native>=0 && (e6_on() || (e5_on() && (psx_mod_read_word(0x800ae204)==6 || tekken3_cine_pending())))))continue;
+         * a cinematic's natives (F32 E5), since E6 one with a TTT1 model, and
+         * Jin on his DR moves with his DR body. */
+        if(tekken3_native_moves_id(p)<23 && !jin_body(p) &&
+           !(native>=0 && (e6_on() || (e5_on() && (tekken3_screen()==TEKKEN3_SCREEN_EMBU || tekken3_cine_pending())))))continue;
         /* The same files as the model in place: a native of this player
          * left its TTT1 moves, which moves the generations, not the guest
          * (GH#89: the previous member's guest read again for a native). */
@@ -984,12 +1121,12 @@ static int native_moves_player(unsigned player) {
     /* Ogre's cutscene (state 8, phases 16 and 17) plays his T3 move
      * numbers: on his TTT1 alias table they fell to his stance, and he
      * stood in guard while Heihachi was lifted. */
-    unsigned phase=psx_mod_read_half(0x800ae224);
+    unsigned phase=tekken3_phase();
     /* Not on a cinematic of the engine, which holds phase 17 (a TTT
      * ending): its natives (King beside Armor King) play their poses
      * through the TTT1 decoder there. */
-    if(psx_mod_read_word(0x800ae204)==8 && (phase==16 || phase==17) && !tekken3_cine_pending())return 0;
-    return id<23 && psx_mod_read_half(0x800a9240+player*0x188c)==id;
+    if(tekken3_screen()==TEKKEN3_SCREEN_FIGHT && (phase==16 || phase==17) && !tekken3_cine_pending())return 0;
+    return id<23 && tekken3_actor_half(player,TEKKEN3_ACTOR_ID)==id && !tekken3_jin_body_player(player);
 }
 unsigned tekken3_ttt1_player_motion_mode(unsigned player) {
     if(player<2 && control && psx_mod_read_byte(control)==1 && !initializing && native_moves_player(player))
@@ -999,7 +1136,7 @@ unsigned tekken3_ttt1_player_motion_mode(unsigned player) {
         psx_mod_read_word(0x8009bd28u+player*4)==original_base[player] &&
         psx_mod_read_word(original_base[player]+24)==models[player].memory+models[player].first_block
         ? (tekken3_devil_jin_player(player)?(tekken3_devil_jin_moves(player)?2u:3u):
-           tekken3_ttt1_native_model_player(player)?3u:psx_mod_read_byte(control+12)) : 0;
+           tekken3_jin_body_player(player)?2u:tekken3_ttt1_native_model_player(player)?3u:psx_mod_read_byte(control+12)) : 0;
 }
 unsigned tekken3_ttt1_motion_mode(void) {return tekken3_ttt1_player_motion_mode(0);}
 static uint16_t half(const unsigned char *p) { return p[0] | (uint16_t)p[1]<<8; }
@@ -1028,10 +1165,10 @@ static void plan_moves(unsigned player) {
     if(player!=1)return;
     unsigned column_y[2]={MOVE_Y0,MOVE_Y0};
     for(unsigned o=0;o+8<models[player].textures_size;) {
-        if(word(models[player].textures+o)!=16)return;
-        unsigned flags=word(models[player].textures+o+4);o+=8;
-        if(flags&8)o+=word(models[player].textures+o);
-        unsigned n=word(models[player].textures+o);
+        if(tekken3_rd32(models[player].textures+o)!=16)return;
+        unsigned flags=tekken3_rd32(models[player].textures+o+4);o+=8;
+        if(flags&8)o+=tekken3_rd32(models[player].textures+o);
+        unsigned n=tekken3_rd32(models[player].textures+o);
         unsigned x=half(models[player].textures+o+4),y=half(models[player].textures+o+6);
         unsigned w=half(models[player].textures+o+8),h=half(models[player].textures+o+10);
         o+=n;
@@ -1172,8 +1309,8 @@ static unsigned icon_hold(void) {
  * for the rest of state 8. */
 static void icon_tick(void) {
     static unsigned away;
-    unsigned state=psx_mod_read_word(0x800ae204);
-    int fight=state==8 && (icon_moved || psx_mod_read_half(0x800ae224)>=6);
+    unsigned state=tekken3_screen();
+    int fight=state==8 && (icon_moved || tekken3_phase()>=TEKKEN3_FIGHT_PHASE_READY);
     int on=icon_saved && fight && guest_player(0) && original_base[0];
     if(on || state==8)away=0;
     if(icon_moved && !on && state!=8 && guest_player(0) && ++away<=icon_hold())return;
@@ -1192,7 +1329,8 @@ static void icon_tick(void) {
  * guest's own list, taken from the Tekken wiki, as <prefix>-movelist.bin; it
  * goes into the buffer whenever the buffer holds anything else, in every
  * mode's fights: each one fills the buffer from the fighter's file. */
-enum { MOVELIST_BASE=0x800a3628u, MOVELIST_SIZE=0x1a0 };
+enum { MOVELIST_BASE=0x800a3628u };
+enum { MOVELIST_SIZE=0x1a0 };
 static unsigned char movelist[2][MOVELIST_SIZE];
 static size_t movelist_size[2];
 static char movelist_prefix[2][64];
@@ -1210,7 +1348,7 @@ static int native_ttt1(unsigned player){return tekken3_ttt1_player_motion_mode(p
 static void movelist_tick(unsigned player) {
     /* Devil Jin fights with Jin's native list; a native on its TTT1 moves
      * (mode 4) shows its TTT1 list. */
-    if(psx_mod_read_word(0x800ae204)!=8)return;
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT)return;
     if(!native_ttt1(player) && (!guest_player(player) || tekken3_ttt1_native_model_player(player) || !original_base[player]))return;
     /* The list of the moves in use: a donor's (Unknown's switch), else the
      * guest's own. */
@@ -1251,7 +1389,8 @@ static void movelist_tick(unsigned player) {
  * is copied to guest memory with key 23 holding the combos of the COMBO
  * PLAYER's guest (Practice block +0x7B), moves rebased on that player's
  * graph, and the overlay's five readers are pointed at the copy. */
-enum { COMBO_TABLE=0x800b25f8u, COMBO_STOCK_KEYS=20, COMBO_KEYS=24, COMBO_GUEST_KEY=23,
+enum { COMBO_TABLE=0x800b25f8u };
+enum { COMBO_STOCK_KEYS=20, COMBO_KEYS=24, COMBO_GUEST_KEY=23,
        COMBO_MAX=7, COMBO_INPUTS=50, COMBO_MOVES=48, COMBO_FILE=4096,
        COMBO_MEMORY=COMBO_KEYS*8+COMBO_MAX*12+COMBO_MAX*(COMBO_INPUTS*4+(COMBO_MOVES+1)*2+4) };
 static const uint32_t combo_site[5][2]={{0x800b7954,0x800b7958},{0x800b79c8,0x800b79d0},
@@ -1325,7 +1464,7 @@ static void combo_install(int player) {
         psx_mod_write_word(combo_memory+i*4,psx_mod_read_word(COMBO_TABLE+i*4));
     combo_key=COMBO_GUEST_KEY;
     if(player>=0 && native_ttt1((unsigned)player)) {
-        unsigned key=psx_mod_read_half(0x800a9228+(unsigned)player*0x188c+0x16);
+        unsigned key=tekken3_actor_half((unsigned)player,TEKKEN3_ACTOR_MOVES);
         if(key<COMBO_STOCK_KEYS)combo_key=key;
     }
     unsigned count=0;
@@ -1363,7 +1502,8 @@ static void combo_install(int player) {
  * same number (Practice block +0x7C) in the new table, while COMBO TRAINING
  * is the mode (block +0x77 = 2). */
 enum { COMBO_INPUT_COPY=0x800b8c10u, COMBO_LAST_INPUT=0x800b8d48u, COMBO_DELAY=0x800b8b4cu,
-       COMBO_CURSOR=0x800b8cd8u, COMBO_LOG=0x800b8ce0u, COMBO_LOG_SIZE=50 };
+       COMBO_CURSOR=0x800b8cd8u, COMBO_LOG=0x800b8ce0u };
+enum { COMBO_LOG_SIZE=50 };
 static void combo_reshow(uint32_t block,unsigned player) {
     if(psx_mod_read_byte(block+0x77)!=2)return;
     uint32_t key=combo_memory+combo_key*8;
@@ -1393,7 +1533,7 @@ static void combo_reshow(uint32_t block,unsigned player) {
 static void combo_tick(void) {
     static int shown=-2;
     static unsigned shown_generation;
-    if(psx_mod_read_word(0x800ae204)!=8 || psx_mod_read_byte(0x800afa88)!=5)return;
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || psx_mod_read_byte(TEKKEN3_MODE)!=TEKKEN3_MODE_PRACTICE)return;
     if(!combo_memory && !(combo_memory=psx_mod_alloc_guest_memory(COMBO_MEMORY,16)))return;
     for(unsigned p=0;p<2;p++)combo_load(p);
     if(combo_sites(COMBO_TABLE)) {
@@ -1433,7 +1573,8 @@ static void combo_tick(void) {
  * hit (bits 0..2) none, no guard bit "!", 0x08 alone LOW, both MID, 0x10
  * alone MID when it hits crouching (bit 0), else HIGH. Same registers out:
  * a0 x, v1 y, a3 code, a2 label (4: none), then back to 0x800B6648. */
-enum { LABEL_SITE=0x800b6598u, LABEL_WORDS=19 };
+enum { LABEL_SITE=0x800b6598u };
+enum { LABEL_WORDS=19 };
 static const uint32_t label_stock[LABEL_WORDS]={
     0x94640004,0x84670000,0x94630006,0x10e20028,0x00003021,0x28e20413,0x1040000e,0x24020217,0x10e2001e,
     0x28e20218,0x10400005,0x2402010f,0x10e20018,0x24020004,0x0802d993,0x00000000,0x2402031f,0x10e20015,
@@ -1459,7 +1600,7 @@ static const uint32_t label_bits[LABEL_WORDS]={
     0x0802d992,   /* done: j 0x800B6648 */
     0x00000000};
 static void attack_label_tick(void) {
-    if(psx_mod_read_word(0x800ae204)!=8 || psx_mod_read_byte(0x800afa88)!=5)return;
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || psx_mod_read_byte(TEKKEN3_MODE)!=TEKKEN3_MODE_PRACTICE)return;
     for(unsigned i=0;i<LABEL_WORDS;i++)
         if(psx_mod_read_word(LABEL_SITE+i*4)!=label_stock[i])return;   /* patched, or not this overlay */
     for(unsigned i=0;i<LABEL_WORDS;i++)psx_mod_write_code_word(LABEL_SITE+i*4,label_bits[i]);
@@ -1478,10 +1619,10 @@ static void moved_show(void) {
     moved_save_under();
     shine_shown[1]=-1;    /* the tiles go back as imported: scroll them again */
     for(unsigned o=0;o+8<models[1].textures_size;) {
-        if(word(models[1].textures+o)!=16)break;
-        unsigned flags=word(models[1].textures+o+4);o+=8;
-        if(flags&8)o+=word(models[1].textures+o);
-        unsigned n=word(models[1].textures+o);
+        if(tekken3_rd32(models[1].textures+o)!=16)break;
+        unsigned flags=tekken3_rd32(models[1].textures+o+4);o+=8;
+        if(flags&8)o+=tekken3_rd32(models[1].textures+o);
+        unsigned n=tekken3_rd32(models[1].textures+o);
         unsigned x=half(models[1].textures+o+4),y=half(models[1].textures+o+6);
         unsigned w=half(models[1].textures+o+8),h=half(models[1].textures+o+10);
         const MovedTile *t=x+w>128 || y+h>128 || x/64!=(x+w-1)/64?NULL:
@@ -1497,11 +1638,11 @@ static void moved_show(void) {
  * those tiles (B23). */
 static int embu_guest_on(unsigned player);
 static void moved_tick(void) {
-    unsigned state=psx_mod_read_word(0x800ae204);
+    unsigned state=tekken3_screen();
     static unsigned away;
     away=state==8 || state==11 || (state==6 && embu_guest_on(1))?0:away+1;
     if(away>=3)tekken3_ttt1_moved_tiles_hide();
-    if(!moved_up && moved_count[1] && state==8 && psx_mod_read_half(0x800ae224)>=6 &&
+    if(!moved_up && moved_count[1] && state==8 && tekken3_phase()>=TEKKEN3_FIGHT_PHASE_READY &&
        !initializing && psx_mod_read_byte(control) && guest_player(1) && original_base[1] &&
        psx_mod_read_word(original_base[1]+24)==models[1].memory+models[1].first_block)
         moved_show();
@@ -1510,15 +1651,15 @@ static void upload_textures_now(unsigned player) {
     plan_moves(player);
     TRACE("T9start|player=%u|texture_bytes=%u\n",player+1,models[player].textures_size);
     for (unsigned o=0;o+8<models[player].textures_size;) {
-        if (word(models[player].textures+o)!=16) return;
-        unsigned flags=word(models[player].textures+o+4);o+=8;
+        if (tekken3_rd32(models[player].textures+o)!=16) return;
+        unsigned flags=tekken3_rd32(models[player].textures+o+4);o+=8;
         /* The palette precedes its pixels in the stream. Hold it back instead
          * of uploading straight away: a tile we end up skipping must not leave
          * its CLUT behind, or it overwrites the palette another tile is using
          * and the fighter comes out in one flat colour. */
         unsigned clut=0;
-        if (flags&8) { clut=o; o+=word(models[player].textures+o); }
-        unsigned n=word(models[player].textures+o);
+        if (flags&8) { clut=o; o+=tekken3_rd32(models[player].textures+o); }
+        unsigned n=tekken3_rd32(models[player].textures+o);
         unsigned x=half(models[player].textures+o+4), y=half(models[player].textures+o+6);
         unsigned w=half(models[player].textures+o+8), h=half(models[player].textures+o+10);
         /* The donor's 128x128 texture space is FOLDED into a 64x256 VRAM band
@@ -1563,13 +1704,24 @@ static void upload_textures_now(unsigned player) {
  * (tekken3_ttt1_combat.c); `advanced` is 0 when the game did not (pause).
  * `flag` 1 or 2: the move's record carries flag A or B (80105904: TTT1 record
  * +0x24 & 0x800, else +4 & 4 without +0x24 bit 22), which holds the costume's
- * expression for it (0x80194A40 / 0x80194AC0: eyes shut) 2 frames, every frame. */
+ * expression for it (0x80194A40 / 0x80194AC0: eyes shut) 2 frames, every frame.
+ * TEKKEN3_FACE_TRACE: a line on stderr each time the image shown changes. */
 static void face_set(unsigned player,unsigned expression,unsigned duration) {
     face_state[player].timer=duration;
     /* An expression the costume lacks changes nothing, as 80104CE0. */
     if(expression<=models[player].face_count)face_state[player].expression=expression;
 }
-extern int tekken3_cine_eyes(unsigned player);
+/* Puts the .tim pixels at `image` (w x h halfwords) over the costume band's image at
+ * (x, y), where the band lies in VRAM (folded at x 64, a tile moved off the HUD's
+ * palettes included); 0 if that image cannot be in the band. */
+static int band_image_put(unsigned player,unsigned x,unsigned y,unsigned w,unsigned h,unsigned image) {
+    if(x+w>128 || y+h>128 || x/64!=(x+w-1)/64)return 0;
+    unsigned by=y+(x>=64?128:0);
+    const MovedTile *t=moved_tile(player,x%64,by,x%64+w-1,by+h-1);
+    gr_vram_transfer_in(t?t->nx+x%64-t->bx:384+x%64,t?t->ny+by-t->by:player*256+by,w,h,
+                        (const uint16_t*)(models[player].textures+image));
+    return 1;
+}
 void tekken3_ttt1_face_tick(unsigned player,int advanced,int expression,unsigned duration,unsigned flag) {
     GuestModel *m=&models[player];
     if(player>1 || !control || !m->face_image[0])return;
@@ -1593,12 +1745,13 @@ void tekken3_ttt1_face_tick(unsigned player,int advanced,int expression,unsigned
     }
     unsigned e=face_state[player].expression;
     if(face_variant[player]==(int)e)return;
-    unsigned x=m->face_x,y=m->face_y,w=m->face_w,h=m->face_h;
-    if(x+w>128 || y+h>128 || x/64!=(x+w-1)/64)return;
-    unsigned by=y+(x>=64?128:0);
-    const MovedTile *t=moved_tile(player,x%64,by,x%64+w-1,by+h-1);
-    gr_vram_transfer_in(t?t->nx:384+x%64,t?t->ny:player*256+by,w,h,(const uint16_t*)(m->textures+m->face_image[e]));
+    if(!band_image_put(player,m->face_x,m->face_y,m->face_w,m->face_h,m->face_image[e]))return;
+    /* B196: Jin's forehead follows, as in 80104C64 (the Omen's Devil mark). */
+    if(m->brow_image[0])
+        band_image_put(player,m->brow_x,m->brow_y,m->brow_w,m->brow_h,m->brow_image[e==m->brow_expression]);
     face_variant[player]=(int)e;
+    { static int trace=-1; if(trace<0)trace=getenv("TEKKEN3_FACE_TRACE")!=NULL;
+      if(trace)fprintf(stderr,"face P%u expression %u\n",player+1,e); }
 }
 /* F38: each frame TTT1 copies the tile back over itself from a spare copy,
  * turned by dx = ((-yaw >> 6) & 63) * w / 64 halfwords (stage camera +4: one
@@ -1614,7 +1767,7 @@ void tekken3_ttt1_shine_tick(unsigned player) {
     if(off<0) { const char *e=getenv("TEKKEN3_F38_SHINE"); off=e && !strcmp(e,"0"); }
     if(off)return;
     int32_t yaw=(int32_t)psx_mod_read_word(0x800a85c4u);
-    unsigned root=psx_mod_read_byte(0x800a9228+player*0x188c+0x26);
+    unsigned root=tekken3_actor_byte(player,0x26);
     unsigned a=(unsigned)(-yaw>>6)&63,b=root>>2;
     if(shine_shown[player]==(int)(a|b<<8))return;
     static uint16_t buffer[64*64];
@@ -1655,10 +1808,10 @@ static void material_words(unsigned player,unsigned mat,uint32_t *v,unsigned nv)
     v[0]|=(0x7e00u+(mat&0x7fff)+player*256)<<16;
     if(nv>1)v[1]|=tpage<<16;
 }
-/* Paquets modeles pour le renderer NATIF, depuis le bloc de textures PS1 (mot 2) :
- * u16 decalage de la table d'UV, materiaux u16 (palette | 0x8000 si 8 bits),
- * UV deja replies dans la bande costume. Le moteur ecrit lui-meme sommets,
- * couleurs et commande ; le modele ne fournit que UV, palette et page. */
+/* Template packets for the NATIVE renderer, from the PS1 texture block (word 2):
+ * u16 offset of the UV table, u16 materials (palette | 0x8000 if 8-bit),
+ * UVs already folded into the costume band. The engine writes the vertices,
+ * colours and command itself; the model only supplies UV, palette and page. */
 static uint32_t make_packets_native(uint32_t bundle,uint32_t out,unsigned player) {
     uint32_t m=psx_mod_read_word(bundle+16);
     uint32_t uv=m+psx_mod_read_half(m);
@@ -1690,7 +1843,7 @@ static void accessory_rotation(uint32_t destination,uint32_t row) {
     int32_t s[3],c[3];
     for(unsigned i=0;i<3;i++) {
         unsigned angle=psx_mod_read_word(row+28+i*4);
-        uint32_t table=0x8001e8c4+((angle>>3)&0x1ffe);
+        uint32_t table=TEKKEN3_SIN_TABLE+((angle>>3)&0x1ffe);
         s[i]=(int16_t)psx_mod_read_half(table);
         c[i]=(int16_t)psx_mod_read_half(table+0x800);
     }
@@ -1727,11 +1880,11 @@ enum { FACE_TABLE_MODELS=52 };
  * half frames: the replay runs at half speed), but not the airborne trigger: the machine sat at
  * rest and the wings froze through the slow motion. Keep the pose index of each recorded frame on
  * a tape of our own and play it back with the replay, leaving the machine's state untouched. */
-enum { WING_TABLE_A=0x80095888, WING_TABLE_B=0x8009589c, WING_LAST=0xff };
-enum { REPLAY_MODE=0x8009bca8, REPLAY_RECORDING=7, REPLAY_PLAYING=1, REPLAY_RECORDED=0x8009bcb8,
-       REPLAY_PLAYED=0x8009bcbc, REPLAY_FRAMES=300 };
+enum { WING_TABLE_A=0x80095888u, WING_TABLE_B=0x8009589cu };
+enum { WING_LAST=0xff };
+enum { REPLAY_RECORDING=7, REPLAY_PLAYING=1, REPLAY_FRAMES=300 };
+enum { REPLAY_RECORDED=0x8009bcb8u, REPLAY_PLAYED=0x8009bcbcu };
 static uint8_t wing_tape[2][REPLAY_FRAMES];
-extern int tekken3_cine_wings(unsigned player);
 static void wings_step(uint32_t actor,unsigned player);
 static void wings_step(uint32_t actor,unsigned player) {
     uint32_t model=psx_mod_read_word(0x8009bd28+player*4);
@@ -1759,7 +1912,7 @@ static void wings_step(uint32_t actor,unsigned player) {
         if(pose)psx_mod_write_word(slot,pose);
         return;
     }
-    const uint32_t mode=psx_mod_read_word(REPLAY_MODE);
+    const uint32_t mode=psx_mod_read_word(TEKKEN3_REPLAY_STATE);
     if(mode==REPLAY_PLAYING) {
         unsigned index=wing_tape[player][(psx_mod_read_word(REPLAY_PLAYED)>>1)%REPLAY_FRAMES];
         if(index>=poses)index=poses-1;
@@ -1800,8 +1953,6 @@ static void wings_step(uint32_t actor,unsigned player) {
  * guest's model (52) gets one fixed stance from them, but each TTT1 character has
  * its own: a fist or an open hand kept, or a hand that closes on the attacks (the
  * guests.txt hands column, measured on the arcade by tools/ttt1_hands.lua). */
-extern char tekken3_guest_hand(unsigned id,unsigned hand);
-extern int tekken3_cine_hand(unsigned player,unsigned hand);
 static void wings_step(uint32_t actor,unsigned player);
 extern void __real_func_80034844(CPUState *cpu);
 static unsigned hand_index(int16_t gauge) {
@@ -1861,15 +2012,109 @@ static unsigned hand_pose(uint32_t table,int level) {
     for(unsigned i=1;i<4;i++) if(fabsf(seen[k].closure[i]-want)<fabsf(seen[k].closure[best]-want))best=i;
     return best;
 }
+/* A long pose table (a model built with one list per hand pose its DR moves ask for, <prefix>-hands.bin
+ * version 3): entries 0..3 the native gauge's levels, 4..9 the native special poses, 10 + k the model's
+ * k-th DR pose. The engine reads table[index] without a bound, so the table's length is taken from the
+ * model itself: its entries are the relocated words that follow each other from its start. */
+static unsigned hand_table_length(unsigned player,uint32_t table) {
+    static struct { uint32_t table; unsigned generation,length; } seen[2][2];
+    const GuestModel *m=&models[player];
+    if(table<m->memory || table>=m->memory+m->size)return 0;
+    unsigned k=seen[player][0].table==table?0:1;
+    if(seen[player][k].table!=table || seen[player][k].generation!=m->generation) {
+        unsigned n=0;
+        for(;;n++) {
+            uint32_t at=table-m->memory+4*n;
+            unsigned i=0;
+            while(i<m->reloc_count && m->relocation[i]!=at)i++;
+            if(i==m->reloc_count)break;
+        }
+        seen[player][k].table=table;seen[player][k].generation=m->generation;seen[player][k].length=n;
+    }
+    return seen[player][k].length;
+}
+/* Where a position list keeps its own vertices (x y z pad halfwords each) and how long it is: head,
+ * the two borrow groups (count, bytes padded to 4), the vertices, five groups of 9-bit fields three to
+ * a word and one of 2-bit fields sixteen to a word (tools/ttt1/model/convert.py convert_positions). */
+enum { FADE_LIST=1024, FADE_VERTICES=120 };
+static int hand_list(uint32_t at,uint32_t *vertices,unsigned *count,unsigned *size) {
+    uint32_t q=at+4;
+    for(int g=0;g<2;g++) {
+        uint32_t n=psx_mod_read_word(q);
+        if(n>255)return 0;
+        q+=4+((n+3)&~3u);
+    }
+    uint32_t n=psx_mod_read_word(q);
+    if(!n || n>FADE_VERTICES)return 0;
+    *vertices=q+4;*count=n;q+=4+8*n;
+    for(int g=0;g<6;g++) {
+        uint32_t c=psx_mod_read_word(q);
+        if(c>255)return 0;
+        q+=4+4*(g<5?(c+2)/3:(c+15)/16);
+    }
+    *size=q-at;
+    return *size<=FADE_LIST;
+}
+/* DR blends a hand from the pose it had to the pose a move asks for over the frames the move gives
+ * (1 to 50, most often 1, 15 or 20); TTT1 does the same offline with the 15 lists it stores between the
+ * open hand and the fist. With one list per pose, the frames in between are made here: a list of the
+ * model's own layout per player and hand, in the mods' memory, whose vertices go straight from where the
+ * hand was when the pose was asked for to the list asked for; the row points at it while the fade lasts.
+ * Called after the engine stored table[index] in the row. TEKKEN3_DR_HAND_FADE=0: the poses, no fade.
+ * TEKKEN3_DR_HAND_TRACE: each call on stderr, with the furthest a coordinate went since the last one. */
+typedef struct { uint32_t table,target; unsigned generation,request,count; int placed,fading;
+                 int16_t from[FADE_VERTICES][3],now[FADE_VERTICES][3]; } HandFade;
+static HandFade hand_fades[2][2];
+static void hand_fade_reset(unsigned player,unsigned hand) {
+    hand_fades[player][hand].placed=hand_fades[player][hand].fading=0;
+    hand_fades[player][hand].target=0;
+}
+static void hand_fade(unsigned player,unsigned hand,uint32_t slot,uint32_t table,unsigned entry) {
+    static uint32_t memory;
+    static int off=-1,trace;
+    if(off<0) { const char *e=getenv("TEKKEN3_DR_HAND_FADE"); off=e && !atoi(e); trace=getenv("TEKKEN3_DR_HAND_TRACE")!=NULL; }
+    HandFade *f=&hand_fades[player][hand];
+    uint32_t target=psx_mod_read_word(slot),vertices;
+    unsigned age=0,request=0,count,size,length=tekken3_dr_hand_fade(player,hand,&age,&request);
+    if(!target || !hand_list(target,&vertices,&count,&size)) { hand_fade_reset(player,hand); return; }
+    if(f->table!=table || f->count!=count || f->generation!=models[player].generation) {
+        hand_fade_reset(player,hand);          /* another model: its first pose comes as it is */
+        f->table=table;f->count=count;f->generation=models[player].generation;
+    }
+    if(request!=f->request) {            /* another pose asked for: from the hand as it is now */
+        f->request=request;
+        f->fading=f->placed;
+        if(f->fading)memcpy(f->from,f->now,sizeof f->from);
+    }
+    int moved=0,fading=f->fading && !off && age+1<length && (memory || (memory=psx_mod_alloc_guest_memory(4*FADE_LIST,16)));
+    uint32_t list=memory+(player*2+hand)*FADE_LIST;
+    if(fading && f->target!=target)for(unsigned i=0;i<size;i+=4)psx_mod_write_word(list+i,psx_mod_read_word(target+i));
+    for(unsigned i=0;i<count;i++)for(unsigned k=0;k<3;k++) {
+        int v=(int16_t)psx_mod_read_half(vertices+8*i+2*k);
+        if(fading) {
+            int a=f->from[i][k],d=(v-a)*(int)(age+1);
+            v=a+(d>=0?d+(int)length/2:d-(int)length/2)/(int)length;
+            psx_mod_write_half(list+(vertices-target)+8*i+2*k,(uint16_t)v);
+        }
+        if(f->placed && abs(v-f->now[i][k])>moved)moved=abs(v-f->now[i][k]);
+        f->now[i][k]=(int16_t)v;
+    }
+    if(fading)psx_mod_write_word(slot,list);
+    else f->fading=0;
+    if(trace)fprintf(stderr,"DR hand: P%u hand %u entry %u request %u frame %u of %u %s moved %d\n",player+1,hand,entry,
+                     request,age+1,length,fading?"fading":f->placed?"placed":"first",moved);
+    f->target=target;f->placed=1;
+}
 void __wrap_func_80034844(CPUState *cpu) {
     uint32_t actor=cpu->gpr[6],slot=cpu->gpr[4];
-    int wings=0;
-    if(actor==0x800a9228 || actor==0x800a9228+0x188c) {
-        unsigned player=actor!=0x800a9228;
+    int wings=0,fade=-1;
+    unsigned fade_player=0,fade_entry=0;
+    if(actor==TEKKEN3_ACTOR0 || actor==TEKKEN3_ACTOR1) {
+        unsigned player=actor!=TEKKEN3_ACTOR0;
         uint32_t model=psx_mod_read_word(0x8009bd28+player*4);
         /* The Embu's active model (0x800ADEC8 + 4 * side; 0x8009BD28 is 0 in state 6) for its
          * natives on their TTT1 models (F32 E5). */
-        if(e5_on() && psx_mod_read_word(0x800ae204)==6 && embu_native_drawn(player))
+        if(e5_on() && tekken3_screen()==TEKKEN3_SCREEN_EMBU && embu_native_drawn(player))
             model=psx_mod_read_word(0x800adec8+player*4);
         int hand=slot==model+24+56*13+48?0:slot==model+24+56*17+48?1:-1;
         int guest=psx_mod_read_half(actor+0x1c)>=FACE_TABLE_MODELS;
@@ -1947,36 +2192,152 @@ void __wrap_func_80034844(CPUState *cpu) {
                         psx_mod_read_half(actor+0x18),r,line);
             }
         }
-        /* A cinematic's hand steps (src/tekken3_cine.c, "hand"), on a hand with poses. */
-        int step=hand>=0?tekken3_cine_hand(player,(unsigned)hand):-1;
+        /* A cinematic's hand steps (src/tekken3_cine.c, "hand"), on a hand with poses; else a DR
+         * character's own, move by move (src/tekken3_dr_hands.c, <prefix>-hands.bin). */
+        int step=hand>=0?tekken3_cine_hand(player,(unsigned)hand):-1,indexed=0,table_long=0;
+        /* Jin on his DR moves with his DR body: his model has DR's hand poses too. */
+        if(step<0 && hand>=0 && (guest || tekken3_jin_body_player(player))) {
+            step=tekken3_dr_hand(player,(unsigned)hand);
+            indexed=step>=0 && tekken3_dr_hand_indexed(player);   /* the model's pose itself, 0..16 */
+        }
         uint32_t table=psx_mod_read_word(slot+4);
-        if(step>=0 && table)cpu->gpr[5]=hand_pose(table,step);
+        if(indexed && tekken3_dr_hand_long(player)) {
+            /* A long table: the index as it is, when the model has that entry (else the native gauge). */
+            table_long=table && (unsigned)step<hand_table_length(player,table);
+            if(!table_long)step=-1;
+        }
+        /* The PS1 converter keeps four hand levels (tools/ttt1/model/convert.py hand_steps: 0 open,
+         * 3 the fist = pose 16, then pose 0 again): a pose index 0..16 past 3 drew the open hand
+         * (Jin's DR guard, 2026-11-07; a DR stance claw since the 1.4.1 merge). Such a
+         * table (its entry 4 is entry 0) takes the level nearest the pose. */
+        else if(indexed && table && step>3 && psx_mod_read_word(table+16)==psx_mod_read_word(table))
+            step=(step*3+8)/16;
+        if(step>=0 && table)cpu->gpr[5]=indexed?(unsigned)step:hand_pose(table,step);
+        if(table_long)fade=hand,fade_player=player,fade_entry=(unsigned)step;
+        else if(hand>=0)hand_fade_reset(player,(unsigned)hand);
         /* once a frame for each guest and for Devil Jin: the engine updates the hands every frame,
          * and this leaf is not resumed from a continuation as the part update (0x80034970) is */
         wings=hand==1 && (guest || tekken3_devil_jin_player(player)) &&
-              !psx_mod_read_word(0x80095494) && !psx_mod_read_word(0x80095468);
+              !psx_mod_read_word(TEKKEN3_PAUSED) && !psx_mod_read_word(TEKKEN3_FIGHT_FREEZE);
     }
     __real_func_80034844(cpu);
-    if(wings)wings_step(actor,actor!=0x800a9228);
+    if(fade>=0)hand_fade(fade_player,(unsigned)fade,slot,psx_mod_read_word(slot+4),fade_entry);
+    if(wings)wings_step(actor,actor!=TEKKEN3_ACTOR0);
 }
 /* A native on its TTT1 model (F32 E4): Tekken 3's face is only open or shut (actor +0x1290,
- * 0x80034100 blinks at random and holds it shut on the moves that say so; 0x800344A4 with a pose
- * of 10 / 11 forces it), copied from the PS1 band, which the TTT1 textures replaced. Every copy
- * from those routines is dropped (the band's player from its y: +0x100 for player 2), and the
- * eyes follow the flag with the costume's own blink image (.face), as the guests'. */
-enum { EYES_CLOSED=0x1290, FACE_CODE_FIRST=0x80033d0c, FACE_CODE_END=0x80034844 };
+ * 0x80034100 blinks at random and holds it shut on the moves that say so), copied from the PS1
+ * band, which the TTT1 textures replaced. Every copy from those routines is dropped (the band's
+ * player from its y: +0x100 for player 2).
+ * B194 (GH#248): the arcade boards run one face machine for their own cast, Tekken 3's
+ * (0x80193F90, table 0x801FE370) as TTT1's (80105978): a record with flag A (a hit reaction,
+ * T3 record +0x24 bit 18) holds the costume's flag A expression (pain, open mouth), flag B
+ * (+4 & 4 without bit 30) its flag B one (eyes shut), otherwise neutral and a random blink. The
+ * PS1 kept two of these images and showed eyes shut for both flags. So a native on its TTT1
+ * model runs the guests' machine (tekken3_ttt1_face_tick) with the .face of its costume; on TTT1
+ * moves (mode 4) the combat tick drives it, the moves' expression properties included.
+ * TEKKEN3_B194_FACES=0: the eyes only, as before (bench captures). */
+enum { EYES_CLOSED=0x1290 };
+enum { FACE_CODE_FIRST=0x80033d0cu, FACE_CODE_END=0x80034844u };
+static int b194_faces(void) {
+    static int on=-1;
+    if(on<0) { const char *e=getenv("TEKKEN3_B194_FACES"); on=!(e && !strcmp(e,"0")); }
+    return on;
+}
+static int native_face_ready(unsigned player) {
+    return e4_on() && tekken3_ttt1_native_model_player(player) && !tekken3_devil_jin_player(player) &&
+           (e5_on()?tekken3_ttt1_guest_skeleton(player):original_base[player]) && models[player].face_image[0];
+}
+/* For tekken3_ttt1_combat.c: a native on its TTT1 model whose face it drives on TTT1 moves. */
+int tekken3_ttt1_native_faces(unsigned player) {return player<2 && b194_faces() && native_face_ready(player);}
+/* Tekken 3's board also shows a cry (0x801A1C74, called by its move sound routine 0x801A104C):
+ * when Paul, Law, Hwoarang or Xiaoyu shouts an attack cry (voice group 2, 0x2000 + n: the move's
+ * own cry on its first frame, or the cry drawn at an attack's start), the face takes expression
+ * 3 (Hwoarang: 5) for a time set by the cry. TTT1 dropped it (its voice routine no longer calls
+ * the face). The PS1's twin of that routine is 80040EA0, which plays those two cries through
+ * 80040C90 from 800410E8 and 800417F8; tekken3_ttt1_voices.c passes them here.
+ * On TTT1 moves (mode 4, a design choice: TTT1 itself has no cry) the attack cries are mostly
+ * in the moves' sound scripts (80041588), and 80040C90 gets the native's own cry index
+ * (native_cry): the same table gives its face and time. tekken3_ttt1_combat.c takes it.
+ * TEKKEN3_B194_CRIES=0: no cry. */
+enum { CRY_MOVE_RETURN=0x800410f0, CRY_DRAWN_RETURN=0x80041800, CRY_SCRIPT_RETURN=0x80041590 };
+static const struct { uint8_t character, expression, frames[9]; } face_cries[] = {
+    {0, 3, {35, 90, 20, 40, 15, 120, 50, 60, 0}},          /* Paul */
+    {1, 3, {15, 40, 15, 15, 15, 70, 50, 60, 0}},           /* Law */
+    {6, 5, {20, 20, 20, 20, 20, 20, 30, 40, 80}},          /* Hwoarang */
+    {7, 3, {20, 20, 50, 20, 15, 15, 50, 45, 0}},           /* Xiaoyu */
+};
+static int face_cry[2]={-1,-1};
+static unsigned face_cry_frames[2];
+void tekken3_ttt1_native_face_cry(unsigned player,unsigned character,unsigned command,uint32_t return_address) {
+    static int on=-1;
+    if(on<0) { const char *e=getenv("TEKKEN3_B194_CRIES"); on=!(e && !strcmp(e,"0")); }
+    int ttt1_moves=player<2 && tekken3_ttt1_player_motion_mode(player)==4;
+    if(!on || player>1 || command>>12!=2 || !tekken3_ttt1_native_faces(player) ||
+       (return_address!=CRY_MOVE_RETURN && return_address!=CRY_DRAWN_RETURN &&
+        !(ttt1_moves && return_address==CRY_SCRIPT_RETURN)))return;
+    unsigned n=command&0xfff;
+    for(unsigned i=0;i<sizeof face_cries/sizeof *face_cries;i++)
+        if(face_cries[i].character==character && n<9 && face_cries[i].frames[n]) {
+            face_cry[player]=face_cries[i].expression;face_cry_frames[player]=face_cries[i].frames[n];
+            if(getenv("TEKKEN3_F32_HAND_PROBE"))
+                fprintf(stderr,"B194 face: P%u cry %04X -> expression %u for %u frames\n",player+1,command,
+                        face_cries[i].expression,face_cries[i].frames[n]);
+        }
+}
+/* For tekken3_ttt1_combat.c on TTT1 moves: the cry kept since the last tick, -1 if none. */
+int tekken3_ttt1_native_face_cry_take(unsigned player,unsigned *frames) {
+    if(player>1 || face_cry[player]<0)return -1;
+    int e=face_cry[player];face_cry[player]=-1;*frames=face_cry_frames[player];
+    return e;
+}
 static void native_face_tick(unsigned player) {
     GuestModel *m=&models[player];
-    if(!e4_on() || !tekken3_ttt1_native_model_player(player) || tekken3_devil_jin_player(player) ||
-       !(e5_on()?tekken3_ttt1_guest_skeleton(player):original_base[player]) || !m->face_image[0])return;
-    int closed=psx_mod_read_byte(0x800a9228+player*0x188c+EYES_CLOSED)!=0;
+    if(!native_face_ready(player))return;
+    const uint32_t actor=tekken3_actor(player);
     static int probe=-1,was[2]={-1,-1};
     if(probe<0)probe=getenv("TEKKEN3_F32_HAND_PROBE")!=NULL;
-    if(probe && was[player]!=closed)fprintf(stderr,"F32 face: P%u %s\n",player+1,closed?"shut":"open");
-    was[player]=closed;
-    face_state[player].expression=closed && m->face_blink<=m->face_count?m->face_blink:0;
-    face_state[player].timer=0;
-    tekken3_ttt1_face_tick(player,0,-1,0,0);
+    if(!b194_faces()) {
+        int closed=psx_mod_read_byte(actor+EYES_CLOSED)!=0;
+        if(probe && was[player]!=closed)fprintf(stderr,"F32 face: P%u %s\n",player+1,closed?"shut":"open");
+        was[player]=closed;
+        face_state[player].expression=closed && m->face_blink<=m->face_count?m->face_blink:0;
+        face_state[player].timer=0;
+        tekken3_ttt1_face_tick(player,0,-1,0,0);
+        return;
+    }
+    if(tekken3_ttt1_player_motion_mode(player)==4)return;     /* tekken3_ttt1_combat.c */
+    /* The game advanced if the record or its frame changed (not in a pause); a cinematic holds
+     * its record's frame and advances its own. */
+    static uint32_t last_record[2];
+    static unsigned last_frame[2];
+    static int last_cine[2]={-1,-1};
+    uint32_t record=psx_mod_read_word(actor+0x54);
+    unsigned frame=psx_mod_read_half(actor+0x58);
+    int advanced=record!=last_record[player] || frame!=last_frame[player];
+    int cine=tekken3_cine_engine_frame();
+    if(cine>=0 && cine!=last_cine[player])advanced=1;
+    last_record[player]=record;last_frame[player]=frame;last_cine[player]=cine;
+    unsigned flag=0;
+    if(advanced && record>=0x80000000u && record<0x80200000u) {
+        uint32_t bits=psx_mod_read_word(record+0x24);
+        flag=bits&0x40000?1:(psx_mod_read_word(record+4)&4) && !(bits&0x40000000)?2:0;
+    }
+    int cry=advanced?face_cry[player]:-1;
+    if(advanced)face_cry[player]=-1;
+    tekken3_ttt1_face_tick(player,advanced,cry,cry>=0?face_cry_frames[player]:0,flag);
+    if(probe && was[player]!=(int)face_state[player].expression)
+        fprintf(stderr,"B194 face: P%u expression %u\n",player+1,face_state[player].expression);
+    was[player]=(int)face_state[player].expression;
+}
+/* TEKKEN3_F32_HAND_PROBE: a native's face on TTT1 moves, logged as native_face_tick does
+ * (tekken3_ttt1_combat.c calls it after its face tick). */
+void tekken3_ttt1_native_face_probe(unsigned player) {
+    static int probe=-1,was[2]={-1,-1};
+    if(probe<0)probe=getenv("TEKKEN3_F32_HAND_PROBE")!=NULL;
+    if(!probe || player>1)return;
+    if(was[player]!=(int)face_state[player].expression)
+        fprintf(stderr,"B194 face: P%u expression %u (TTT1 moves)\n",player+1,face_state[player].expression);
+    was[player]=(int)face_state[player].expression;
 }
 extern void __real_func_800293BC(CPUState *cpu);
 void __wrap_func_800293BC(CPUState *cpu) {
@@ -1988,9 +2349,10 @@ void __wrap_func_800293BC(CPUState *cpu) {
     if((cpu->pc==0 || cpu->pc==0x800293bc) &&
        (cpu->gpr[31]==0x80034478 || cpu->gpr[31]==0x800342dc)) {
         uint32_t actor=cpu->gpr[16];
-        if((actor==0x800a9228 || actor==0x800a9228+0x188c) &&
+        if((actor==TEKKEN3_ACTOR0 || actor==TEKKEN3_ACTOR1) &&
            (psx_mod_read_half(actor+0x1c)>=FACE_TABLE_MODELS ||
-            tekken3_ttt1_native_model_player(actor!=0x800a9228))) {
+            tekken3_ttt1_native_model_player(actor!=TEKKEN3_ACTOR0) || tekken3_jin_body_player(actor!=TEKKEN3_ACTOR0))) {
+            /* Jin's DR body too: the copy put T3 Jin's face images over its texture page. */
             cpu->gpr[2]=0;cpu->pc=cpu->gpr[31];return;
         }
     }
@@ -2030,7 +2392,8 @@ static uint32_t swing_block(unsigned player,unsigned bone) {
  * the x axis of bone +14 through (0, +18, +20) in its frame (Michelle's braids, Ganryu's apron...);
  * (3) no sideways pull, where T3 adds +10 / 16 on x and z, but on King's stage the wind's (B126,
  * tekken3_ttt_stage_wind). The solver writes the bone's local rotation; the engine (0x8003B418) composes it. */
-enum { ACC_LENGTH=4,ACC_SMOOTH=1,ACC_PULL=2,ACC_DAMP=3,ACC_GRAVITY=5,ACC_MODE=6,ACC_BONE=7,ACC_Y=9,ACC_Z=10,ACC_RADIUS=11 };
+enum { ACC_LENGTH=4,ACC_SMOOTH=1,ACC_PULL=2,ACC_DAMP=3,ACC_GRAVITY=5,ACC_MODE=6,ACC_BONE=7,ACC_Y=9,ACC_Z=10,ACC_RADIUS=11,
+       ACC_AIMED=3,ACC_AIM_DISTANCE=9 };
 static int32_t accessory_tip[2][4][3];
 static void read_matrix(uint32_t a,int32_t *m) { for(unsigned k=0;k<9;k++)m[k]=(int16_t)psx_mod_read_half(a+k*2); }
 static void read_vector(uint32_t a,int64_t *v) { for(unsigned k=0;k<3;k++)v[k]=(int32_t)psx_mod_read_word(a+k*4); }
@@ -2046,7 +2409,7 @@ static void apply(const int32_t *m,const int64_t *v,int64_t *o) {
 static void rotation(int32_t x,int32_t y,int32_t z,int32_t *out) {     /* 0x8003A338 */
     int32_t s[3],c[3],angle[3]={x,y,z};
     for(unsigned i=0;i<3;i++) {
-        uint32_t table=0x8001e8c4+(((uint32_t)angle[i]>>3)&0x1ffe);
+        uint32_t table=TEKKEN3_SIN_TABLE+(((uint32_t)angle[i]>>3)&0x1ffe);
         s[i]=(int16_t)psx_mod_read_half(table);c[i]=(int16_t)psx_mod_read_half(table+0x800);
     }
     int32_t a=mul12(c[0],c[2]),b=mul12(c[0],s[2]),d=mul12(s[0],c[2]),e=mul12(s[0],s[2]);
@@ -2069,10 +2432,33 @@ static void bound_direction(uint32_t actor,const int16_t *k,const int64_t *joint
     *yaw=angle4096(-(double)p[2],(double)p[0]);
     *pitch=angle4096((double)p[1],sqrt((double)p[0]*p[0]+(double)p[2]*p[2]));
 }
+/* Mode 3 (the .acc's, tools/ttt1/accessories.py AIMED): the arcade aims one bone by hand, the front
+ * panel of Anna's LP and LK dresses (0x80163B68 for model slots 0x24 / 0x25 and its second bone,
+ * accessory_target_dir_compute 0x8016470C). After the spring, the bone points at the point +18 units
+ * from the joint of bone +14 towards the joint of bone +16, seen from its own joint in the rest frame
+ * (nothing changes when those joints are closer than +18 units); then its yaw is at least 0x1000 and
+ * its pitch is turned back by 0x4000 when that point is behind. TEKKEN3_B195=0: the spring alone, as before. */
+static int aim_off(void) {
+    static int off=-1;
+    if(off<0){const char *e=getenv("TEKKEN3_B195");off=e && !strcmp(e,"0");}
+    return off;
+}
+static void aim_between(uint32_t actor,uint32_t record,const int16_t *k,const int32_t *inverse,int64_t *v) {
+    int64_t from[3],to[3],own[3],d[3],p[3];
+    read_vector(actor+0x8f4+k[ACC_BONE]*68+0x14,from);read_vector(actor+0x8f4+k[ACC_BONE+1]*68+0x14,to);
+    read_vector(record+0x14,own);
+    for(unsigned n=0;n<3;n++)d[n]=to[n]-from[n];
+    int32_t square=(int32_t)(uint32_t)(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+    if(square<=(int32_t)k[ACC_AIM_DISTANCE]*k[ACC_AIM_DISTANCE]-1)return;     /* 0x18FFF for 0x140 */
+    int64_t length=(int64_t)sqrt((double)square);
+    if(!length)length=1;
+    for(unsigned n=0;n<3;n++)p[n]=d[n]*k[ACC_AIM_DISTANCE]/length+from[n]-own[n];
+    apply(inverse,p,v);
+}
 static void solve_accessory(uint32_t actor,unsigned player,unsigned bone,const int16_t *k) {
     const unsigned i=bone-18;
-    const uint32_t out=actor+0xf74+bone*32,record=actor+0x8f4+bone*68,parent=psx_mod_read_word(record+0x40);
-    if(psx_mod_read_word(0x80095494) || psx_mod_read_word(0x80095468))return;     /* paused: as T3 */
+    const uint32_t out=actor+0xf74+bone*32,record=actor+TEKKEN3_ACTOR_BONES+bone*TEKKEN3_BONE_SIZE,parent=psx_mod_read_word(record+0x40);
+    if(psx_mod_read_word(TEKKEN3_PAUSED) || psx_mod_read_word(TEKKEN3_FIGHT_FREEZE))return;     /* paused: as T3 */
     int32_t rest[9],world_parent[9],world_rest[9],inverse[9],world[9],turn[9],local[9];
     rotation((int16_t)psx_mod_read_half(actor+0x129e + i*8),(int16_t)psx_mod_read_half(actor+0x12a0+i*8),
              (int16_t)psx_mod_read_half(actor+0x12a2+i*8),rest);
@@ -2130,6 +2516,8 @@ static void solve_accessory(uint32_t actor,unsigned player,unsigned bone,const i
             for(unsigned n=0;n<3;n++)v[n]=e[n]*radius/distance+q[n];
         }
     }
+    const int aimed=k[ACC_MODE]==ACC_AIMED && k[ACC_BONE]<18 && k[ACC_BONE+1]<18;
+    if(aimed && !aim_off())aim_between(actor,record,k,inverse,v);
     int32_t yaw=angle4096(-(double)v[2],(double)v[0]);
     int32_t pitch=angle4096((double)v[1],sqrt((double)v[0]*v[0]+(double)v[2]*v[2]));
     const signed char *w=models[player].bound[i];
@@ -2138,7 +2526,12 @@ static void solve_accessory(uint32_t actor,unsigned player,unsigned bone,const i
         bound_direction(actor,k,joint,inverse,&bound_yaw,&bound_pitch);
         if(w[1]*yaw+w[0]*pitch > w[1]*bound_yaw+w[0]*bound_pitch){yaw=bound_yaw;pitch=bound_pitch;}
     }
-    rotation(0,yaw<<4,pitch<<4,turn);
+    yaw<<=4;pitch<<=4;
+    if(aimed && !aim_off()) {                                     /* 0x80163B68, Anna's panel */
+        if(v[0]<0)pitch-=0x4000;
+        if((int16_t)yaw<0x1000)yaw=0x1000;
+    }
+    rotation(0,yaw,pitch,turn);
     multiply(rest,turn,local);
     for(unsigned n=0;n<9;n++)psx_mod_write_half(out+n*2,(uint16_t)local[n]);
 }
@@ -2155,13 +2548,13 @@ void __wrap_func_80037CBC(CPUState *cpu) {
                 tekken3_ttt1_guest_skeleton(p)) {
             const uint32_t skeleton=tekken3_ttt1_guest_skeleton(p);
             unsigned row=psx_mod_read_byte(0x8001a05c+bone);
-            /* Diagnostic ponctuel : le solveur d'accessoires natif est-il bien
-             * detourne pour cet invite, et sur quels os ? */
+            /* One-off diagnostic: is the native accessory solver really
+             * redirected for this guest, and on which bones? */
             if(getenv("TEKKEN3_GUEST_ACC")) {
                 static int said[2][32];
                 if(bone<32 && !said[p][bone]) { said[p][bone]=1;
                     uint32_t r=skeleton+24+row*56;
-                    fprintf(stderr,"%s model: accessoire P%u os %u -> ligne %u ; "
+                    fprintf(stderr,"%s model: accessory P%u bone %u -> row %u; "
                             "angles %08X %08X %08X\n",name_for(p),p+1,bone,row,
                             psx_mod_read_word(r+28),psx_mod_read_word(r+32),psx_mod_read_word(r+36)); }
             }
@@ -2190,7 +2583,7 @@ void __wrap_func_80037CBC(CPUState *cpu) {
 }
 static void rebuild_packets(uint32_t base,unsigned player) {
     plan_moves(player);
-    const uint32_t actor=0x800a9228+player*0x188c;
+    const uint32_t actor=tekken3_actor(player);
     /* The arena's two halves in turn: a rebuild while the game is drawing
      * (the Embu changes guests mid-scene) must not rewrite packets that the
      * frame being drawn still links. A guest takes about 70 KB. */
@@ -2205,57 +2598,57 @@ static void rebuild_packets(uint32_t base,unsigned player) {
                   psx_mod_read_word(pt),psx_mod_read_word(pt+8),psx_mod_read_word(pt+12),
                   psx_mod_read_word(pt+4));
         } } }
-    /* CABLAGE NATUREL, sous TEKKEN3_GUEST_WIRE=1.
+    /* NATURAL WIRING, under TEKKEN3_GUEST_WIRE=1.
      *
-     * Les tables natives (0x8001a05c partie->ligne, 0x8001a074 partie->os, lues
-     * dans SLUS_004.02) donnent a chaque partie SA ligne :
-     *   partie  0  1  2  3  4 ... 18 19 20 21 22 23
-     *   ligne   0  1  3  5  6 ... 21 22 23 24 25 26
-     * Le jeu natif ne cable un emplacement que si le DONNEUR y a de la
-     * geometrie. Jin est vide aux lignes 21, 24, 25 et 26, donc les parties 18,
-     * 21, 22 et 23 restent debranchees -- alors que Kazuya, lui, y a 71, 4, 50
-     * et 9 primitives. On rebranche chaque partie sur SA propre ligne ; ce n'est
-     * pas une greffe arbitraire mais le retablissement de l'appariement prevu.
+     * The native tables (0x8001a05c part->row, 0x8001a074 part->bone, read
+     * in SLUS_004.02) give each part ITS row:
+     *   part    0  1  2  3  4 ... 18 19 20 21 22 23
+     *   row     0  1  3  5  6 ... 21 22 23 24 25 26
+     * The native game only wires a slot if the DONOR has geometry there.
+     * Jin is empty at rows 21, 24, 25 and 26, so parts 18, 21, 22 and 23
+     * stay unplugged -- whereas Kazuya has 71, 4, 50 and 9 primitives
+     * there. Each part is plugged back onto ITS own row; this is not an
+     * arbitrary graft but the intended pairing restored.
      *
-     * Et ce n'est pas qu'une question de geometrie manquante : un emplacement
-     * rempli mais SANS paquets est dessine par le moteur a travers les pointeurs
-     * perimes du donneur -- ce que le commentaire de TEKKEN3_GUEST_TRIM_TAIL
-     * supposait sans l'avoir verifie.
+     * And it is not only a matter of missing geometry: a slot that is filled
+     * but has NO packets is drawn by the engine through the donor's stale
+     * pointers -- which the comment of TEKKEN3_GUEST_TRIM_TAIL assumed
+     * without having checked it.
      *
-     * [V] MAIS le cablage ne supprime PAS les artefacts : mesure a 297 puis 362
-     * primitives trop etendues, et l'utilisateur les retrouve en parcourant
-     * toutes les trames. Il ajoute de la geometrie (+5000 octets de paquets) et
-     * ne casse rien, mais il reste OPT-IN tant qu'on ne sait pas s'il apporte
-     * quelque chose. */
+     * [V] BUT the wiring does NOT remove the artefacts: measured at 297 then
+     * 362 over-stretched primitives, and they show up again when stepping
+     * through every frame. It adds geometry (+5000 bytes of packets) and
+     * breaks nothing, but it stays OPT-IN until it is known whether it brings
+     * anything. */
     if(getenv("TEKKEN3_GUEST_WIRE")) {
         unsigned wired=0;
         for(unsigned i=1;i<24;i++) {
             uint32_t part=actor+0x4f0+i*40;
-            if(psx_mod_read_word(part)) continue;            /* deja active */
+            if(psx_mod_read_word(part)) continue;            /* already active */
             unsigned row=psx_mod_read_byte(0x8001a05c+i);
             unsigned bone=psx_mod_read_byte(0x8001a074+i);
-            /* Le bundle vaut base+16+slot*56 ; les donnees de l'emplacement,
-             * elles, sont ecrites a base+24+slot*56 (decalage de 8). Le maillage
-             * que make_packets lit est donc a bundle+16 = base+24+slot*56+8,
-             * soit le MOT 2 de l'emplacement copie. */
+            /* The bundle is base+16+slot*56; the slot's data, however, are
+             * written at base+24+slot*56 (an offset of 8). The mesh that
+             * make_packets reads is therefore at bundle+16 = base+24+slot*56+8,
+             * i.e. WORD 2 of the copied slot. */
             uint32_t rowaddr=base+16+row*56;
-            if(!psx_mod_read_word(base+24+row*56+8)) continue;  /* emplacement vide */
-            /* La partie est DESACTIVEE (mot 0 nul) parce que Jin n'a rien a
-             * cette ligne, mais le maillage de l'invite y est. On l'arme. */
+            if(!psx_mod_read_word(base+24+row*56+8)) continue;  /* empty slot */
+            /* The part is DISABLED (word 0 null) because Jin has nothing at
+             * this row, but the guest's mesh is there. Arm it. */
             psx_mod_write_word(part,2);
-            psx_mod_write_word(part+4,actor+0x8f4+bone*68);
+            psx_mod_write_word(part+4,actor+TEKKEN3_ACTOR_BONES+bone*TEKKEN3_BONE_SIZE);
             psx_mod_write_word(part+8,rowaddr);
             psx_mod_write_word(part+12,0);
             wired++;
             static int said[24];
             if(!said[i]){said[i]=1;
-                fprintf(stderr,"%s model: CABLAGE partie %u -> ligne %u "
-                    "(os %u)\n",name_for(player),i,row,bone);}
+                fprintf(stderr,"%s model: WIRING part %u -> row %u "
+                    "(bone %u)\n",name_for(player),i,row,bone);}
         }
         (void)wired;
     }
-    /* Seconds maillages : la ligne 2 (haut du corps) et la ligne 4 (bassin),
-     * comme la ligne 20 pour la tete, se dessinent avec leur partie. */
+    /* Second meshes: row 2 (upper body) and row 4 (pelvis), like row 20
+     * for the head, are drawn with their part. */
     static const unsigned second[3][2]={{1,2},{2,4},{17,20}};
     for(unsigned k=0;k<3;k++) {
         uint32_t part=actor+0x4f0+second[k][0]*40;
@@ -2263,10 +2656,10 @@ static void rebuild_packets(uint32_t base,unsigned player) {
         psx_mod_write_word(part+12,(psx_mod_read_word(r+40) && psx_mod_read_word(r+4))?
                            base+16+second[k][1]*56:0);
     }
-    /* Os d'accessoires 18..23 (lignes 21..26) : rattaches a la matrice de
-     * leur partie parente (mot 6), rotation de repos (mots 7..9). Le moteur
-     * ne dessine que les parties 0..21 (0x80037A5C) : les parties 22 et 23
-     * restent eteintes, leurs lignes passent en second maillage (plus bas). */
+    /* Accessory bones 18..23 (rows 21..26): attached to the matrix of
+     * their parent part (word 6), rest rotation (words 7..9). The engine
+     * only draws parts 0..21 (0x80037A5C): parts 22 and 23 stay off, their
+     * rows become second meshes (below). */
     for(unsigned i=22;i<=23;i++) psx_mod_write_word(actor+0x4f0+i*40,0);
     for(unsigned i=18;i<=21;i++) {
         unsigned row=psx_mod_read_byte(0x8001a05c+i),bone=psx_mod_read_byte(0x8001a074+i);
@@ -2274,18 +2667,18 @@ static void rebuild_packets(uint32_t base,unsigned player) {
         if(!psx_mod_read_word(r+40) || !psx_mod_read_word(r+4)) { psx_mod_write_word(part,0); continue; }
         unsigned pp=psx_mod_read_word(r+24)&0xff;
         psx_mod_write_word(part,2);
-        psx_mod_write_word(part+4,actor+0x8f4+bone*68);
+        psx_mod_write_word(part+4,actor+TEKKEN3_ACTOR_BONES+bone*TEKKEN3_BONE_SIZE);
         psx_mod_write_word(part+8,base+16+row*56);
         psx_mod_write_word(part+12,0);
-        psx_mod_write_word(actor+0x8f4+bone*68+64,psx_mod_read_word(actor+0x4f0+pp*40+4));
+        psx_mod_write_word(actor+TEKKEN3_ACTOR_BONES+bone*TEKKEN3_BONE_SIZE+64,psx_mod_read_word(actor+0x4f0+pp*40+4));
         accessory_rotation(actor+0xf74+bone*32,r);
     }
-    /* Lignes 25 et 26 : au-dela des parties 0..21 que le moteur dessine
-     * (0x80037A5C). Le convertisseur y range des pieces a os rigide integre
-     * aux sommets ; elles se dessinent en second maillage de leur partie
-     * parente (mot 6), juste apres elle. Apres la boucle des accessoires,
-     * qui remet leur second maillage a zero : la partie parente peut etre
-     * un accessoire (cape d'Armor King : 24 -> 25 -> 26). */
+    /* Rows 25 and 26: beyond the parts 0..21 the engine draws
+     * (0x80037A5C). The converter puts there pieces whose rigid bone is
+     * baked into the vertices; they are drawn as the second mesh of their
+     * parent part (word 6), right after it. After the accessory loop, which
+     * resets their second mesh to zero: the parent part can itself be an
+     * accessory (Armor King's cape: 24 -> 25 -> 26). */
     for(unsigned row=25;row<=26;row++) {
         uint32_t r=base+24+row*56;
         if(!psx_mod_read_word(r+40) || !psx_mod_read_word(r+4)) continue;
@@ -2295,14 +2688,13 @@ static void rebuild_packets(uint32_t base,unsigned player) {
     }
     for(unsigned i=1;i<24;i++) {
         uint32_t part=actor+0x4f0+i*40;
-        /* La position de l'os se copie POUR TOUTE partie, desactivee ou non.
-         * Une partie sans primitive est desactivee (mot 0 a zero) des la
-         * premiere trame, et ce `continue` la faisait ensuite sauter en entier
-         * -- copie de position comprise. Or l'os reste un repere pour les
-         * parties qui s'y rattachent, ce que le commentaire plus bas dit deja :
-         * un os laisse a zero etire les maillages enfants. Chez Kazuya la
-         * partie 1 est desactivee a chaque execution, donc l'os 1 n'etait
-         * positionne qu'une seule fois. */
+        /* The bone's position is copied FOR EVERY part, disabled or not.
+         * A part without primitives is disabled (word 0 zero) from the first
+         * frame, and this `continue` then skipped it entirely -- position
+         * copy included. Yet the bone remains a frame of reference for the
+         * parts attached to it, as the comment further down already says:
+         * a bone left at zero stretches the child meshes. On Kazuya part 1
+         * is disabled on every run, so bone 1 was positioned only once. */
         {
             unsigned brow=psx_mod_read_byte(0x8001a05c+i);
             unsigned bbone=psx_mod_read_byte(0x8001a074+i);
@@ -2341,26 +2733,26 @@ static void rebuild_packets(uint32_t base,unsigned player) {
          * native donor, or the next part's block - puts the display list into
          * the middle of somebody else's packets. Jun never has an empty part;
          * Kazuya's part 1 is empty. */
-        /* La position de l'os est copiee AVANT toute desactivation : les os
-         * servent de reperes aux autres parties, et un os laisse a zero etire
-         * les maillages qui s'y rattachent. */
+        /* The bone's position is copied BEFORE any disabling: the bones are
+         * frames of reference for the other parts, and a bone left at zero
+         * stretches the meshes attached to it. */
         unsigned row=psx_mod_read_byte(0x8001a05c+i),bone=psx_mod_read_byte(0x8001a074+i);
         uint32_t pos=actor+0xf88+bone*32;
         psx_mod_write_word(pos,psx_mod_read_word(base+24+row*56+12));
         psx_mod_write_word(pos+4,psx_mod_read_word(base+24+row*56+16));
         psx_mod_write_word(pos+8,psx_mod_read_word(base+24+row*56+20));
-        /* Bissection : TEKKEN3_GUEST_DISABLE_PARTS=2,6,20 desactive ces parties
-         * au moment de la construction, sans toucher au modele. Retirer des
-         * lignes a l'export casse la traversee du moteur (les mots 12 et 13
-         * portent les pointeurs de fin de bloc), donc c'est ici qu'il faut
-         * isoler une partie, pas dans prepare_kazuya_import.py. */
-        if(!disabled_part(i)) { /* rien */ } else produced=0;
-        /* Une piece desactivee n'est plus parcourue du tout par le moteur, donc
-         * son bloc de sommets n'est jamais transforme. Les pieces voisines qui
-         * s'appuient dessus lisent alors une case vierge -- (0,0) -- ou celle
-         * du voisin. Sous TEKKEN3_GUEST_KEEP_EMPTY on garde la piece armee et
-         * on lui reserve un bloc a elle, delie de la liste d'affichage (octet
-         * de tete du lien a zero) : rien ne se dessine, mais le moteur passe. */
+        /* Bisection: TEKKEN3_GUEST_DISABLE_PARTS=2,6,20 disables those parts
+         * at build time, without touching the model. Removing rows at export
+         * breaks the engine's walk (words 12 and 13 hold the end-of-block
+         * pointers), so this is where a part has to be isolated, not in
+         * prepare_kazuya_import.py. */
+        if(!disabled_part(i)) { /* nothing */ } else produced=0;
+        /* A disabled piece is no longer walked by the engine at all, so its
+         * vertex block is never transformed. The neighbouring pieces that
+         * rely on it then read a blank cell -- (0,0) -- or the neighbour's.
+         * Under TEKKEN3_GUEST_KEEP_EMPTY the piece stays armed and gets a
+         * block of its own, unlinked from the display list (the link's head
+         * byte at zero): nothing is drawn, but the engine gets through. */
         if(!produced && !getenv("TEKKEN3_GUEST_DROP_EMPTY")) {
             for(unsigned mesh=0;mesh<2;mesh++) {
                 if(!psx_mod_read_word(part+8+mesh*4)) continue;
@@ -2375,8 +2767,8 @@ static void rebuild_packets(uint32_t base,unsigned player) {
         }
         if(!produced) {
             psx_mod_write_word(part,0);
-            fprintf(stderr,"%s model: partie %u sans primitive, desactivee "
-                    "(os %u conserve)\n",name_for(player),i,bone);
+            fprintf(stderr,"%s model: part %u without primitives, disabled "
+                    "(bone %u kept)\n",name_for(player),i,bone);
         }
     }
     TRACE("T8total|player=%u|bytes=%u\n",player+1,next-start);
@@ -2416,7 +2808,7 @@ static void player_tick(unsigned player) {
     /* Early fight substates still use fighter VRAM as a loading scratchpad.
      * Wait for the native actor/stage initialization before installing donor
      * packets and textures, otherwise a later MoveImage copies them on screen. */
-    if(psx_mod_read_word(0x800ae204)!=8 || psx_mod_read_half(0x800ae224)<6)return;
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || tekken3_phase()<TEKKEN3_FIGHT_PHASE_READY)return;
     uint32_t base=psx_mod_read_word(0x8009bd28u+player*4);
     if (base<0x80100000 || base>0x801f8000 ||
         psx_mod_read_word(base)!=27 || psx_mod_read_word(base+8)!=0x4b4d4433) return;
@@ -2427,7 +2819,7 @@ static void player_tick(unsigned player) {
             original_base[player]=base;
             memcpy(original_header[player],original_header[1-player],sizeof original_header[player]);
         }
-        uint32_t packet=psx_mod_read_word(0x800a9228+player*0x188c+0x4f0+40+24);
+        uint32_t packet=tekken3_actor_word(player,0x4f0+40+24);
         if(packet && (packet<arena[player] || packet>=arena[player]+262144))rebuild_packets(base,player);
         return;
     }
@@ -2440,7 +2832,7 @@ static void player_tick(unsigned player) {
        psx_mod_read_word(0x8009bd28u+other*4)==base &&
        psx_mod_read_word(base+24)==models[other].memory+models[other].first_block &&
        models[player].costume==models[other].costume && !strcmp(models[player].prefix,models[other].prefix)) {
-        uint32_t packet=psx_mod_read_word(0x800a9228+player*0x188c+0x4f0+40+24);
+        uint32_t packet=tekken3_actor_word(player,0x4f0+40+24);
         if(original_base[player]!=base) {
             original_base[player]=base;
             memcpy(original_header[player],original_header[other],sizeof original_header[player]);
@@ -2452,7 +2844,7 @@ static void player_tick(unsigned player) {
     if(!stock_envelope(base,player))return;
     /* A Jin mirror may share one model header between both actors: replacing
      * it would redraw the plain Jin too. */
-    if(tekken3_ttt1_native_model_player(player) && !guest_player(1-player) &&
+    if((tekken3_ttt1_native_model_player(player) || tekken3_jin_body_player(player)) && !guest_player(1-player) &&
        psx_mod_read_word(0x8009bd28u+(1-player)*4)==base) {
         static int said;
         if(!said){said=1;fprintf(stderr,"%s: P%u shares its model header with the other player, left as is\n",name_for(player),player+1);}
@@ -2483,19 +2875,19 @@ static void player_tick(unsigned player) {
         }
         fprintf(stderr,"%s model: blanked native mesh slots 24..26 (experiment)\n",name_for(player));
     }
-    /* TEKKEN3_GUEST_TRIM_HEAD=1 : blanchit aussi les mots 0 et 1 des memes
-     * emplacements. La boucle ci-dessus ne touche que les mots 2, 3 et 4, et la
-     * copie des lignes de l'invite part elle aussi du mot 2 -- donc les mots 0
-     * et 1 de ces emplacements gardent les valeurs PERIMEES de Jin, que rien ne
-     * recouvre. Le mot 0 est le pointeur du flux de sommets que lit le renderer
-     * (`lw $24,0($4)` en 8010DCD0). C'est le seul endroit ou un pointeur mort
-     * survit a tout ce qu'on a essaye. */
+    /* TEKKEN3_GUEST_TRIM_HEAD=1: also blanks words 0 and 1 of the same
+     * slots. The loop above only touches words 2, 3 and 4, and the copy of
+     * the guest's rows also starts at word 2 -- so words 0 and 1 of these
+     * slots keep Jin's STALE values, which nothing overwrites. Word 0 is the
+     * pointer to the vertex stream the renderer reads (`lw $24,0($4)` at
+     * 8010DCD0). It is the only place where a dead pointer survived
+     * everything else that was tried. */
     if (getenv("TEKKEN3_GUEST_TRIM_HEAD")) {
         for (unsigned i=24;i<27;i++) {
             psx_mod_write_word(base+16+i*56,0);
             psx_mod_write_word(base+16+i*56+4,0);
         }
-        fprintf(stderr,"%s model: blanchi les mots 0 et 1 des emplacements 24..26\n",name_for(player));
+        fprintf(stderr,"%s model: blanked words 0 and 1 of slots 24..26\n",name_for(player));
     }
     rebuild_packets(base,player);
     psx_mod_write_word(control+4,base);
@@ -2538,10 +2930,9 @@ int tekken3_ttt1_guest_grafted(unsigned player) {
  * on whichever native model is active, as a fight grafts them on Jin's, and
  * the stock header goes back before the next activation. The Embu's own
  * clips drive the skeleton: no TTT1 motion. */
-extern int tekken3_guest_id(const char *key);
-extern void tekken3_guest_follow(unsigned player,unsigned id,unsigned costume);
-static const char *const t3_keys[20]={"paul","law","lei","king","yoshimitsu","nina","hwoarang","xiaoyu",
-    "eddy","jin","julia","kuma","bryan","heihachi","ogre","mokujin","gunjack","gon","anna","drb"};
+#define KEY_F(id, NAME, key, files, shown) key,
+#define KEY_N(id, NAME, key, shown) key,
+static const char *const t3_keys[20]={ TEKKEN3_T3_ROSTER_0_16(KEY_F, KEY_N) TEKKEN3_T3_ROSTER_17_19(KEY_F, KEY_N) };
 /* A Tekken 3 native's id by its key (King 3), -1 for anything else. */
 int tekken3_t3_key_id(const char *key) {
     for(unsigned i=0;key && i<20;i++)if(!strcmp(key,t3_keys[i]))return (int)i;
@@ -2628,13 +3019,13 @@ static int embu_guest_on(unsigned player){return player<2 && embu_base[player];}
  * the actor's ID: a new part sets it a frame before its model goes active,
  * while the previous guest is still grafted. */
 int tekken3_ttt1_embu_native(unsigned player) {
-    return player<2 && psx_mod_read_word(0x800ae204)==6 && embu_base[player] && !embu_is_native[player] &&
+    return player<2 && tekken3_screen()==TEKKEN3_SCREEN_EMBU && embu_base[player] && !embu_is_native[player] &&
            embu_base[player]==psx_mod_read_word(0x800adec8+player*4)?embu_native[player]:-1;
 }
 extern void __real_func_80035B28(CPUState *cpu);
 void __wrap_func_80035B28(CPUState *cpu) {
     unsigned side=2;
-    if((cpu->pc==0 || cpu->pc==0x80035b28) && psx_mod_read_word(0x800ae204)==6) {
+    if((cpu->pc==0 || cpu->pc==0x80035b28) && tekken3_screen()==TEKKEN3_SCREEN_EMBU) {
         side=psx_mod_read_byte(cpu->gpr[4]+0x1e);
         if(side<2)embu_restore(side);
     }
@@ -2656,7 +3047,7 @@ uint32_t tekken3_ttt1_guest_skeleton(unsigned player) {
        psx_mod_read_word(original_base[player]+24)==models[player].memory+models[player].first_block)
         return original_base[player];
     if(mode)return mode!=4?original_base[player]:0;
-    return psx_mod_read_word(0x800ae204)==6 && embu_base[player]==psx_mod_read_word(0x800adec8+player*4)?embu_base[player]:0;
+    return tekken3_screen()==TEKKEN3_SCREEN_EMBU && embu_base[player]==psx_mod_read_word(0x800adec8+player*4)?embu_base[player]:0;
 }
 /* Yoshimitsu's sword glow (0x8003172C: actor +0x18 == 4, or Mokujin on
  * his moves) follows the native ID, which an Embu guest keeps: none for a
@@ -2666,7 +3057,7 @@ uint32_t tekken3_ttt1_guest_skeleton(unsigned player) {
  * (TTT1 80102AF0: 0x80193A44 for Yoshimitsu's costumes, 0x80193A64 for Mokujin's), in place of
  * the PS1 ones (0x8009577C) for the call. The PS1 points turned into the TTT1 bone (basis 2:
  * y -> -z) land on Mokujin's; Yoshimitsu's own blade is shorter at the hilt. */
-enum { SWORD_GLOW_POINTS=0x8009577c, MOKUJIN_ID=15 };
+enum { SWORD_GLOW_POINTS=0x8009577c };
 static const int16_t ttt1_sword_points[2][4][3]={
     {{70,0,150},{40,0,500},{40,0,650},{-50,0,950}},      /* Yoshimitsu */
     {{90,0,130},{50,0,550},{30,0,720},{-3,0,950}}};      /* Mokujin on his moves */
@@ -2674,13 +3065,14 @@ static const int16_t ttt1_sword_points[2][4][3]={
  * 0x800313C8: model 8 green, 9 red, else orange; the costume slot, the nameplate's), so on his
  * TTT1 model Yoshimitsu took the slot's glow, not the costume's (the clash fix gives the second
  * side the other slot). The cabinet decides it from the costume: only the costumes whose slot
- * gets bit 8 of +0x1268 (set_accessory_flags, ttt-ps1 src/fin/80163554.c: slots 8, 9, 0x4F) have
+ * gets bit 8 of +0x1268 (set_accessory_flags, TTT1's code at 0x80163554: slots 8, 9, 0x4F) have
  * a glow (sword_glow_init 0x80102AF0, sword_glow_draw), coloured by the slot (8 green, 9 red,
  * 0x4F blue). LP (78, the gold armour) has none; LK (79) blue, RP (8) green, RK (9) red. Its two
  * buffers' colours (dim, bright) on the 10 quads of each of the player's two (sword_glow_prims
  * 0x8009BC88 + 8 * player; Tekken 3's buffer 0 is the bright one), on the corners Tekken 3 lit
  * (the others black). Returns 0 for a costume without a glow. TEKKEN3_B156=0 keeps the slot's. */
-enum { SWORD_GLOW_PRIMS=0x8009bc88, YOSHIMITSU_ID=4 };
+enum { SWORD_GLOW_PRIMS=0x8009bc88u };
+enum { YOSHIMITSU_ID=4 };
 static int b156_on(void) {
     static int on=-1;
     if(on<0) { const char *e=getenv("TEKKEN3_B156"); on=!e || strcmp(e,"0"); }
@@ -2707,7 +3099,6 @@ static int sword_glow_costume_colour(unsigned player,unsigned variant) {
     return 1;
 }
 extern void __real_func_8003172C(CPUState *cpu);
-extern int tekken3_cine_actor_near(uint32_t actor);        /* src/tekken3_cine_near.c */
 void __wrap_func_8003172C(CPUState *cpu) {
     /* The points of the actor that draws, written as it enters and left there: the call may
      * stop at a slice and go on later from a continuation, which reads them then. The PS1
@@ -2716,7 +3107,7 @@ void __wrap_func_8003172C(CPUState *cpu) {
     static int kept,changed;
     if(cpu->pc==0 || cpu->pc==0x8003172c) {
         int ttt1=0;
-        for(unsigned p=0;p<2;p++)if(cpu->gpr[4]==0x800a9228+p*0x188c && tekken3_ttt1_guest_skeleton(p)) {
+        for(unsigned p=0;p<2;p++)if(cpu->gpr[4]==tekken3_actor(p) && tekken3_ttt1_guest_skeleton(p)) {
             if(e4_on() && tekken3_f32_native_drawn(p) && !tekken3_cine_actor_near(cpu->gpr[4])) {
                 ttt1=1;
                 if(b156_on() && psx_mod_read_half(cpu->gpr[4]+0x18)==YOSHIMITSU_ID &&
@@ -2726,7 +3117,7 @@ void __wrap_func_8003172C(CPUState *cpu) {
             cpu->pc=cpu->gpr[31];return;
         }
         if(ttt1) {
-            const int16_t (*pt)[3]=ttt1_sword_points[psx_mod_read_half(cpu->gpr[4]+0x18)==MOKUJIN_ID];
+            const int16_t (*pt)[3]=ttt1_sword_points[psx_mod_read_half(cpu->gpr[4]+0x18)==TEKKEN3_T3_MOKUJIN];
             if(!kept) { for(unsigned i=0;i<8;i++)stock[i]=psx_mod_read_word(SWORD_GLOW_POINTS+i*4); kept=1; }
             for(unsigned i=0;i<4;i++) {
                 psx_mod_write_word(SWORD_GLOW_POINTS+i*8,(uint16_t)pt[i][0]|(uint32_t)(uint16_t)pt[i][1]<<16);
@@ -2751,19 +3142,16 @@ void __wrap_func_8003172C(CPUState *cpu) {
  * after the turn (0x800708F0 bone 6, 0x800709B4 bone 10: actor in s0, the
  * turned vector at sp + 0x10), a guest's is replaced by TTT1's, turned as
  * 0x80081FD8 does it (GTE rtv0, sf = 1). */
-extern const char *tekken3_guest_key(unsigned id);
 static int guest_fist_reach(const char *key) {
     static const struct {const char *key;int reach;} reach[]={
         {"roger",58},{"alex",58},{"tetsujin",90},{"unknown",90}};
     for(unsigned i=0;i<sizeof reach/sizeof *reach;i++)if(!strcmp(reach[i].key,key))return reach[i].reach;
     return 80;
 }
-enum { KUMA_ID=11, TRUE_OGRE_ID=20 };
 extern void __real_func_800707F4(CPUState *cpu);
-extern const char *tekken3_guest_moves_prefix_for(unsigned player);
 /* A fighter on a Dark Resurrection moveset (pack prefix <Name>-DR) charges in red, as Tekken 5's ki
- * (the user's review of 2026-11-07, J4: Jin's Power Stance lit Tekken 3's blue fists). The glow
- * (fx_type3_init, t3-ps1 decor/8006F558.c) is two textured, additive POLY_FT4 at +0x50 and +0x78,
+ * (review of 2026-11-07: Jin's Power Stance lit Tekken 3's blue fists). The glow
+ * (fx_type3_init, the game's code at 0x8006F558) is two textured, additive POLY_FT4 at +0x50 and +0x78,
  * their colour 0x80 0x80 0x80 (the texture as it is, a blue ramp of CLUTs); on entry (a0 = the
  * effect, its limb | player << 15 at +0x40) both take a red one. */
 static int dr_moveset(unsigned p) {
@@ -2789,8 +3177,8 @@ static void dr_ki_tint(uint32_t fx) {
  * red. The light the glow casts on the models (hit_light_set 0x80039F0C with 0x80025330, every other
  * frame or so) takes the red too: the colour is changed when the call goes to hit_light_set and put
  * back on the continuation. TEKKEN3_B150=0 leaves both out (the before / after captures). */
-enum { FX_ACTIVE_HEAD=0x800a0988, FX_OBJ=0xa0, FX_SPARK_LIGHT=0x80025330, HIT_LIGHT_SET=0x80039f0c,
-       DR_SPARK_MARKS=128 };
+enum { FX_ACTIVE_HEAD=0x800a0988u, FX_SPARK_LIGHT=0x80025330u, HIT_LIGHT_SET=0x80039f0cu };
+enum { FX_OBJ=0xa0, DR_SPARK_MARKS=128 };
 static uint32_t dr_spark_mark[DR_SPARK_MARKS],glow_head;
 static uint8_t spark_light[3];static int glow_dr,spark_light_held;
 static int b150_on(void) {
@@ -2826,7 +3214,7 @@ void __wrap_func_800707F4(CPUState *cpu) {
  * red; the sparks walk all 16 (type 4: counter +0x44, 16 frames; type 5: counter +0x40 / 2, 32
  * frames), and red on cyan or blue is a dark teal. A DR spark walks the 8 white ones over its life,
  * written after the step (which wrote its own CLUT in the polygon of the frame buffer being built). */
-enum { FX_CLUT_RAMP=0x800a8d00, FX_OT_BUFFER=0x800adefc };
+enum { FX_CLUT_RAMP=0x800a8d00, FX_OT_BUFFER=TEKKEN3_DRAW_BUFFER };
 static uint32_t dr_spark(CPUState *cpu,uint32_t entry) {
     if(cpu->pc!=0 && cpu->pc!=entry)return 0;
     uint32_t fx=cpu->gpr[4];
@@ -2864,8 +3252,8 @@ static void glow_follow_limb(CPUState *cpu) {
      * vector on the continuation 0x80070950. TTT1 (80157650): (300, 0, 25) on bone 19 and
      * (350, 0, 0) on bone 10, where T3 has (300, 0, -300) and (180, 0, 300). */
     if(e4_on() && (cpu->pc==0x80070950 || cpu->pc==0x800709b4) &&
-       (cpu->gpr[16]==0x800a9228 || cpu->gpr[16]==0x800aaab4) && psx_mod_read_half(cpu->gpr[16]+0x18)==TRUE_OGRE_ID &&
-       tekken3_ttt1_native_model_player(cpu->gpr[16]!=0x800a9228)) {
+       (cpu->gpr[16]==TEKKEN3_ACTOR0 || cpu->gpr[16]==TEKKEN3_ACTOR1) && psx_mod_read_half(cpu->gpr[16]+TEKKEN3_ACTOR_ID)==TEKKEN3_T3_TRUE_OGRE &&
+       tekken3_ttt1_native_model_player(cpu->gpr[16]!=TEKKEN3_ACTOR0)) {
         int bone10=cpu->pc==0x800709b4;
         const int32_t v[3]={bone10?350:300,0,bone10?0:25};
         uint32_t m=cpu->gpr[16]+0x8f4+(bone10?10:19)*68;
@@ -2879,7 +3267,7 @@ static void glow_follow_limb(CPUState *cpu) {
     }
     if(cpu->pc==0x800708f0 || cpu->pc==0x800709b4) {
         uint32_t actor=cpu->gpr[16];
-        const char *key=actor==0x800a9228 || actor==0x800aaab4?tekken3_guest_key(psx_mod_read_half(actor+0x18)):NULL;
+        const char *key=actor==TEKKEN3_ACTOR0 || actor==TEKKEN3_ACTOR1?tekken3_guest_key(psx_mod_read_half(actor+TEKKEN3_ACTOR_ID)):NULL;
         if(key) {
             uint32_t m=actor+0x8f4+(cpu->pc==0x800708f0?6:10)*68;
             int32_t reach=guest_fist_reach(key);
@@ -2888,8 +3276,8 @@ static void glow_follow_limb(CPUState *cpu) {
         }
         /* A native on its TTT1 model (F32 E4): the T3 and TTT1 tables agree (x only, bones 6 and 10
          * keep x in basis 2), but for Kuma: T3 (280, 0, 0), TTT1 (140, -/+50, 80) on bone 6 / 10. */
-        else if(e4_on() && (actor==0x800a9228 || actor==0x800aaab4) && psx_mod_read_half(actor+0x18)==KUMA_ID &&
-                tekken3_ttt1_native_model_player(actor!=0x800a9228)) {
+        else if(e4_on() && (actor==TEKKEN3_ACTOR0 || actor==TEKKEN3_ACTOR1) && psx_mod_read_half(actor+TEKKEN3_ACTOR_ID)==TEKKEN3_T3_KUMA &&
+                tekken3_ttt1_native_model_player(actor!=TEKKEN3_ACTOR0)) {
             int bone10=cpu->pc==0x800709b4;
             const int32_t v[3]={140,bone10?50:-50,80};
             uint32_t m=actor+0x8f4+(bone10?10:6)*68;
@@ -2902,10 +3290,6 @@ static void glow_follow_limb(CPUState *cpu) {
     }
     __real_func_800707F4(cpu);
 }
-extern void tekken3_cine_hooks_tick(void);
-extern void tekken3_ttt1_embu_effects(void);
-extern void tekken3_ttt1_embu_light(int embu);
-extern int tekken3_embu_guests_turn(void);
 /* A casting with a guest in it, the guests' models there: the Embus'
  * rotation has the guests' turn. */
 int tekken3_ttt1_embu_cast_active(void) {
@@ -2923,7 +3307,7 @@ static void embu_tick(void) {
     embu_parse();
     /* A cinematic draws the fight's guests themselves: only their textures
      * change. */
-    if(psx_mod_read_word(0x800ae204)==8)
+    if(tekken3_screen()==TEKKEN3_SCREEN_FIGHT)
         for(unsigned p=0;p<2;p++) {
             static const char *shown[2];
             const char *model=embu_model(p);
@@ -2939,7 +3323,7 @@ static void embu_tick(void) {
                 fprintf(stderr,"TTT1 cinematic: P%u textures of %s\n",p+1,model?model:"its guest");
             }
         }
-    if(psx_mod_read_word(0x800ae204)!=6) {
+    if(tekken3_screen()!=TEKKEN3_SCREEN_EMBU) {
         embu_base[0]=embu_base[1]=embu_seen[0]=embu_seen[1]=0;   /* the Embu's models are gone */
         embu_activated[0]=embu_activated[1]=0;
         embu_want[0]=embu_want[1]=-1;embu_is_native[0]=embu_is_native[1]=0;
@@ -2947,7 +3331,7 @@ static void embu_tick(void) {
     }
     /* Only the guests' turn of the Embus' rotation (variant 0, B104,
      * src/tekken3_cine_trigger.c): T3's variants 0, 1 and 2 (the unlocked
-     * roster, TIPS § 28) are the game's own. */
+     * roster) are the game's own. */
     /* F32 E5: a native the Embu shows (any of its variants, or the guests'
      * turn without a guest for it) on its TTT1 model, by its costume, grafted
      * the same way; not while a Devil Jin request stands (his files would be
@@ -2956,7 +3340,7 @@ static void embu_tick(void) {
     if(!guests && !e5_on())return;
     for(unsigned p=0;p<2;p++) {
         if(!embu_activated[p])continue;
-        const uint32_t actor=0x800a9228+p*0x188c;
+        const uint32_t actor=tekken3_actor(p);
         unsigned native=psx_mod_read_half(actor+0x14)>>2,variant=0;
         int id=guests && native<20?embu_cast[native]:-1;
         int own=id<0 && e5_on() && !devil_jin[p]?native_model_by_costume(native,embu_costume(actor),&variant):-1;
@@ -2991,11 +3375,12 @@ static void guest_tick(void) {
     if (!control) return;
     /* The loading screen names each player's fighter and costume: the
      * request only stands for Jin in his punch costume. */
-    if(psx_mod_read_word(0x800ae204)==11)
+    if(tekken3_screen()==TEKKEN3_SCREEN_LOADING)
         for(unsigned p=0;p<2;p++)
-            if(devil_jin[p] && (psx_mod_read_half(0x800add5c+p*2)!=JIN_ID ||
-                                (psx_mod_read_half(0x800add98+p*2)&3)!=0))
+            if(devil_jin[p] && (psx_mod_read_half(TEKKEN3_FIGHTER_IDS+p*2)!=TEKKEN3_T3_JIN ||
+                                (psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+p*2)&3)!=0))
                 tekken3_devil_jin_set(p,0);
+    jin_body_loading();
     follow_models();
     embu_tick();
     tekken3_ttt1_selector_tick();
@@ -3004,10 +3389,11 @@ static void guest_tick(void) {
      * and the selector's icons must come back all the same. */
     icon_tick();
     moved_tick();
+    semi_tick();
     attack_label_tick();      /* natives' fights too */
     tekken3_ttt1_ball_sword_tick();
     /* The Embu's natives on their TTT1 models blink too (F32 E5): no fight flag there. */
-    if(e5_on() && psx_mod_read_word(0x800ae204)==6)for(unsigned player=0;player<2;player++)native_face_tick(player);
+    if(e5_on() && tekken3_screen()==TEKKEN3_SCREEN_EMBU)for(unsigned player=0;player<2;player++)native_face_tick(player);
     if (initializing || !psx_mod_read_byte(control)) return;
     for(unsigned player=0;player<2;player++)player_tick(player);
     for(unsigned player=0;player<2;player++)movelist_tick(player);

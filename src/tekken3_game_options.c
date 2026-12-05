@@ -1,6 +1,6 @@
 /* Rows added to the Options menu's GAME OPTION page, and its scrolling.
  *
- * The page is data in the options overlay (TIPS.md section 13): a stack of
+ * The page is data in the options overlay: a stack of
  * menu levels at 0x800EAD24, 0x34 bytes each (+0 cursor, +0x14 first row's
  * y, +0x18 row spacing, +0x20 rows, +0x28 item count), the level shown in
  * the byte 0x800EC020. GAME OPTION is level 1: nine 20-byte rows from
@@ -24,13 +24,16 @@
 #include "tekken3_game_options.h"
 #include "cpu_state.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include <stdio.h>
 #include <string.h>
 
-enum { SCREEN = 0x800ae204, OPTIONS = 5, LEVEL = 0x800ec020, ENTRY = 0x800ead58,
-       DESCRIPTOR = ENTRY + 0x20, ROWS = 0x800b908c, GAME_ROWS = 9, ROW_SIZE = 20,
+enum { LEVEL = 0x800ec020u, ENTRY = 0x800ead58u,
+       DESCRIPTOR = ENTRY + 0x20, ROWS = 0x800b908cu,
+       MOVED = 0x800dc890u, PAD = 0x800adf00u };
+enum { GAME_ROWS = 9, ROW_SIZE = 20,
        GAME_ITEMS = GAME_ROWS + 1, VISIBLE = 11, MAX_ROWS = 8, MAX_LABELS = 16,
-       MOVE_SOUND = 0x546c, MOVED = 0x800dc890, PAD = 0x800adf00 };
+       MOVE_SOUND = 0x546c };
 
 static uint32_t extra[MAX_ROWS], value_byte[MAX_ROWS];
 static unsigned extras;
@@ -100,7 +103,7 @@ static int page_ours(void) {
 
 void tekken3_game_options_tick(void) {
     if (!extras || !psx_mod_game_started()) return;
-    if (psx_mod_read_word(SCREEN) != OPTIONS) { top = 0; return; }
+    if (tekken3_screen() != TEKKEN3_SCREEN_OPTIONS) { top = 0; return; }
     if (!page_ours()) return;
     /* The game's nine rows every frame (the difficulty mod edits its own
      * in the game's table), the mods' rows, EXIT last. */
@@ -128,7 +131,7 @@ static unsigned top_for(unsigned at, unsigned from) {
 
 void tekken3_game_options_cursor(CPUState *cpu) {
     if (!extras || items() <= VISIBLE || cpu->gpr[5] != MOVE_SOUND || cpu->gpr[31] != MOVED ||
-        cpu->gpr[19] != ENTRY || psx_mod_read_word(SCREEN) != OPTIONS ||
+        cpu->gpr[19] != ENTRY || tekken3_screen() != TEKKEN3_SCREEN_OPTIONS ||
         psx_mod_read_word(DESCRIPTOR) != window)
         return;
     unsigned pad = psx_mod_read_half(PAD) | psx_mod_read_half(PAD + 2);
@@ -156,7 +159,7 @@ static void arrow(Prims *p, int y, int dir) {
 }
 
 int tekken3_game_options_scrolls(void) {
-    return extras && items() > VISIBLE && psx_mod_read_word(SCREEN) == OPTIONS &&
+    return extras && items() > VISIBLE && tekken3_screen() == TEKKEN3_SCREEN_OPTIONS &&
            psx_mod_read_byte(LEVEL) == 1 && psx_mod_read_word(DESCRIPTOR) == window;
 }
 
@@ -167,7 +170,7 @@ uint32_t tekken3_game_options_arrows(uint32_t base, uint32_t bytes, uint32_t lin
     int sway = frame % 60 < 30;                                    /* a line out and back once a second */
     Prims p = { base + 4, base + bytes, 0 };
     /* A row's text is lines 1..14 of its row; the screen shows lines 20..467.
-     * The tips 15 lines over the first row, 12 under the last one's text:
+     * The arrow tips sit 15 lines over the first row, 12 under the last one's text:
      * clear of the mode box above and of the screen's edge below. */
     if (above) arrow(&p, first - 14 - sway, -1);
     if (below) arrow(&p, first + ((int)shown() - 1) * step + 25 + sway, 1);

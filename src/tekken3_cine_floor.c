@@ -22,54 +22,43 @@
  *
  * The GTE state is the floor's own, still in the GTE after the call (only
  * 0x80048470, AddPrim, runs after it): rotation 0x800ADF70, translation
- * to the grid's origin (0x8004ADC4). RTPS as tools/arcade_stages/gte.py
- * (branch wip/arcade-stages); every grid corner is checked against the
+ * to the grid's origin (0x8004ADC4). RTPS as tools/arcade_stages/gte.py;
+ * every grid corner is checked against the
  * game's results in the scratchpad (TEKKEN3_CINE_FLOOR_LOG). */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_runtime.h"
+#include "tekken3_cine.h"
+#include "tekken3_gte_soft.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum {
-    SCRATCH=0x1F800000u, SENTINEL=0x7A5A1234u,
-    FLOOR_FN=0x8009E728u, KIND0=0x80048E58u, KIND1=0x80049848u, DARK=0x800ADCA4u, MODE=0x800AFA88u,
+    FLOOR_FN=0x8009E728u, KIND0=0x80048E58u, KIND1=0x80049848u,
     TILE=0x8009E780u, TEX_RANK=0x8009E790u, TEX_TABLE=0x8009E7F8u, UV_TABLE=0x8009E800u,
     LIGHT=0x8009E820u, NX=0x8009E824u, NZ=0x8009E828u, NVERT=0x8009E82Cu, GRID=0x800ADD14u,
-    CAP=0x800ADD94u, BUFFER=0x800ADEFCu, WORLD=0x800ADF70u, CAMERA=0x800A85C0u, OTS=0x800A8C54u,
-    FOG_DIV=0x800AE21Cu, FOG_TABLE=0x8001DF6Cu, FIGHTER=0x800AA190u, FIGHTER_SIZE=0x188C,
+    CAP=0x800ADD94u, CAMERA=0x800A85C0u,
+    FOG_DIV=0x800AE21Cu, FOG_TABLE=0x8001DF6Cu, FIGHTER=0x800AA190u
+};
+enum {
+    SCRATCH=0x1F800000, SENTINEL=0x7A5A1234,    /* the scratchpad and a word: both fit an int */
     PRIMS_MAX=600, PRIM=52, NEAR=64, DEPTH=6
 };
-
-typedef struct { int32_t r[3][3]; int32_t t[3]; int32_t ofx, ofy; uint32_t h; } Gte;
-static uint8_t unr[0x101];
-
-static uint32_t gte_divide(uint32_t h, uint32_t sz3) {
-    if(h>=sz3*2u) return 0x1FFFF;
-    int z=0;
-    while(z<15 && !(sz3<<z&0x8000u)) z++;
-    uint64_t n=(uint64_t)h<<z;
-    int64_t d=(int64_t)(sz3<<z);
-    int64_t u=unr[(d-0x7FC0)>>7]+0x101;
-    d=(0x2000080-d*u)>>8;
-    d=(0x0000080+d*u)>>8;
-    uint64_t q=(n*(uint64_t)d+0x8000)>>16;
-    return q>0x1FFFF?0x1FFFF:(uint32_t)q;
-}
 
 /* RTPS, sf 1: screen x, y (clamped as the GTE does) and SZ; raw: x, y
  * before the clamp (a corner far off the screen), then the depth before
  * its clamp (behind the camera: negative), then x, y in 16.16 before the
  * shift (sub-pixel precision, psxrecomp/ENHANCEMENTS.md G1.13). */
-static void rtps(const Gte *g, int x, int y, int z, int *sx, int *sy, int *sz, int64_t raw[5]) {
+static void rtps(const Tekken3Gte *g, int x, int y, int z, int *sx, int *sy, int *sz, int64_t raw[5]) {
     int64_t mac[3];
     for(int i=0;i<3;i++)
         mac[i]=(((int64_t)g->t[i]<<12)+(int64_t)g->r[i][0]*x+(int64_t)g->r[i][1]*y+(int64_t)g->r[i][2]*z)>>12;
     int64_t ir0=mac[0]<-0x8000?-0x8000:mac[0]>0x7FFF?0x7FFF:mac[0];
     int64_t ir1=mac[1]<-0x8000?-0x8000:mac[1]>0x7FFF?0x7FFF:mac[1];
     uint32_t sz3=(uint32_t)(mac[2]<0?0:mac[2]>0xFFFF?0xFFFF:mac[2]);
-    int64_t q=gte_divide(g->h,sz3);
+    int64_t q=tekken3_gte_divide(g->h,sz3);
     int64_t vx=(q*ir0+g->ofx)>>16, vy=(q*ir1+g->ofy)>>16;
     if(raw) { raw[0]=vx; raw[1]=vy; raw[2]=mac[2]; raw[3]=q*ir0+g->ofx; raw[4]=q*ir1+g->ofy; }
     *sx=(int)(vx<-0x400?-0x400:vx>0x3FF?0x3FF:vx);
@@ -80,7 +69,7 @@ static void rtps(const Gte *g, int x, int y, int z, int *sx, int *sy, int *sz, i
 /* ---- The frame's floor ----------------------------------------------- */
 
 static struct {
-    Gte g;
+    Tekken3Gte g;
     int x0, z0, kind, margin;               /* kind: 0 (fog), 1-4 (lights) */
     int light[2][2], centre[2], cam_x;      /* kinds 1, 2, 4 */
     int fog_from, fog_step, fog_k;          /* kind 0 (fog_k 0: the prims' own colours) */
@@ -209,8 +198,8 @@ void tekken3_cine_floor_before(void) { psx_mod_write_word(SCRATCH,SENTINEL); }
 void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
     if(psx_mod_read_word(SCRATCH)==SENTINEL) return;                 /* the PS1 floor did not draw */
     uint32_t fn=psx_mod_read_word(FLOOR_FN);
-    if((fn!=KIND0 && fn!=KIND1) || psx_mod_read_word(DARK) || psx_mod_read_word(MODE)==8) return;
-    if(!unr[0]) for(int i=0;i<0x101;i++) { int v=(0x40000/(i+0x100)+1)/2-0x101; unr[i]=(uint8_t)(v<0?0:v); }
+    if((fn!=KIND0 && fn!=KIND1) || psx_mod_read_word(TEKKEN3_DRAW_SKIP) || tekken3_mode()==TEKKEN3_MODE_TEKKEN_FORCE) return;
+    if(!tekken3_gte_unr[0]) for(int i=0;i<0x101;i++) { int v=(0x40000/(i+0x100)+1)/2-0x101; tekken3_gte_unr[i]=(uint8_t)(v<0?0:v); }
     if(!memory && !(memory=psx_mod_alloc_gpu_dma_memory(2*PRIMS_MAX*PRIM,16))) {
         static int told;                                             /* never silent (the 1.3.0 black floor) */
         if(!told++) fprintf(stderr,"Cine floor: no GPU-DMA memory left for %u bytes, the close shots' floor stays as the game draws it\n",2*PRIMS_MAX*PRIM);
@@ -235,7 +224,7 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
      * back through the rotation, to the nearest tile. */
     double v[3]={0,0,0};
     for(int i=0;i<3;i++) {
-        double d=(double)f.g.t[i]-(double)(int32_t)psx_mod_read_word(WORLD+0x14+4*(uint32_t)i);
+        double d=(double)f.g.t[i]-(double)(int32_t)psx_mod_read_word(TEKKEN3_WORLD_VIEW+0x14+4*(uint32_t)i);
         for(int k=0;k<3;k++) v[k]+=f.g.r[i][k]*d/4096.0;
     }
     int gx=(int)floor(v[0]/size+0.5), gz=(int)floor(v[2]/size+0.5);
@@ -245,8 +234,8 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
     if(fn==KIND0) {
         f.kind=0;
         f.fog_k=(int16_t)psx_mod_read_half(tex+0x326);
-        int mx=((int)psx_mod_read_word(FIGHTER)+(int)psx_mod_read_word(FIGHTER+FIGHTER_SIZE))/2;
-        int mz=((int)psx_mod_read_word(FIGHTER+8)+(int)psx_mod_read_word(FIGHTER+FIGHTER_SIZE+8))/2;
+        int mx=((int)psx_mod_read_word(FIGHTER)+(int)psx_mod_read_word(FIGHTER+TEKKEN3_ACTOR_SIZE))/2;
+        int mz=((int)psx_mod_read_word(FIGHTER+8)+(int)psx_mod_read_word(FIGHTER+TEKKEN3_ACTOR_SIZE+8))/2;
         double dx=(int)psx_mod_read_word(CAMERA+0x14)-mx, dz=(int)psx_mod_read_word(CAMERA+0x1C)-mz;
         f.fog_from=(int)sqrt(dx*dx+dz*dz);
         int32_t div=(int32_t)psx_mod_read_word(FOG_DIV);
@@ -259,8 +248,8 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
         f.centre[1]=((int)psx_mod_read_word(p1+0xF70)+(int)psx_mod_read_word(p2+0xF70))/2;
         f.cam_x=(int)psx_mod_read_word(CAMERA+0x14);
     }
-    f.ot=psx_mod_read_word(psx_mod_read_word(OTS)+4)+0xFF4;
-    unsigned buffer=psx_mod_read_word(BUFFER)&1;
+    f.ot=psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT)+4)+0xFF4;
+    unsigned buffer=psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1;
     f.cursor=memory+buffer*PRIMS_MAX*PRIM; f.end=f.cursor+PRIMS_MAX*PRIM; f.prims=f.tiles=f.off=f.deep=f.full=f.bent=0;
     const uint32_t verts=psx_mod_read_word(grid+0xC), table=psx_mod_read_word(grid+0x1C);
     const uint32_t slots=grid+0x5E4+buffer*0x1450;

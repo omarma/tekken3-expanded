@@ -1,55 +1,55 @@
 #!/usr/bin/env python3
-"""COMBO TRAINING de Practice pour les invites TTT1.
+"""Practice COMBO TRAINING for the TTT1 guests.
 
-Tekken 3 range les combos d'entrainement dans l'overlay de Practice : table
-par personnage en 0x800B25F8 (8 octets : premier combo, nombre ; 20
-personnages, indexee par la cle de coups acteur +0x16), combos de 12 octets
-(entrees, liste attendue, nombre d'entrees, taille de la liste). Une entree =
-4 octets : boutons (1 = bouton 2, 2 = bouton 4, 4 = bouton 3, 8 = bouton 1),
-directions (1 haut, 2 avant, 4 bas, 8 arriere ; le jeu retourne avant /
-arriere selon le cote), duree en images. La demonstration (PLAY = SELECT)
-rejoue ces entrees ; l'entrainement compare les coups joues (numero de coup,
-acteur +0xA0, journalise a chaque attaque) a la liste attendue : un
-demi-mot = nombre de coups, puis les numeros.
+Tekken 3 keeps the training combos in the Practice overlay: a per-character
+table at 0x800B25F8 (8 bytes: first combo, count; 20 characters, indexed by
+the moves key, actor +0x16), combos of 12 bytes (inputs, expected list,
+number of inputs, size of the list). An input = 4 bytes: buttons (1 = button
+2, 2 = button 4, 4 = button 3, 8 = button 1), directions (1 up, 2 forward,
+4 down, 8 back; the game swaps forward / back by side), duration in frames.
+The demonstration (PLAY = SELECT) replays these inputs; the training compares
+the moves played (move number, actor +0xA0, logged at each attack) with the
+expected list: one halfword = number of moves, then the numbers.
 
-TTT1 n'a pas ce mode. Les combos viennent du wiki Tekken (sections « 10 hit
-combo » / « String Hits » et chaines de la liste des coups, pages relevees
-par movelist.py) ; les delais et les coups attendus sont mesures en jeu :
+TTT1 has no such mode. The combos come from the Tekken wiki ("10 hit combo" /
+"String Hits" sections and strings of the move list, pages fetched by
+movelist.py); the delays and the expected moves are measured in game:
 
-  python3 tools/ttt1/combos.py probe <cle> [...]   # en jeu (build-opt-dbg), via slot.py
-  python3 tools/ttt1/combos.py build [<cle> ...]   # paquets <Nom>-TTT1-combos.bin
-  python3 tools/ttt1/combos.py list <cle>          # candidats lus sur le wiki
+  python3 tools/ttt1/combos.py probe <key> [...]   # in game (build-opt-dbg)
+  python3 tools/ttt1/combos.py build [<key> ...]   # <Name>-TTT1-combos.bin packs
+  python3 tools/ttt1/combos.py list <key>          # candidates read from the wiki
 
-probe ecrit tools/data/combos/<cle>.json (suivi par git) ; build, sans cle,
-ecrit le paquet de chaque invite releve et recopie ceux des donneurs de
-Tetsujin et d'Unknown (tools/ttt1_setup.py l'appelle). Paquet (petit-boutiste) :
-u16 nombre de combos, puis par combo u16 entrees, u16 coups, entrees
-(4 octets chacune), coups (u16 : indice dans le graphe de l'invite ; le
-runtime ajoute la base du joueur, 8192 ou 8192 + 4096).
+probe writes tools/data/combos/<key>.json (tracked by git); build, without a
+key, writes the pack of each probed guest and copies those of Tetsujin's and
+Unknown's donors (tools/ttt1_setup.py calls it). Pack (little-endian):
+u16 number of combos, then per combo u16 inputs, u16 moves, inputs
+(4 bytes each), moves (u16: index in the guest's graph; the runtime adds the
+player's base, 8192 or 8192 + 4096).
 """
 import json, re, struct, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'workspace/ttt1-import'
-SRC = ROOT / 'tools/data/wiki'                 # texte des pages du wiki, dans le depot
-# Resultats mesures (suivis par git, rien de la ROM : notations et noms du
-# wiki, delais, indices de coups) ; les essais en jeu restent sous workspace/.
+SRC = ROOT / 'tools/data/wiki'                 # text of the wiki pages, in the repository
+# Measured results (tracked by git, nothing from the ROM: wiki notations and
+# names, delays, move indices); the in-game trials stay under workspace/.
 OUT = ROOT / 'tools/data/combos'
 RUN = WORK / 'combos/run'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from movelist import PAGES, rows, MOTIONS
+import jmv
 
-MAX_COMBOS = 7                      # comme les natifs (2 a 7)
-MAX_INPUTS = 50                     # tampon de l'overlay (0x800B8C10)
-MAX_MOVES = 48                      # 50 demi-mots, compte compris, journal a la suite
-BASE_ID = 8192
-IDLE = 3                            # numero de coup de la garde au repos
-MAX_TRIALS = 30                     # recherche de secours (combo hors du graphe)
-PRESS, GAP = 4, 12                  # images par appui, delai de depart entre deux appuis
+MAX_COMBOS = 7                      # like the natives (2 to 7)
+MAX_INPUTS = 50                     # overlay buffer (0x800B8C10)
+MAX_MOVES = 48                      # 50 halfwords, count included, log right after
+BASE_ID = jmv.BASE_ID
+IDLE = 3                            # move number of the idle guard
+MAX_TRIALS = 30                     # fallback search (combo outside the graph)
+PRESS, GAP = 4, 12                  # frames per press, initial delay between two presses
 
-# Pages dont l'invite partage les coups dans TTT1 (movelist.PAGES) ; Devil a
-# aussi les chaines de Kazuya. Tetsujin copie un personnage au hasard.
+# Pages whose moves the guest shares in TTT1 (movelist.PAGES); Devil also
+# has Kazuya's strings. Tetsujin copies a random character.
 BORROW = {'devil': ['kazuya'], 'angel': ['kazuya']}
 # Natives that Unknown never takes (tools/ttt1_import.py, natives section):
 # their own pack in natives/<key>, probed on Unknown carrying it, as the
@@ -57,12 +57,12 @@ BORROW = {'devil': ['kazuya'], 'angel': ['kazuya']}
 NATIVES = ('kuma', 'ogre', 'gunjack', 'trueogre')
 
 DIRS = {'u': 1, 'f': 2, 'd': 4, 'b': 8, 'u/f': 3, 'd/f': 6, 'd/b': 12, 'u/b': 9}
-BUTTON = {1: 8, 2: 1, 3: 4, 4: 2}   # bouton Tekken -> bit de l'entree du jeu
+BUTTON = {1: 8, 2: 1, 3: 4, 4: 2}   # Tekken button -> bit of the game's input
 
 
 def parse(command):
-    """Suite d'etapes (directions, boutons, prefixe) d'une commande du wiki,
-    ou None. Prefixe : 'tap' (direction seule), 'N', 'WS' (en se relevant)."""
+    """Sequence of steps (directions, buttons, prefix) of a wiki command, or
+    None. Prefix: 'tap' (direction alone), 'N', 'WS' (while rising)."""
     c = re.sub(r'\([^)]*\)', ' ', command).replace('~', ',').strip().rstrip(',')
     for k, v in MOTIONS.items(): c = re.sub(rf'\b{k}\b', v, c, flags=re.I)
     steps = []
@@ -84,11 +84,28 @@ def parse(command):
     return steps
 
 
-# Movesets DR (tools/dr_setup.py) : cle 'dr-<perso>' (dr-jin, dr-paul, dr-deviljin), page du
-# wiki tools/data/wiki/dr-<perso>.wiki, paquet <Radical>-DR-* du catalogue TEKKEN3_DR_ROSTER (le
-# catalogue de l'import, sinon). Un natif (Jin, Paul) joue ses coups DR (TEKKEN3_NATIVE_MOVES=dr),
-# Devil Jin prend la place de Jin (TEKKEN3_FORCE_FIGHTERS).
+# DR movesets (tools/dr_setup.py): key 'dr-<name>' (dr-jin), wiki page dr/<name>/moveset/movelist.wiki,
+# measured combos dr/<name>/moveset/combos.json,
+# <Radical>-DR-* pack of the TEKKEN3_DR_ROSTER catalogue (else the import's). A native plays its DR
+# moves (TEKKEN3_NATIVE_MOVES=dr); a DR character with no native takes Jin's place
+# (TEKKEN3_FORCE_FIGHTERS).
 def dr_key(key): return key.startswith('dr-')
+
+
+def dr_file(key, name):
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import dr_profile
+    return dr_profile.moveset_file(key[3:], name)
+
+
+def wiki_file(page):
+    """The wiki text of a page: tools/data/wiki/<page>.wiki, a DR moveset's in its folder."""
+    return dr_file(page, 'movelist.wiki') if dr_key(page) else SRC / f'{page}.wiki'
+
+
+def measured_file(key):
+    """A moveset's measured combos: tools/data/combos/<key>.json, a DR moveset's in its folder."""
+    return dr_file(key, 'combos.json') if dr_key(key) else OUT / f'{key}.json'
 
 
 def dr_roster():
@@ -103,8 +120,8 @@ def dr_radical(key):
 
 
 def pack_prefix(key):
-    """(dossier guest, prefixe) d'une cle : 'kazuya' -> Kazuya-TTT1, 'unknown@paul'
-    -> Unknown@Paul-TTT1 (le moveset d'un donneur, Tetsujin / Unknown), 'dr-jin' -> Jin-DR."""
+    """(guest folder, prefix) of a key: 'kazuya' -> Kazuya-TTT1, 'unknown@paul'
+    -> Unknown@Paul-TTT1 (a donor's moveset, Tetsujin / Unknown), 'dr-jin' -> Jin-DR."""
     if dr_key(key): return dr_roster(), f'{dr_radical(key)}-DR'
     if key in NATIVES: return WORK / 'natives' / key, f'{key.capitalize()}-TTT1'
     guest, _, donor = key.partition('@')
@@ -113,8 +130,8 @@ def pack_prefix(key):
 
 
 def stage_native(exe, key):
-    """Le moveset du natif `key` comme donneur d'Unknown dans le catalogue du
-    build de test (exe/mods/ttt1) : Unknown@<Nom>-TTT1-*, ligne de donors.txt."""
+    """The moveset of native `key` as a donor of Unknown in the test build's
+    catalogue (exe/mods/ttt1): Unknown@<Name>-TTT1-*, line of donors.txt."""
     import shutil
     folder, prefix = pack_prefix(key)
     cat, name = Path(exe).parent / 'mods/ttt1', key.capitalize()
@@ -129,12 +146,12 @@ def stage_native(exe, key):
 
 
 def candidates(key):
-    """(nom, commande, coups annonces) : combos du wiki puis chaines de coups."""
-    page = key.partition('@')[2] or key          # un donneur a la page de son personnage
+    """(name, command, announced moves): wiki combos, then move strings."""
+    page = key.partition('@')[2] or key          # a donor has its character's page
     pages = [page] + BORROW.get(page, [])
     tens, strings, seen = [], [], set()
     for page in pages:
-        f = SRC / f'{page}.wiki'
+        f = wiki_file(page)
         if not f.is_file(): continue
         text = f.read_text()
         for title, cmd in re.findall(r'\[\[([^|\]]*Hit Combo[^|\]]*)\|([^\]]+)\]\]', text):
@@ -150,60 +167,55 @@ def candidates(key):
             if presses >= 3 and sum(1 for s in steps if s[1] and not s[0]) >= 2:
                 seen.add(cmd); strings.append((re.sub(r'\s*\(.*?\)', '', name), cmd, steps))
     strings.sort(key=lambda c: -sum(1 for s in c[2] if s[1]))
-    # Variantes de commande prises sur la page du coup (combos.py wiki) : la
-    # movelist note parfois une autre version que TTT (Lee : Shaolin Spin
-    # Kicks 4, 3, 4 ; Armor King : Stagger Kick d+3+4, 4, 4).
+    # Command variants taken from the move's page (combos.py wiki): the
+    # movelist sometimes notes another version than TTT (Lee: Shaolin Spin
+    # Kicks 4, 3, 4; Armor King: Stagger Kick d+3+4, 4, 4).
     extra = OUT / 'wiki.json'
     if extra.is_file():
         for e in json.loads(extra.read_text()).get(key.partition('@')[2] or key, []):
             steps = parse(e['command'])
             flat = lambda c: re.sub(r'\s+', '', c)
             same = [c for c in strings if flat(c[1]) == flat(e['command'])]
-            if same:                                   # deja dans la movelist : en tete
+            if same:                                   # already in the movelist: to the front
                 strings.remove(same[0]); strings.insert(0, same[0]); continue
             if steps and flat(e['command']) not in {flat(x) for x in seen}:
                 seen.add(e['command'])
-                # en tete des chaines : la sonde ne prend que les premieres
+                # at the front of the strings: the probe only takes the first ones
                 (tens.append if e['ten'] else lambda c: strings.insert(0, c))((e['name'], e['command'], steps))
     return tens, strings
 
 
 class Graph:
-    """Listes d'annulation du paquet de combat de l'invite (<Nom>-TTT1-combat.jmv,
-    ecrit par moves.py). Entree : commande du moteur (bits 0..3 = boutons 1..4,
-    bit 4 = l'un d'eux, bits 5..13 = directions permises, pave numerique 1..9),
-    condition, parametre, destination (8192 + i), transition, puis trois
-    images : debut et fin de l'acceptation de l'appui, et image ou le coup
-    suivant demarre (mesure en jeu : Armor King 170 -> 171, acceptation 1..14,
-    depart a l'image 8 ; chez Kazuya fin et depart sont egaux)."""
+    """Cancel lists of the guest's combat pack (<Name>-TTT1-combat.jmv,
+    written by moves.py). Entry: engine command (bits 0..3 = buttons 1..4,
+    bit 4 = any of them, bits 5..13 = allowed directions, numpad 1..9),
+    condition, parameter, destination (8192 + i), transition, then three
+    frames: start and end of the press window, and the frame where the next
+    move starts (measured in game: Armor King 170 -> 171, window 1..14, start
+    at frame 8; for Kazuya end and start are equal)."""
     def __init__(self, key):
         folder, prefix = pack_prefix(key)
         d = (folder / f'{prefix}-combat.jmv').read_bytes()
-        n = struct.unpack_from('<8I', d)[3]
-        self.links = []
-        for i in range(n):
-            rp, count = struct.unpack_from('<4I', d, 32 + i * 16)[2:]
-            cp = struct.unpack_from('<14I', d, rp)[3]
-            self.links.append([struct.unpack_from('<4H4B', d, cp + k * 12) for k in range(count)])
+        self.links = [jmv.cancels(d, i) for i in range(jmv.count(d))]
 
     def options(self, move, buttons, direction=0, held=0):
-        """Suites possibles depuis `move` par ces boutons (bits du moteur) et
-        cette direction (entree du jeu, 0 = neutre) : (coup, debut, fin,
-        depart, direction a tenir). Si la notation ne donne pas de direction
-        et que la suite en exige une, on prend celle qui est tenue (`held`),
-        sinon la premiere permise. Un meme bouton peut mener a plusieurs coups
-        selon l'image (Michelle 171 : 216 tot, 228 a partir de l'image 8)."""
+        """Possible follow-ups from `move` with these buttons (engine bits) and
+        this direction (game input, 0 = neutral): (move, start, end, start
+        frame, direction to hold). If the notation gives no direction and the
+        follow-up needs one, the held one (`held`) is taken, otherwise the
+        first allowed. The same button can lead to several moves depending on
+        the frame (Michelle 171: 216 early, 228 from frame 8)."""
         pad, out = NUMPAD[direction], []
-        # Un lien de transition 2 sur le meme bouton garde un appui precoce
-        # (images 1..7 du direct de Bruce) et passe par un coup de liaison
-        # vers la suite, qui ne prend plus d'appui neuf a partir de son image
-        # de depart (mesure : Bruce 1, 2 -> 240 puis 248 ; appui a l'image 8 :
-        # rien). Ce n'est pas une branche : il donne l'image ou appuyer.
+        # A transition-2 link on the same button keeps an early press
+        # (frames 1..7 of Bruce's jab) and goes through a linking move to the
+        # follow-up, which takes no new press from its start frame (measured:
+        # Bruce 1, 2 -> 240 then 248; press at frame 8: nothing). It is not a
+        # branch: it gives the frame at which to press.
         early = {}
         for cmd, cond, param, dest, tr, ws, lo, hi in self.links[move]:
             if tr == 2 and cmd < 0xc000 and not cond: early[cmd] = min(early.get(cmd, 99), ws)
-        # Sans lien ordinaire sur ce bouton, le lien de transition 2 est la suite
-        # elle-meme (Michelle 283 : 1 -> 284, appui tot seulement).
+        # Without an ordinary link on this button, the transition-2 link is the
+        # follow-up itself (Michelle 283: 1 -> 284, early press only).
         normal = {cmd for cmd, cond, param, dest, tr, *_ in self.links[move] if tr != 2 and cmd < 0xc000 and not cond}
         for cmd, cond, param, dest, tr, ws, lo, hi in self.links[move]:
             if cmd >= 0xc000 or cond or dest < BASE_ID or (tr == 2 and cmd in normal): continue
@@ -220,15 +232,15 @@ class Graph:
         return out
 
     def auto(self, move):
-        """Suites sans appui (commande 0x10 seule : aucun bouton, aucune
-        direction) : (coup, image de depart). Jun 278 -> 236 d'elle-meme."""
+        """Follow-ups without a press (command 0x10 alone: no button, no
+        direction): (move, start frame). Jun 278 -> 236 on its own."""
         return [(dest - BASE_ID, hi) for cmd, cond, param, dest, tr, ws, lo, hi in self.links[move]
                 if cmd == 0x10 and not cond and dest >= BASE_ID]
 
 
-# Boutons de l'entree du jeu -> bits d'une commande du moteur (1, 2, 4, 8 = boutons 1..4).
+# Buttons of the game's input -> bits of an engine command (1, 2, 4, 8 = buttons 1..4).
 ENGINE = {8: 1, 1: 2, 4: 4, 2: 8}
-# Directions de l'entree du jeu (1 haut, 2 avant, 4 bas, 8 arriere) -> pave numerique.
+# Directions of the game's input (1 up, 2 forward, 4 down, 8 back) -> numpad.
 NUMPAD = {0: 5, 1: 8, 2: 6, 4: 2, 8: 4, 3: 9, 6: 3, 12: 1, 9: 7}
 GAME_DIR = {v: k for k, v in NUMPAD.items()}
 
@@ -237,11 +249,11 @@ def engine_buttons(b): return sum(v for k, v in ENGINE.items() if b & k)
 
 
 def chain(graph, first, steps):
-    """([(coup, debut, fin, depart, auto)], etapes) d'une suite complete d'apres
-    le graphe, depuis le coup du 1er appui (toutes les branches sont essayees,
-    y compris par les suites sans appui, marquees auto) ; les etapes recoivent
-    la direction que le graphe exige. None si aucune branche ne mene au bout
-    (ou prefixe WS / FC apres le 1er appui)."""
+    """([(move, start, end, start frame, auto)], steps) of a complete string
+    according to the graph, from the move of the 1st press (every branch is
+    tried, including through the follow-ups without a press, marked auto);
+    the steps get the direction the graph requires. None if no branch reaches
+    the end (or a WS / FC prefix after the 1st press)."""
     idx = [i for i, st in enumerate(steps) if st[1]]
     if any(steps[i][2] for i in idx[1:]): return None
     def walk(k, move, held, hops=0):
@@ -265,10 +277,10 @@ def chain(graph, first, steps):
 
 
 def alternatives(graph, steps):
-    """Pour un combo ecarte : depuis la garde (coup 0), chaque direction de
-    depart avec laquelle les memes boutons donnent une suite complete, avec
-    ses coups. Un nom change ou une notation du wiki differente de TTT1
-    (Stone Fists, devenu Slap U Silly) se voit ainsi."""
+    """For a rejected combo: from the guard (move 0), each starting direction
+    with which the same buttons give a complete string, with its moves. A
+    renamed move or a wiki notation differing from TTT1 (Stone Fists, now
+    Slap U Silly) shows up this way."""
     presses = [s for s in steps if s[1]]
     if not presses: return []
     found = []
@@ -283,14 +295,14 @@ def alternatives(graph, steps):
 
 
 def timeline(steps, gaps):
-    """Entrees du jeu (boutons, directions, images) ; gaps[k] = attente apres
-    le k-ieme appui de bouton."""
+    """Game inputs (buttons, directions, frames); gaps[k] = wait after the
+    k-th button press."""
     out, k = [(0, 0, 0)], 0
     for d, b, kind in steps:
         if kind == 'N': out.append((0, 0, 2)); continue
         if kind == 'tap': out += [(0, d, 2), (0, 0, 2)]; continue
         if kind in ('WS', 'FC'): out += [(0, 4, 12)] + ([(0, 0, 1)] if kind == 'WS' else [])
-        # La direction seule d'abord, 3 images : une seule ne suffit pas toujours au depart.
+        # The direction alone first, 3 frames: a single one is not always enough at the start.
         if d and kind not in ('WS', 'FC'): out.append((0, d, 3 if k == 0 else 1))
         out.append((b, {'WS': 0, 'FC': d or 4}.get(kind, d), PRESS))
         out.append((0, 0, gaps[k] if k < len(gaps) else GAP)); k += 1
@@ -300,17 +312,17 @@ def timeline(steps, gaps):
 def presses(steps): return sum(1 for s in steps if s[1])
 
 
-# ---------------------------------------------------------------- en jeu
-# Practice sans joueur : sauvegarde d'etat 8 (selecteur Practice) de
-# workspace/fixtures/ps1-saves, Jin valide pour les deux joueurs, puis le
-# choix du joueur 1 devient l'invite (la grille Practice n'a pas de case
-# invitee), et MODE SELECT -> 1P FREESTYLE.
+# ---------------------------------------------------------------- in game
+# Practice without a player: savestate 8 (Practice select screen) of
+# workspace/fixtures/ps1-saves, Jin confirmed for both players, then player
+# 1's choice becomes the guest (the Practice grid has no guest tile), and
+# MODE SELECT -> 1P FREESTYLE.
 STATE, ACTOR = 0x800ae204, [0x800a9228, 0x800a9228 + 0x188c]
 CURSOR, CHOICE = 0x80098106, [(0x80118688, 0x80118690), (0x80118704, 0x8011870c)]
 JIN, GUEST_ID = 9, 23
 NONE = 0xffff
 U, R, D, L = 4, 5, 6, 7
-PAD = {1: 15, 2: 12, 3: 14, 4: 13}          # carre, triangle, croix, rond
+PAD = {1: 15, 2: 12, 3: 14, 4: 13}          # square, triangle, cross, circle
 def held(*bits):
     m = NONE
     for b in bits: m &= ~(1 << b)
@@ -318,14 +330,18 @@ def held(*bits):
 
 
 def saves_fixture():
-    """Sauvegarde 8 (selecteur Practice) : celle des bancs TTT1, sinon celle de move_measure (DR)."""
+    """Savestate 8 (Practice select screen): the TTT1 test fixtures', otherwise the DR measurement one."""
     for d in (ROOT / 'workspace/fixtures/ps1-saves', ROOT / 'workspace/dr-a1/measure/saves'):
         if list(d.glob('*/state_*_slot08.pst')): return d
-    raise SystemExit('pas de sauvegarde 8 : python tools/t5/move_measure.py la prepare')
+    raise SystemExit('no savestate 8 (Practice select screen) in workspace/fixtures/ps1-saves')
 
 
-# Natifs DR (cle -> numero T3, case de la grille Practice).
-DR_NATIVE = {'jin': 9, 'paul': 0}
+# DR natives (key -> Tekken 3 number, its square of the Practice grid), from their profiles
+# (dr/<key>/moveset/profile.py, section COMBOS).
+DR_NATIVE = {}
+sys.path.append(str(ROOT / 'tools'))
+import dr_profile
+dr_profile.fill('combos', globals())
 
 
 class Game:
@@ -349,7 +365,7 @@ class Game:
         elif guest:
             env['TEKKEN3_GUEST'], _, donor = guest.partition('@')
             if player: env['TEKKEN3_GUEST_P2'] = env['TEKKEN3_GUEST']
-            if donor: env['TEKKEN3_TETSUJIN_MOVESET'] = donor   # Tetsujin au round, Unknown au combat
+            if donor: env['TEKKEN3_TETSUJIN_MOVESET'] = donor   # Tetsujin per round, Unknown per fight
         self.p = subprocess.Popen([str(exe), '--game', str(ROOT / 'game.toml'), '--disc', str(ROOT / 'disc/Tekken 3 (USA).cue'),
                                    '--no-launcher', '--renderer', 'software', '--headless', '--debug-port', str(self.port),
                                    '--memcard-dir', str(work / 'saves')], cwd=ROOT, env=env,
@@ -359,7 +375,7 @@ class Game:
             try:
                 with socket.create_connection(('127.0.0.1', self.port), .2): return
             except OSError: time.sleep(.2)
-        raise RuntimeError('serveur de debogage injoignable')
+        raise RuntimeError('debug server unreachable')
     def close(self):
         if self.p and self.p.poll() is None: self.p.terminate(); self.p.wait(timeout=15)
     def q(self, r): return self.client.query('127.0.0.1', self.port, r)
@@ -390,11 +406,11 @@ def start(exe, guest, work, combo=False, choice=None, player=0):
         g.q(dict(cmd='savestate', op='load', slot=8))
         end = time.monotonic() + 60
         while g.u32(STATE) != 9:
-            if time.monotonic() > end: raise RuntimeError('selecteur Practice non atteint')
+            if time.monotonic() > end: raise RuntimeError('Practice select screen not reached')
             time.sleep(.3)
         g.wait_frames(30)
-        # Un natif DR (Paul) est choisi a la grille, sur sa case : son numero ecrit apres coup ne
-        # chargeait pas le combat.
+        # A DR native is chosen on the grid, on its own square: its number written afterwards did not
+        # load the fight.
         native = DR_NATIVE.get(guest[3:], JIN) if guest and dr_key(guest) else JIN
         for p in (0, 1):
             target = native if p == player else JIN
@@ -407,8 +423,8 @@ def start(exe, guest, work, combo=False, choice=None, player=0):
             for a in CHOICE[player]: g.w8(a, choice)
         end, nudge = time.monotonic() + 240, time.monotonic() + 10
         while not (g.u32(STATE) == 8 and g.u16(ACTOR[1] + 0x3f6) > 0):
-            if time.monotonic() > end: g.shot('non-charge.png'); raise RuntimeError('combat non charge')
-            # STAGE SELECT (Expanded) attend parfois une confirmation au selecteur.
+            if time.monotonic() > end: g.shot('non-charge.png'); raise RuntimeError('fight not loaded')
+            # STAGE SELECT (Expanded) sometimes waits for a confirmation on the select screen.
             if g.u32(STATE) == 9 and time.monotonic() > nudge: g.tap(held(PAD[3])); nudge = time.monotonic() + 3
             time.sleep(.5)
         g.wait_frames(120)
@@ -418,14 +434,14 @@ def start(exe, guest, work, combo=False, choice=None, player=0):
             for move in (held(D), held(D)): g.tap(move); g.wait_frames(10)
             g.tap(held(PAD[3])); g.wait_frames(90)
             return g
-        for attempt in range(8):                     # un appui pendant la banniere est perdu
+        for attempt in range(8):                     # a press during the banner is lost
             g.tap(held(PAD[3])); g.wait_frames(60)
             before = g.u32(ACTOR[0] + 0x54)
             g.route([(4, held(PAD[1])), (6, NONE)])
             if g.u32(ACTOR[0] + 0x54) != before: break
             g.wait_frames(30)
         else:
-            raise RuntimeError('1P FREESTYLE non atteint')
+            raise RuntimeError('1P FREESTYLE not reached')
         g.wait_frames(60)
         return g
     except Exception:
@@ -433,17 +449,17 @@ def start(exe, guest, work, combo=False, choice=None, player=0):
 
 
 def place(g, distance=700):
-    """Joueur 1 au repos, a `distance` du mannequin, du cote des x plus petits
-    (le mannequin est remis en place par le jeu a chaque image : on ne deplace
-    que J1, x aussi copie en +0x410, +0xF68)."""
+    """Player 1 idle, at `distance` from the dummy, on the smaller-x side (the
+    game puts the dummy back in place every frame: only P1 is moved, x also
+    copied at +0x410, +0xF68)."""
     x1, _, z1 = struct.unpack('<3i', g.rd(ACTOR[0], 12))
     x2, _, z2 = struct.unpack('<3i', g.rd(ACTOR[1], 12))
-    x = x2 - distance                    # toujours du meme cote : la manette en depend
+    x = x2 - distance                    # always on the same side: the pad depends on it
     for off in (0, 0x410, 0xf68): g.w32(ACTOR[0] + off, x)
     g.w32(ACTOR[0] + 8, z2)
     g.wait_frames(40)
-    # Garde debout avant l'essai : apres une suite accroupie ou de dos, une
-    # direction envoyee trop tot n'est pas prise (Stone Fists donnait un direct).
+    # Standing guard before the trial: after a crouching or back-turned string,
+    # a direction sent too early is not taken (Stone Fists gave a jab).
     end = g.frame() + 120
     while g.u16(ACTOR[0] + 0xa0) != IDLE and g.frame() < end: g.wait_frames(4)
     g.wait_frames(10)
@@ -460,24 +476,24 @@ def pad(b, d, facing_right):
 
 
 class Probe:
-    """Joue une frise d'entrees au joueur 1 et releve, image par image, les
-    coups que l'entrainement journalise : quand le compteur d'image du coup
-    (acteur +0x58) atteint l'octet +0x2D de son enregistrement (non nul),
-    le jeu note le numero de coup (acteur +0xA0) ; voir 0x800B7EF0."""
+    """Plays an input timeline as player 1 and records, frame by frame, the
+    moves the training logs: when the move's frame counter (actor +0x58)
+    reaches byte +0x2D of its record (non-zero), the game logs the move number
+    (actor +0xA0); see 0x800B7EF0."""
     def __init__(self, g, native=False):
         self.g, self.actor, self.hit = g, ACTOR[0], {}
         self.base = 0 if native else BASE_ID
-        g.q(dict(cmd='turbo', enabled=1))          # la frise est comptee en images
+        g.q(dict(cmd='turbo', enabled=1))          # the timeline is counted in frames
         g.q(dict(cmd='set_snapshot', slot=0, addr=f'{self.actor + 0x40:08x}'))
         g.q(dict(cmd='set_snapshot', slot=1, addr=f'{self.actor + 0x400:08x}'))
 
     def forward_is_right(self):
-        """La droite de la manette est-elle l'avant ? Le moteur le dit : 3 images
-        a droite, puis lecture des directions de l'acteur (+0x402, codage des
-        commandes : pave n -> bit n + 4 ; 0x200 neutre, 0x400 avant, 0x100
-        arriere, mesure). La
-        position ne suffit pas : apres une suite qui le retourne, le combattant
-        peut etre de dos (Kunimitsu apres Crouching Spin Kicks)."""
+        """Is right on the pad forward? The engine tells: 3 frames of right, then
+        the actor's directions are read (+0x402, command encoding: numpad n ->
+        bit n + 4; 0x200 neutral, 0x400 forward, 0x100 back, measured). The
+        position is not enough: after a string that turns them around, the
+        fighter can have their back turned (Kunimitsu after Crouching Spin
+        Kicks)."""
         g = self.g
         g.q(dict(cmd='input_route_clear'))
         g.q(dict(cmd='input_route_append', frames=3, buttons=int(held(R))))
@@ -493,7 +509,7 @@ class Probe:
             bits = int.from_bytes(r, 'little')
             if bits & 1 << 10: return True
             if bits & 1 << 8: return False
-        raise RuntimeError('sens de la manette illisible (acteur +0x402)')
+        raise RuntimeError('pad direction unreadable (actor +0x402)')
 
     def logged_at(self, record):
         if record not in self.hit: self.hit[record] = self.g.u8(record + 0x2d)
@@ -502,7 +518,7 @@ class Probe:
     trials, seconds = 0, 0.0
 
     def play(self, tl):
-        """[{frame, move}] des coups journalises, image relative au depart."""
+        """[{frame, move}] of the logged moves, frame relative to the start."""
         t0 = time.monotonic()
         try: return self._play(tl)
         finally: Probe.trials += 1; Probe.seconds += time.monotonic() - t0
@@ -535,24 +551,24 @@ class Probe:
             if move >= self.base and 0x80000000 <= record < 0xa0000000:
                 at = self.logged_at(record)
                 if at and counter == at: now = (record, counter)
-            # Un arret sur image (coup porte) peut tenir le compteur : une fois par coup.
+            # A hit stop (move connects) can hold the counter: once per move.
             if now and now != last: out.append(dict(frame=f - f0, move=move))
             last = now
         return out
 
 
 def press_frames(tl):
-    """Image de debut de chaque appui de bouton dans la frise."""
+    """Start frame of each button press in the timeline."""
     return [sum(e[2] for e in tl[:i]) for i, e in enumerate(tl) if e[0]]
 
 
 def chained(p, steps, gaps, k):
-    """Images ou sont journalises les coups des appuis 1..k+1, ou None si
-    l'un d'eux ne lance pas la suite. Un appui fait en avance est garde par
-    le jeu jusqu'a la fin du coup en cours : on lui attribue le premier coup
-    journalise apres lui et apres le coup precedent, dans les images qui
-    suivent le plus tardif des deux (120 images), sans retour a la garde entre les deux
-    (sinon l'appui a relance le coup isole)."""
+    """Frames at which the moves of presses 1..k+1 are logged, or None if one
+    of them does not start the follow-up. A press made early is kept by the
+    game until the end of the current move: it is given the first move logged
+    after it and after the previous move, within the frames following the
+    later of the two (120 frames), with no return to guard in between
+    (otherwise the press restarted the single move)."""
     tl = timeline(steps, gaps)
     pf = press_frames(tl)
     logs = [m['frame'] for m in p.play(tl)]
@@ -568,11 +584,11 @@ def chained(p, steps, gaps, k):
 
 
 def computed(p, graph, steps, log):
-    """Frise calculee d'apres le graphe. Un essai mesure le debut du premier
-    coup ; chaque appui tombe une image apres le debut d'acceptation du coup
-    en cours, le coup suivant est attendu a son image de depart. Puis on se
-    recale sur les departs observes en jeu (au plus 4 essais) jusqu'a ce que
-    toute la suite se deroule. Rend (delais, coups, etapes) ou None."""
+    """Timeline computed from the graph. A trial measures the start of the
+    first move; each press lands one frame after the start of the current
+    move's press window, the next move is expected at its start frame. Then
+    it realigns on the starts observed in game (at most 4 trials) until the
+    whole string plays. Returns (delays, moves, steps) or None."""
     n = presses(steps)
     tl = timeline(steps, [GAP] * n)
     logs = p.play(tl)
@@ -581,9 +597,9 @@ def computed(p, graph, steps, log):
     start = next((f for f, m in p.changes if m == first + p.base), None)
     found = chain(graph, first, steps)
     if start is None or found is None:
-        log(f'  hors du graphe (premier coup {first})')
+        log(f'  outside the graph (first move {first})')
         for pads, moves in alternatives(graph, steps):
-            log(f'    existe depuis la garde, direction pave {pads} : coups {moves}')
+            log(f'    exists from the guard, numpad direction {pads}: moves {moves}')
         return None
     links, steps = found
     want = [first] + [m for m, *_ in links]
@@ -592,7 +608,7 @@ def computed(p, graph, steps, log):
     for attempt in range(4):
         presses_at, s = [pf0], seen_starts[0]
         for k, (move, ws, lo, hi, auto) in enumerate(links):
-            if auto:                                  # la suite part d'elle-meme
+            if auto:                                  # the follow-up starts on its own
                 s = seen_starts.get(k + 1, s + hi); continue
             press = max(s + min(max(ws, 1) + 1, max(lo, 1)), presses_at[-1] + PRESS + 1)
             presses_at.append(press)
@@ -600,27 +616,27 @@ def computed(p, graph, steps, log):
         gaps = [b - a - PRESS for a, b in zip(presses_at, presses_at[1:])] + [GAP]
         tl = timeline(steps, gaps)
         moves = [m['move'] - p.base for m in p.play(tl)]
-        # Departs observes des coups de la suite, dans l'ordre, sans retour a la garde.
+        # Observed starts of the string's moves, in order, with no return to guard.
         got, j = {}, 0
         for f, m in p.changes:
             if m == IDLE and j: break
             if j < len(want) and m == want[j] + p.base: got[j] = f; j += 1
         if j == len(want):
-            log(f'  delais {gaps}, {len(moves)} coups {moves} (calcul, {attempt + 1} essai(s))')
+            log(f'  delays {gaps}, {len(moves)} moves {moves} (computed, {attempt + 1} trial(s))')
             return gaps, moves, steps
         seen_starts = {**seen_starts, **got}
-    log(f'  calcul refuse : attendu {want}, joue {moves}, changements {p.changes}')
+    log(f'  computation rejected: expected {want}, played {moves}, changes {p.changes}')
     return None
 
 
 def fit(p, steps, log):
-    """Delais apres chaque appui ; rend (delais, coups) ou None.
+    """Delays after each press; returns (delays, moves) or None.
 
-    Chaque appui est cale sur l'image ou le coup precedent est journalise
-    (le debut de sa fenetre d'enchainement en est proche) : decalages
-    croissants, le premier qui enchaine, affine a 2 images pres, plus deux
-    images de marge si elles enchainent encore. Trop tard, l'appui lancerait
-    le coup isole."""
+    Each press is aligned on the frame at which the previous move is logged
+    (the start of its chaining window is close to it): increasing offsets,
+    the first that chains, refined to within 2 frames, plus two frames of
+    margin if they still chain. Too late, the press would start the single
+    move."""
     n = presses(steps)
     gaps = [GAP] * n
     t0, trials = time.monotonic(), [0]
@@ -630,7 +646,7 @@ def fit(p, steps, log):
         return chained(p, steps, gaps, k)
     logs = chained(p, steps, gaps, 0)
     if not logs:
-        log('  premier appui sans coup journalise'); return None
+        log('  first press with no logged move'); return None
     for k in range(1, n):
         pf = press_frames(timeline(steps, gaps))
         after = lambda o: max(2, logs[k - 1] + o - pf[k - 1] - PRESS)
@@ -645,9 +661,9 @@ def fit(p, steps, log):
         if found is None:
             gaps[k - 1] = GAP
             tl = timeline(steps, gaps)
-            log(f'  appui {k + 1} jamais enchaine ; delais {gaps[:k]}, appuis {press_frames(tl)},'
-                f' coups {[(m["frame"], m["move"] - p.base) for m in p.play(tl)]},'
-                f' garde {p.idle[:1] + [f for a, f in zip(p.idle, p.idle[1:]) if f != a + 1]}')
+            log(f'  press {k + 1} never chained; delays {gaps[:k]}, presses {press_frames(tl)},'
+                f' moves {[(m["frame"], m["move"] - p.base) for m in p.play(tl)]},'
+                f' guard {p.idle[:1] + [f for a, f in zip(p.idle, p.idle[1:]) if f != a + 1]}')
             return None
         gap, logs = found
         for g in range((prev or 0) + 2, gap, 2):
@@ -657,27 +673,27 @@ def fit(p, steps, log):
         r = ok(k, gap + 2)
         if r: gap, logs = gap + 2, r
         else: gaps[k - 1] = gap
-        log(f'  appui {k + 1} : delai {gaps[k - 1]}')
+        log(f'  press {k + 1}: delay {gaps[k - 1]}')
     tl = timeline(steps, gaps)
     moves = [m['move'] - p.base for m in p.play(tl)]
-    log(f'  delais {gaps}, {len(moves)} coups {moves} ({trials[0]} essais, {time.monotonic() - t0:.0f} s)')
+    log(f'  delays {gaps}, {len(moves)} moves {moves} ({trials[0]} trials, {time.monotonic() - t0:.0f} s)')
     return gaps, moves, steps
 
 
 def probe(key, port=None, only=None, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded', command=None, tag=None, dropped=False):
-    """<cle> invite, ou 't3:jin' (temoin natif, avec command=...)."""
+    """<key> guest, or 't3:jin' (native witness, with command=...)."""
     OUT.mkdir(parents=True, exist_ok=True)
     native = key.startswith('t3:')
     if native: tens, strings = [(key, command, parse(command))], []
     else: tens, strings = candidates(key)
     result = dict(key=key, combos=[])
-    saved = OUT / f'{key}.json'
+    saved = measured_file(key)
     keep = set()
     if (only or dropped) and not native and saved.is_file():
-        result = json.loads(saved.read_text())       # --only / --dropped : on remplace ces combos-la
+        result = json.loads(saved.read_text())       # --only / --dropped: those combos are replaced
         if dropped: keep = {c['command'] for c in result['combos'] if c['moves']}
         result['combos'] = [c for c in result['combos'] if (only and only not in c['name']) or c['command'] in keep]
-    guest = None if native else f'unknown@{key}' if key in NATIVES else key   # dr-<perso> : Game le sait
+    guest = None if native else f'unknown@{key}' if key in NATIVES else key   # dr-<name>: Game handles it
     if key in NATIVES and not port: stage_native(exe, key)
     work = RUN / (tag or key.replace(':', '-'))
     g = Game(None, guest, work, port) if port else start(exe, guest, work)
@@ -688,43 +704,44 @@ def probe(key, port=None, only=None, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded
         for name, cmd, steps in tens + strings[:6]:
             if only and only not in name: continue
             if cmd in keep: continue
-            log(f'{key} : {name} [{cmd}]')
-            # Le graphe fait foi : hors du graphe, le combo n'existe pas dans le
-            # moveset TTT1 (la recherche fit() ne sert qu'aux temoins natifs).
+            log(f'{key}: {name} [{cmd}]')
+            # The graph is authoritative: outside the graph, the combo does not
+            # exist in the TTT1 moveset (the fit() search only serves the native
+            # witnesses).
             r = None
-            for attempt in range(3 if graph else 1):     # un depart rate (dash, direction) se rejoue
+            for attempt in range(3 if graph else 1):     # a missed start (dash, direction) is replayed
                 r = computed(p, graph, steps, log) if graph else fit(p, steps, log)
                 if r: break
             how = 'graphe' if r else None
             if not r and graph:
-                # Essayes quand meme (demande de l'utilisateur) : d'abord avec la
-                # direction de depart sous laquelle le graphe tient la suite (nom
-                # ou notation du wiki differents), puis par recherche en jeu.
+                # Tried anyway (design choice): first with the starting
+                # direction under which the graph holds the string (different
+                # wiki name or notation), then by an in-game search.
                 for pads, moves in alternatives(graph, steps):
                     first = next(i for i, st in enumerate(steps) if st[1])
                     alt = list(steps); alt[first] = (GAME_DIR[pads[0]], alt[first][1], alt[first][2])
-                    log(f'  essai depuis la direction pave {pads[0]}')
+                    log(f'  trial from numpad direction {pads[0]}')
                     r = computed(p, graph, alt, log)
                     if r: how = f'depart pave {pads[0]}'; break
-                # La recherche en jeu (fit) n'a rien trouve que le graphe n'ait deja
-                # dit, a ~7 min par combo : les variantes du wiki (combos.py wiki)
-                # la remplacent.
+                # The in-game search (fit) found nothing the graph had not already
+                # said, at ~7 min per combo: the wiki variants (combos.py wiki)
+                # replace it.
             result['combos'].append(dict(name=name, command=cmd, ten=(name, cmd, steps) in tens,
                                          gaps=r[0] if r else None, moves=r[1] if r else None, how=how,
                                          inputs=timeline(r[2], r[0]) if r else None))
-            if not native and not tag: (OUT / f'{key}.json').write_text(json.dumps(result, indent=1))
+            if not native and not tag: (measured_file(key)).write_text(json.dumps(result, indent=1))
         g.shot('end.png')
-        print(f'{key} : essais {Probe.trials} en {Probe.seconds:.0f} s', flush=True)
+        print(f'{key}: trials {Probe.trials} in {Probe.seconds:.0f} s', flush=True)
     finally:
         g.close()
     return result
 
 
 def check(key, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded', only=None, p2=False):
-    """En jeu : COMBO TRAINING s'ouvre-t-il pour l'invite, et la
-    demonstration de chaque combo realise-t-elle la liste attendue ?
-    (le paquet doit etre dans mods/ttt1 du build)."""
-    # --p2 : l'invite en J2 face a Jin, COMBO PLAYER 2 (coups 8192 + 4096 + i).
+    """In game: does COMBO TRAINING open for the guest, and does the
+    demonstration of each combo play the expected list?
+    (the pack must be in the build's mods/ttt1)."""
+    # --p2: the guest as P2 against Jin, COMBO PLAYER 2 (moves 8192 + 4096 + i).
     work = RUN / f'check-{key}{"-p2" if p2 else ""}'
     player = 1 if p2 else 0
     g = start(exe, key, work, combo=True, player=player)
@@ -737,7 +754,7 @@ def check(key, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded', only=None, p2=False
         g.q(dict(cmd='set_snapshot', slot=0, addr=f'{actor + 0x40:08x}'))
         for c in range(MAX_COMBOS):
             if only and c + 1 not in only: continue
-            # Menu COMBO TRAINING : COMBO TYPE (4e ligne) puis OK (1re ligne).
+            # COMBO TRAINING menu: COMBO TYPE (4th line) then OK (1st line).
             g.w8(block + 0x7c, c)
             g.tap(held(PAD[3])); g.wait_frames(90)
             g.shot(f'combo{c + 1}.png')
@@ -745,14 +762,14 @@ def check(key, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded', only=None, p2=False
             if not expected or expected > MAX_MOVES: break
             want = [g.u16(0x800b8ce6 + 2 * i) for i in range(expected)]
             g.wait_frames(60)
-            # La demonstration part de l'etat du combattant : attendre la garde
-            # (apres Crouching Spin Kicks, Kunimitsu est encore retourne).
+            # The demonstration starts from the fighter's state: wait for the guard
+            # (after Crouching Spin Kicks, Kunimitsu is still turned around).
             end = g.frame() + 300
             while g.u16(actor + 0xa0) != IDLE and g.frame() < end: g.wait_frames(5)
             g.wait_frames(20)
             f0 = g.frame()
             g.route([(4, held(0)), (6, NONE)])           # PLAY = SELECT
-            # Le journal est efface a la fin de la demonstration : le lire pendant.
+            # The log is cleared at the end of the demonstration: read it during.
             got, end = [], g.frame() + 400
             while g.frame() < end:
                 r = g.rd(0x800b8ce0, 4 + 100)
@@ -766,14 +783,14 @@ def check(key, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded', only=None, p2=False
                 except Exception: continue
                 m = int.from_bytes(r, 'little')
                 if m != prev: changes.append((f - f0, m - BASE_ID if m >= BASE_ID else -m)); prev = m
-            # La demonstration joue-t-elle toute la liste, dans l'ordre ?
+            # Does the demonstration play the whole list, in order?
             played = [m + BASE_ID for f, m in changes if m >= 0]
             it = iter(played)
             ok = all(any(m == x for x in it) for m in want)
             results.append(dict(combo=c + 1, want=want, played=played, ok=ok))
-            print(f'{key} combo {c + 1} : {"OK" if ok else "ECHEC"}, attendu {[m - BASE_ID for m in want]},'
-                  f' joue {[m - BASE_ID for m in played]}', flush=True)
-            g.tap(held(3)); g.wait_frames(60)            # Start : retour au menu du mode
+            print(f'{key} combo {c + 1}: {"OK" if ok else "FAIL"}, expected {[m - BASE_ID for m in want]},'
+                  f' played {[m - BASE_ID for m in played]}', flush=True)
+            g.tap(held(3)); g.wait_frames(60)            # Start: back to the mode menu
             g.shot(f'combo{c + 1}-menu.png')
     finally:
         g.close()
@@ -782,15 +799,14 @@ def check(key, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded', only=None, p2=False
 
 # ---------------------------------------------------------------- paquet
 def chosen(key):
-    r = json.loads((OUT / f'{key}.json').read_text())
+    r = json.loads((measured_file(key)).read_text())
     ok, seen = [], set()
     for c in r['combos']:
-        # Deux notations du wiki peuvent mener a la meme suite (Lee : Laser Edge
-        # Machine Gun Kick et Laser Edge Kick Combo) : un seul combo.
+        # Two wiki notations can lead to the same string (Lee: Laser Edge
+        # Machine Gun Kick and Laser Edge Kick Combo): a single combo.
         if c['moves'] and len(c['moves']) >= 2 and tuple(c['moves']) not in seen:
             seen.add(tuple(c['moves'])); ok.append(c)
-    # Un perso DR : ses 10 hit combos seulement, pas les chaines (l'utilisateur, 2026-11-08 :
-    # « garde que les 10 hit combo »).
+    # A DR character: its 10 hit combos only, not the strings (design choice, 2026-11-08).
     if dr_key(key): ok = [c for c in ok if c['ten']]
     tens = [c for c in ok if c['ten']]
     short = sorted((c for c in ok if not c['ten']), key=lambda c: len(c['moves']))
@@ -810,9 +826,9 @@ def pack(key):
 
 
 def donors(guest, quiet=False):
-    """Combos des movesets que `guest` peut prendre (Tetsujin, Unknown) : un
-    paquet de donneur identique a celui d'un invite deja releve en reprend le
-    paquet de combos ; rend les cles encore a sonder."""
+    """Combos of the movesets `guest` can take (Tetsujin, Unknown): a donor pack
+    identical to that of an already probed guest reuses its combos pack;
+    returns the keys still to probe."""
     import hashlib
     md5 = lambda f: hashlib.md5(f.read_bytes()).hexdigest()
     folder, prefix = pack_prefix(guest)
@@ -833,7 +849,7 @@ def donors(guest, quiet=False):
         elif not src and not out.is_file():
             donor = f.name.split('@')[1].split('-')[0].lower() if '@' in f.name else None
             todo.append(f'{guest}@{donor}' if donor else guest)
-    if todo and not quiet: print('a sonder :', ' '.join(todo))
+    if todo and not quiet: print('to probe:', ' '.join(todo))
     return todo
 
 
@@ -846,7 +862,7 @@ def main():
             for name, c, steps in tens: print(f'10 {name:28s} {c}')
             for name, c, steps in strings: print(f'   {name:28s} {c}')
     elif cmd == 'bench':
-        # bench <n> : n jeux sondent Kazuya en meme temps ; debit total en essais / min.
+        # bench <n>: n games probe Kazuya at the same time; total throughput in trials / min.
         n = int(keys[0])
         import subprocess
         t0 = time.monotonic()
@@ -854,12 +870,12 @@ def main():
                                  stdout=subprocess.PIPE, text=True) for i in range(n)]
         outs = [k.communicate()[0] for k in kids]
         wall = time.monotonic() - t0
-        trials = sum(int(re.search(r'essais (\d+)', o).group(1)) for o in outs if re.search(r'essais (\d+)', o))
-        play = [float(re.search(r'en (\d+) s', o).group(1)) for o in outs if re.search(r'en (\d+) s', o)]
-        print(f'{n} jeux : {trials} essais en {wall:.0f} s (demarrages compris), essais seuls {play} s,'
-              f' {60 * trials / max(play or [wall]):.1f} essais / min', flush=True)
+        trials = sum(int(re.search(r'trials (\d+) in', o).group(1)) for o in outs if re.search(r'trials (\d+) in', o))
+        play = [float(re.search(r'in (\d+) s', o).group(1)) for o in outs if re.search(r'in (\d+) s', o)]
+        print(f'{n} games: {trials} trials in {wall:.0f} s (start-ups included), trials alone {play} s,'
+              f' {60 * trials / max(play or [wall]):.1f} trials / min', flush=True)
     elif cmd == 'probe' and any(k.startswith('--jobs=') for k in keys):
-        # Un jeu par invite, au plus n a la fois (le tout dans une seule place de slot.py).
+        # One game per guest, at most n at a time.
         n = next(int(k[7:]) for k in keys if k.startswith('--jobs='))
         rest = [k for k in keys if not k.startswith('--jobs=')]
         todo = [k for k in rest if not k.startswith('--')]
@@ -880,7 +896,7 @@ def main():
         tag = next((k[6:] for k in keys if k.startswith('--tag=')), None)
         for key in [k for k in keys if not k.startswith('--')]: probe(key, port, only, exe, command, tag, '--dropped' in keys)
     elif cmd == 'trace':
-        # trace <cle> "<commande>" <delai,delai,...> [...] : chaque changement de coup
+        # trace <key> "<command>" <delay,delay,...> [...]: each change of move
         key, commands = keys[0], keys[1].split(';')
         g = start(ROOT / 'build-opt-dbg/Tekken_3_Expanded', key, RUN / f'trace-{key}')
         try:
@@ -890,9 +906,9 @@ def main():
                 tl = timeline(parse(command), gaps)
                 print(command, flush=True)
                 logs = p.play(tl)
-                print('delais', gaps, 'appuis', press_frames(tl), 'droite = avant', p.side, flush=True)
-                print('  changements', p.changes, flush=True)
-                print('  journal', [(m['frame'], m['move'] - p.base) for m in logs], flush=True)
+                print('delays', gaps, 'presses', press_frames(tl), 'right = forward', p.side, flush=True)
+                print('  changes', p.changes, flush=True)
+                print('  log', [(m['frame'], m['move'] - p.base) for m in logs], flush=True)
         finally:
             g.close()
     elif cmd == 'check':
@@ -903,17 +919,17 @@ def main():
         everything = not keys
         for key in keys or sorted(p.stem for p in OUT.glob('*.json') if p.stem != 'wiki'):
             folder, prefix = pack_prefix(key)
-            if not folder.is_dir() or not (OUT / f'{key}.json').is_file(): print(f'{key} : ignore'); continue
+            if not folder.is_dir() or not (measured_file(key)).is_file(): print(f'{key}: skipped'); continue
             data, n = pack(key)
             (folder / f'{prefix}-combos.bin').write_bytes(data)
-            print(f'{key:16s} {n} combos, {len(data)} octets')
-        if everything:                               # Tetsujin, Unknown : leurs donneurs
+            print(f'{key:16s} {n} combos, {len(data)} bytes')
+        if everything:                               # Tetsujin, Unknown: their donors
             for guest in sorted({p.parent.parent.name for p in WORK.glob('*/guest/*@*-TTT1-combat.jmv')}):
                 donors(guest, quiet=True)
     elif cmd == 'wiki':
-        # wiki <cle> ... : pour chaque combo ecarte, la page du coup sur le wiki
-        # dit-elle qu'il existe dans TTT pour ce personnage, et sous quelles
-        # commandes ? Les variantes sont ajoutees aux candidats (wiki.json).
+        # wiki <key> ...: for each rejected combo, does the move's wiki page
+        # say it exists in TTT for this character, and under which commands?
+        # The variants are added to the candidates (wiki.json).
         import subprocess, urllib.parse
         def page(title):
             q = dict(action='parse', page=title, prop='wikitext', format='json', redirects=1)
@@ -923,8 +939,8 @@ def main():
             except Exception: return None
         found = json.loads((OUT / 'wiki.json').read_text()) if (OUT / 'wiki.json').is_file() else {}
         for key in keys:
-            r = json.loads((OUT / f'{key}.json').read_text())
-            text = (SRC / f'{key}.wiki').read_text()
+            r = json.loads((measured_file(key)).read_text())
+            text = wiki_file(key).read_text()
             name = PAGES.get(key, key.capitalize()).split()[0]
             for c in [c for c in r['combos'] if not c['moves']]:
                 target = None
@@ -934,7 +950,7 @@ def main():
                     for m in re.finditer(r'\[\[([^|\]]+)(?:\|([^\]]*))?\]\]', text):
                         if (m.group(2) or m.group(1)).strip() == c['name'].strip(): target = m.group(1); break
                 w = page(target) if target else None
-                if not w: print(f'{key:10s} {c["name"]:34s} page introuvable'); continue
+                if not w: print(f'{key:10s} {c["name"]:34s} page not found'); continue
                 captions = [g.strip() for g in re.findall(r'\|\s*(TTT[^|\n<]*)', w) if not g.startswith('TTT2')]
                 in_ttt = any(g == 'TTT' or name.lower() in g.lower() for g in captions)
                 m = re.search(r'\|\s*Command\s*=\s*(.*)', w)
@@ -944,17 +960,17 @@ def main():
                     v = re.sub(r"\(.*?\)|''", '', v).strip().strip(',')
                     if v and (not note or 'TTT' in note or 'onward' in note or 'TK3' in note):
                         variants.append(v)
-                print(f'{key:10s} {c["name"]:34s} TTT : {"oui" if in_ttt else "non"} {captions} ; variantes {variants}')
+                print(f'{key:10s} {c["name"]:34s} TTT: {"yes" if in_ttt else "no"} {captions}; variants {variants}')
                 if in_ttt:
                     for v in variants:
                         if v != c['command'] and parse(v):
                             found.setdefault(key, []).append(dict(name=c['name'], command=v, ten=c['ten'], page=target))
         (OUT / 'wiki.json').write_text(json.dumps(found, indent=1))
     elif cmd == 'donors':
-        # donors <invite> : combos de chaque moveset qu'il peut prendre. Un paquet
-        # de donneur identique au paquet d'un invite deja releve en reprend les
-        # combos ; les autres (personnages de Tekken 3 pour Unknown) sont a
-        # sonder : probe <invite>@<donneur>.
+        # donors <guest>: combos of each moveset it can take. A donor pack
+        # identical to the pack of an already probed guest reuses its combos;
+        # the others (Tekken 3 characters for Unknown) are to be probed:
+        # probe <guest>@<donor>.
         for guest in keys: donors(guest)
     else:
         sys.exit(__doc__)

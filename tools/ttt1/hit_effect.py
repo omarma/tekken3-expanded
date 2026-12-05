@@ -1,44 +1,44 @@
-"""Effet de coup fort d'un personnage TTT1 -> paquet d'effet au format Tekken 3.
+"""Strong-hit effect of a TTT1 character -> effect pack in the Tekken 3 format.
 
-TTT1 (releve en VRAM, tools/ttt1_hit_effect_capture.lua) : deux pages 256 x 256
-en 4 bits cote a cote, 16 images 64 x 64 chacune rangees 4 par ligne, pages
-(512, 256) puis (576, 256) du joueur 1, palette 16 couleurs en (512, 64).
-L'effet joue les images de la premiere page puis celles de la seconde, une par
-trame : 30 en tout pour la plupart (Lee, Jack-2), les 10 dernieres eteintes par
-la couleur de sommet (0x80 -> 0x21) ; images vides comprises (0 pour l'eclair
-des Mishima, 3 pour les etincelles de Roger / Alex). Releve par
-tools/ttt1_hit_effect_order.lua (issue #14 : seule la premiere page etait lue,
-l'effet perdait sa fin, l'explosion centrale des Jacks par exemple).
+TTT1 (read from VRAM, tools/ttt1_hit_effect_capture.lua): two 256 x 256 4-bit
+pages side by side, 16 images of 64 x 64 each, 4 per row, pages (512, 256)
+then (576, 256) for player 1, 16-colour palette at (512, 64). The effect plays
+the images of the first page then those of the second, one per frame: 30 in
+all for most (Lee, Jack-2), the last 10 faded out by the vertex colour
+(0x80 -> 0x21); empty images included (0 for the Mishimas' lightning, 3 for
+Roger's / Alex's sparks). Logged by tools/ttt1_hit_effect_order.lua (issue
+#14: only the first page was read, so the effect lost its end, the Jacks'
+central explosion for instance).
 
-Tekken 3 : dans le fichier de chaque personnage, une suite de TIM 4 bits, un
-par image : palette 16 x 1 puis image 32 x 32 (8 x 32 demi-mots), coordonnees
-a zero (le chargeur les place : colonnes 368/376 pour le joueur 1, 496/504
-pour le joueur 2, image k en colonne k % 2 et ligne k // 2 ; palette en
-(16 * joueur, 503)). Seule la palette de la premiere image garde le bit de
-semi-transparence, comme dans les paquets d'origine. T3 joue tout le paquet,
-une image par trame, et eteint lui-meme les 10 dernieres comme TTT1 ; sa
-longueur vient d'une table par personnage (22 ou 30, src/tekken3_ttt1_roster.c,
-effect_headers) : le paquet a la longueur de l'effet TTT1, image pour image.
+Tekken 3: in each character's file, a run of 4-bit TIMs, one per image:
+16 x 1 palette then 32 x 32 image (8 x 32 halfwords), coordinates at zero
+(the loader places them: columns 368/376 for player 1, 496/504 for player 2,
+image k at column k % 2 and row k // 2; palette at (16 * player, 503)).
+Only the first image's palette keeps the semi-transparency bit, as in the
+original packs. T3 plays the whole pack, one image per frame, and fades the
+last 10 out itself like TTT1; its length comes from a per-character table
+(22 or 30, src/tekken3_ttt1_roster.c, effect_headers): the pack has the
+length of the TTT1 effect, image for image.
 """
 import struct
 import numpy as np
 from PIL import Image
 
-T3_FRAMES = 30                                   # longueur par defaut ; les Mishima 22 (hit_frames)
+T3_FRAMES = 30                                   # default length; the Mishimas 22 (hit_frames)
 SHEET_X, SHEET_Y, CLUT_X, CLUT_Y = 512, 256, 512, 64
-SHEET_X2, CLUT_X2 = 640, 528                     # joueur 2 : planche et palette plus a droite
+SHEET_X2, CLUT_X2 = 640, 528                     # player 2: sheet and palette further right
 
 
 def sheet(vram_bytes, player=0):
-    """(indices 256 x 512 : les deux pages, palette 16) de l'effet du joueur 1
-    (player 0) ou du joueur 2 (player 1, le CPU : Unknown au combat final) dans
-    la VRAM TTT1."""
+    """(256 x 512 indices: the two pages, 16-colour palette) of the effect of
+    player 1 (player 0) or player 2 (player 1, the CPU: Unknown in the final
+    fight) in TTT1's VRAM."""
     V = np.frombuffer(vram_bytes, np.uint16).reshape(1024, 1024)
     sx, cx = (SHEET_X2, CLUT_X2) if player else (SHEET_X, CLUT_X)
     blk = V[SHEET_Y:SHEET_Y + 256, sx:sx + 128]
     idx = np.stack([(blk >> (4 * k)) & 15 for k in range(4)], -1).reshape(256, 512)
     pal = V[CLUT_Y, cx:cx + 16].copy()
-    if not idx.any() or not pal.any(): raise ValueError('planche d effet vide')
+    if not idx.any() or not pal.any(): raise ValueError('empty effect sheet')
     return idx.astype(np.uint8), pal
 
 
@@ -48,9 +48,9 @@ def rgb(pal):
 
 
 def shrink(idx64, pal):
-    """Image 64 x 64 indexee -> 32 x 32 dans la meme palette : moyenne des
-    couleurs par blocs 2 x 2, puis couleur la plus proche. Les pixels vides
-    (couleur 0x0000, non dessinee) restent vides si le bloc l'est en majorite."""
+    """Indexed 64 x 64 image -> 32 x 32 in the same palette: colours averaged
+    by 2 x 2 blocks, then the nearest colour. Empty pixels (colour 0x0000, not
+    drawn) stay empty if most of the block is."""
     col = rgb(pal)
     empty = pal == 0
     c = col[idx64].reshape(32, 2, 32, 2, 3)
@@ -65,7 +65,7 @@ def shrink(idx64, pal):
 
 
 def image(idx, k):
-    """Image k de l'effet (0..31) : page k // 16, rang (k % 16) // 4, colonne k % 4."""
+    """Image k of the effect (0..31): page k // 16, row (k % 16) // 4, column k % 4."""
     x, y = (k // 16) * 256 + (k % 4) * 64, (k % 16) // 4 * 64
     return idx[y:y + 64, x:x + 64]
 
@@ -84,8 +84,8 @@ def tim(img32, pal):
 
 
 def t3_pack(vram_bytes, player=0, count=T3_FRAMES):
-    """Paquet d'effet T3 (TIM a la suite, count images) depuis la VRAM TTT1 du
-    joueur 1 ou 2."""
+    """T3 effect pack (TIMs in a row, count images) from the TTT1 VRAM of
+    player 1 or 2."""
     idx, pal = sheet(vram_bytes, player)
     first = pal.copy()
     rest = pal & 0x7fff
@@ -93,25 +93,24 @@ def t3_pack(vram_bytes, player=0, count=T3_FRAMES):
 
 
 HFX_MAGIC, HFX_VERSION, HFX_SIZE = b'HFX6', 1, 64
-HFX_PALETTE_FADE = 1                             # drapeau : fondu par les palettes, pas par la couleur de sommet
+HFX_PALETTE_FADE = 1                             # flag: fade through the palettes, not the vertex colour
 
 
 def hfx_pack(vram_bytes, player=0, count=T3_FRAMES, order=None, palette=None):
-    """Paquet 64 x 64 (F12) : les images TTT1 telles quelles, que le runtime
-    met en VRAM haute (src/tekken3_ttt1_combat.c, hit_effect_64) au lieu du
-    32 x 32 du paquet T3, qui reste le repli. Little-endian :
+    """64 x 64 pack (F12): the TTT1 images as they are, which the runtime
+    puts in upper VRAM (src/tekken3_ttt1_combat.c, hit_effect_64) instead of
+    the 32 x 32 of the T3 pack, which stays the fallback. Little-endian:
 
-      char[4] 'HFX6', u16 version 1, u16 images n, u16 cote (64),
-      u16 palettes p (1 : commune ; n : une par image), u16 drapeaux
-      (bit 0 : fondu par les palettes, la couleur de sommet reste a 0x80),
-      u16 0 ; puis p palettes de 16 couleurs ; puis n images 4 bits, 32 octets
-      par ligne (pixel de gauche dans le quartet bas), 64 lignes.
+      char[4] 'HFX6', u16 version 1, u16 images n, u16 side (64),
+      u16 palettes p (1: shared; n: one per image), u16 flags
+      (bit 0: fade through the palettes, the vertex colour stays at 0x80),
+      u16 0; then p palettes of 16 colours; then n 4-bit images, 32 bytes
+      per row (left pixel in the low nibble), 64 rows.
 
-    TTT1 : une palette, le fondu des 10 dernieres par la couleur de sommet
-    comme T3. Les etincelles de TTT PS2 (F13) ont une palette par image.
-    order : les images de la planche dans cet ordre (le brouillard de TTT1,
-    pris dans la planche de la fumee) ; palette : 16 couleurs a la place de
-    celle de la planche."""
+    TTT1: one palette, the last 10 faded by the vertex colour like T3. The
+    sparks of TTT PS2 (F13) have one palette per image.
+    order: the sheet's images in this order (TTT1's mist, taken from the
+    smoke sheet); palette: 16 colours in place of the sheet's."""
     idx, pal = sheet(vram_bytes, player)
     if palette is not None: pal = np.frombuffer(palette, '<u2')
     order = list(range(count)) if order is None else order
@@ -122,7 +121,7 @@ def hfx_pack(vram_bytes, player=0, count=T3_FRAMES, order=None, palette=None):
 
 
 def hfx_preview(pack, scale=2):
-    """Planche de controle d'un paquet 64 x 64 (fond noir)."""
+    """Contact sheet of a 64 x 64 pack (black background)."""
     magic, _, n, size, p, _, _ = struct.unpack_from('<4s6H', pack)
     pals = np.frombuffer(pack, '<u2', 16 * p, 16).reshape(p, 16)
     o = 16 + 32 * p
@@ -135,7 +134,7 @@ def hfx_preview(pack, scale=2):
 
 
 def preview(pack, scale=4):
-    """Planche de controle des images du paquet (fond noir, melange additif)."""
+    """Contact sheet of the pack's images (black background, additive blend)."""
     out, o = [], 0
     while o < len(pack):
         pal = np.array(struct.unpack_from('<16H', pack, o + 20), np.uint16)

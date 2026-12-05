@@ -165,10 +165,13 @@ static int other_menu_frame(const Tekken3SelectorPacket *packets, size_t count,
                  (bar == 3 || (menu_fades == 3 && menu_glyphs >= 6))) ||
                 (kind == 2 && base && gradients == 3 &&
                  (roster == 0x1FFFFFu || expanded_roster == 0x3FFFFFu ||
-                  /* The TTT1 guests' Tag page, rows of six filled from
-                   * its first cell. A partial eight-column grid is a
-                   * frame still being drawn, not a page. */
-                  (six_roster >= 0x3Fu &&
+                  /* The TTT1 guests' Tag page or the DR characters'
+                   * page, rows of six filled from its first cell: one
+                   * cell or more, the DR page having from one character
+                   * while they are imported (no other grid has a cell at
+                   * x 77 + 36k). A partial eight-column grid is a frame
+                   * still being drawn, not a page. */
+                  (six_roster &&
                    (six_roster & (six_roster + 1u)) == 0)))) {
                 out->arena_lo = lo;
                 out->arena_hi = hi;
@@ -176,7 +179,7 @@ static int other_menu_frame(const Tekken3SelectorPacket *packets, size_t count,
                 out->backdrop_height = 480;
                 out->layout_kind = kind;
                 out->roster_columns = kind == 2 ? (roster == 0x1FFFFFu ? 7 :
-                                       six_roster >= 0x3Fu ? 6 : 8) : 0;
+                                       expanded_roster == 0x3FFFFFu ? 8 : 6) : 0;
                 out->choice_panel = kind == 2 && choice_panel;
                 if (out->choice_panel) {
                     for (int side = 0; side < 2; side++) {
@@ -562,15 +565,16 @@ Tekken3SelectorPlacement tekken3_selector_place(
         return r;
     }
 
-    /* The selector's looping centre video is not the 40-tile cabinet
-     * background. It is this exact six-SPRT overlay immediately preceding the
-     * base packet in both alternating arenas. Suppress only its native-wide
-     * copy: the guest can keep advancing it without repainting the selector. */
+    /* The PLAYER / THE KING OF IRON FIST TOURNAMENT 3 / SELECT banner
+     * (sel_bg_draw: three pieces in six SPRTs, x 84..282, y 58..150),
+     * immediately preceding the base packet in both alternating arenas. It
+     * lies under the scrolling cabinet tiles and shows through their open
+     * texels; it stays centred in 16:9 (suppressed here until 2026-11-21, it
+     * was missing from the selector). */
     if (packet->opcode == 0x65u && rel >= -0xEC && rel <= -0x20 &&
         packet->y >= 48 && packet->y + packet->height <= 160 &&
         packet->height <= 40) {
         r.role = TEKKEN3_SELECTOR_BACKDROP;
-        r.suppress_sidecar = margin > 0;
         return r;
     }
     if (packet->opcode == 0x38u && packet->x <= 0 &&

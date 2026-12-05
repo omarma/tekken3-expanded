@@ -126,12 +126,7 @@ def donors(args, wanted):
         print(f'{name}: {len(entry["donors"])} movesets, {args.jobs} at a time...', flush=True)
         parallel(args.jobs, [(f'{key}@{d}', importer(args, key, '--moveset', d), LOGS / f'{key}@{d}.log')
                              for d in entry['donors']])
-        out = WORK / key / 'guest'
-        ready = [d for d in entry['donors'] if (out / f'{name}@{d.capitalize()}-TTT1-combat.jmv').is_file()]
-        mode = 'switch button\n' if entry.get('donor_switch') == 'button' else ''
-        (out / f'{name}-TTT1-donors.txt').write_text(
-            mode + ''.join(f'{d.capitalize()} {I.donor_moveset(entry, TABLE, d)}\n' for d in ready))
-        missing = sorted(set(entry['donors']) - set(ready))
+        missing = sorted(set(entry['donors']) - set(I.write_donors(key, entry, TABLE)))
         if missing: raise RuntimeError(f'{name}: movesets not imported: {", ".join(missing)}')
 
 
@@ -257,22 +252,33 @@ def hit_effect_64():
     ttt1_hitspark.write()
 
 
-def reconvert_costumes(key, what):
-    """A guest's costumes converted again as a full import writes them: model, textures, face,
-    springs, .hilt and .stick of each (captures and ROM regions reused)."""
-    name = key.capitalize()
-    if not imported(key):
-        print(f"{what}: skipped ({name} not imported)", flush=True)
-        return
-    sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt1'), str(ROOT / 'tools/ttt1/model')]
-    import ttt1_import as I
-    report = json.loads((WORK / f'{key}/import-report.json').read_text())
-    ram, out = WORK / f'captures/{key}-select-ram.bin', WORK / f'{key}/guest'
+def costumes_of(key):
+    """(rank, slot, TTT1 model) of each costume of an imported guest that the import converted."""
+    report = json.loads((WORK / key / 'import-report.json').read_text())
     for c, slot in enumerate(TABLE[key].get('costumes') or [report['keys']['slot']], 1):
         model = WORK / key / ('ttt1.3dm' if c == 1 else f'costume{c}/ttt1.3dm')
-        if slot is None or not model.is_file() or not (out / f'{name}-TTT1-arcade-P{c}.3dm').is_file(): continue
-        m = I.model(ram, slot, out, name, model.parent, c)
+        if slot is None or not model.is_file() or \
+                not (WORK / key / 'guest' / f'{key.capitalize()}-TTT1-arcade-P{c}.3dm').is_file(): continue
+        yield c, slot, model
+
+
+def reconvert(key):
+    """An imported guest's costumes converted again as a full import writes them: model, textures,
+    face, springs, .hilt and .stick of each (captures and ROM regions reused)."""
+    sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt1'), str(ROOT / 'tools/ttt1/model')]
+    import ttt1_import as I
+    ram, out = WORK / 'captures' / f'{key}-select-ram.bin', WORK / key / 'guest'
+    for c, slot, model in costumes_of(key):
+        m = I.model(ram, slot, out, key.capitalize(), model.parent, c)
         print(f'  {key} costume {c}: {m["bytes"]} bytes', flush=True)
+
+
+def reconvert_costumes(key, what):
+    """One guest's costumes converted again (reconvert), or the reason they are not."""
+    if not imported(key):
+        print(f"{what}: skipped ({key.capitalize()} not imported)", flush=True)
+        return
+    reconvert(key)
 
 
 def unknown_hilt_step(roster, work):
@@ -345,16 +351,7 @@ def half_welds_step(roster, work):
     """Guests' models converted again with half welds on whole vertices (convert.half_welds, B70):
     model, textures, face and springs of each costume, as a full import writes them (captures
     and ROM regions reused), then Devil Jin's model."""
-    sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt1'), str(ROOT / 'tools/ttt1/model')]
-    import ttt1_import as I
-    for key in [k for k in characters() if imported(k)]:
-        report = json.loads((WORK / key / 'import-report.json').read_text())
-        ram, name, out = WORK / 'captures' / f'{key}-select-ram.bin', key.capitalize(), WORK / key / 'guest'
-        for c, slot in enumerate(TABLE[key].get('costumes') or [report['keys']['slot']], 1):
-            model = WORK / key / ('ttt1.3dm' if c == 1 else f'costume{c}/ttt1.3dm')
-            if slot is None or not model.is_file() or not (out / f'{name}-TTT1-arcade-P{c}.3dm').is_file(): continue
-            m = I.model(ram, slot, out, name, model.parent, c)
-            print(f'  {key} costume {c}: {m["bytes"]} bytes', flush=True)
+    for key in [k for k in characters() if imported(k)]: reconvert(key)
     devil_jin()
 
 
@@ -365,12 +362,9 @@ def accessories_step(roster, work):
     import accessories, convert
     from fmt import load
     for key in [k for k in characters() if imported(k)]:
-        report = json.loads((WORK / key / 'import-report.json').read_text())
         ram = (WORK / 'captures' / f'{key}-select-ram.bin').read_bytes()
-        for c, slot in enumerate(TABLE[key].get('costumes') or [report['keys']['slot']], 1):
-            model = WORK / key / ('ttt1.3dm' if c == 1 else f'costume{c}/ttt1.3dm')
+        for c, slot, model in costumes_of(key):
             out = WORK / key / 'guest' / f'{key.capitalize()}-TTT1-arcade-P{c}.acc'
-            if slot is None or not model.is_file() or not out.with_suffix('.3dm').is_file(): continue
             convert.convert(load(model), keep=accessories.keep_rows(ram, slot))
             springs = accessories.write(out, ram, slot, {s: t for s, t in convert.S2T.items() if s > 20})
             if not springs['swinging']: out.unlink()

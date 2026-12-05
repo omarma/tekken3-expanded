@@ -1,4 +1,4 @@
-"""Rejoue l'assemblage natif d'une image, valide contre la sonde."""
+"""Replays the native assembly of one frame, validated against the probe."""
 import sys,struct
 sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from fmt import *; from probe_read import *
@@ -15,7 +15,7 @@ def tails_of(b,start,ttt1):
         p+=4*words; out.append(vals)
     return out
 def variants(b,ttt1=False):
-    """Un bloc de positions peut enchainer plusieurs listes completes (poses de main)."""
+    """A position block can chain several complete lists (hand poses)."""
     out=[]; p=0
     while p+16<=len(b):
         a=parse_a(b[p:]); t=tails_of(b[p:],a['used'],ttt1)
@@ -40,7 +40,7 @@ def nvariants(m,r,ttt1=False):
     try: return len(variants(block(m,wp[12]),ttt1))
     except Exception: return 1
 def frames(recs,m1):
-    """Decoupe les appels du modele m1 en images (ligne 1 = debut)."""
+    """Splits the calls of model m1 into frames (row 1 = start)."""
     fr=[];cur=[]
     for r in recs:
         if not (m1<=r['a0']<m1+30000): continue
@@ -66,18 +66,18 @@ def camspace(g,v):
     R,T,_,_,_=g
     return [T[k]+(R[k][0]*v[0]+R[k][1]*v[1]+R[k][2]*v[2])/4096 for k in range(3)]
 SEAMS=[]
-WMODE='propre'    # TTT1 : poids/16 (octet haut du champ) sur le sommet propre ; PS1 : moitie
-WMODE_G={}        # surcharge par groupe (0,1,2) si besoin
-EXPORT_PRE=True   # TTT1 : groupe 1 depose la valeur brute (avant ponderation)
-TTT1_IDX={'g1':'demi','g2':'direct','cache':'direct','case':'demi'}   # valide sur Jun (renderer arcade) : 100 %
-TTT1_EXACT=True   # TTT1 : regle exacte du renderer arcade (parts ponderees)
-G1_EXPORT=True    # TTT1 : le groupe 1 depose-t-il dans le cache ?
-G4_EXPORT_PRE=False  # TTT1 : groupe 4 depose la valeur brute
-G4_BLEND=True     # TTT1 : groupe 4 pondere (poids/16 sur le propre) ; valide sur Jun
+WMODE='own'       # TTT1: weight/16 (high byte of the field) on the own vertex; PS1: half
+WMODE_G={}        # per-group override (0,1,2) if needed
+EXPORT_PRE=True   # TTT1: group 1 stores the raw value (before weighting)
+TTT1_IDX={'g1':'half','g2':'direct','cache':'direct','case':'half'}   # validated on Jun (arcade renderer): 100 %
+TTT1_EXACT=True   # TTT1: exact rule of the arcade renderer (weighted parts)
+G1_EXPORT=True    # TTT1: does group 1 store into the cache?
+G4_EXPORT_PRE=False  # TTT1: group 4 stores the raw value
+G4_BLEND=True     # TTT1: group 4 weighted (weight/16 on the own vertex); validated on Jun
 LAST_CACHE={}
-WRITERS={'cache':{},'tampon':{}}   # derniere piece ayant ecrit chaque entree
+WRITERS={'cache':{},'scratch':{}}   # last piece that wrote each entry
 def assemble(frame,m,ttt1=False,xform=None,variants=None,cache_init=None):
-    """Rejoue l'assemblage : renvoie {ligne: liste de points 3D par emplacement}."""
+    """Replays the assembly: returns {row: list of 3D points per slot}."""
     cache=dict(cache_init or {}); scratch=[None]*128; out={}; cachew={}; scratchw=[16]*128
     for ri,rec in frame:
         a=vlist(m,ri,ttt1,(variants or {}).get(ri,0))
@@ -102,10 +102,10 @@ def assemble(frame,m,ttt1=False,xform=None,variants=None,cache_init=None):
         s=s0; copies=[]; before=list(scratch); cache0=dict(cache); beforew=list(scratchw); cachew0=dict(cachew)
         avg=lambda A,B:[(A[k]+B[k])/2 for k in range(3)]
         if ttt1 and TTT1_EXACT:
-            # Regle du renderer arcade (func_8010DC94, GPF 0x3D) : poids/16.
-            # Le moteur somme des coordonnees ECRAN ; en 3D on ramene chaque
-            # somme au total de ses poids (x 16/total) : meme point a l'ecran,
-            # profondeur correcte (sinon pointes dans l'axe de la camera).
+            # Arcade renderer rule (func_8010DC94, GPF 0x3D): weight/16.
+            # The engine sums SCREEN coordinates; in 3D each sum is scaled back
+            # by the total of its weights (x 16/total): same point on screen,
+            # correct depth (otherwise spikes along the camera axis).
             sc=lambda A,w:[A[k]*w/16 for k in range(3)]
             def comb(part,pw,v,w):
                 tot=pw+w; S=[part[k]+v[k]*w/16 for k in range(3)]
@@ -114,7 +114,7 @@ def assemble(frame,m,ttt1=False,xform=None,variants=None,cache_init=None):
                 for f in grp:
                     if s>=len(L): break
                     idx=cv(f&0xff,'cache'); t=cv(f&0xff,'case')-1
-                    w=(f>>8)&0x1f          # 16 = plein (mesure sur la sonde Kazuya)
+                    w=(f>>8)&0x1f          # 16 = full (measured on the Kazuya probe)
                     v=L[s]
                     if v is not None:
                         if gi==0:
@@ -132,9 +132,9 @@ def assemble(frame,m,ttt1=False,xform=None,variants=None,cache_init=None):
         else:
             def avg(A,B,fl=None,gi=None):
                 mode=WMODE_G.get(gi,WMODE)
-                if not ttt1 or mode=='moitie' or fl is None: return [(A[k]+B[k])/2 for k in range(3)]
+                if not ttt1 or mode=='half' or fl is None: return [(A[k]+B[k])/2 for k in range(3)]
                 w=min(16,fl>>8)/16
-                if mode=='propre': return [A[k]*w+B[k]*(1-w) for k in range(3)]
+                if mode=='own': return [A[k]*w+B[k]*(1-w) for k in range(3)]
                 return [A[k]*(1-w)+B[k]*w for k in range(3)]
             for gi,grp in enumerate(a['tails'][:5]):
                 for f in grp:
@@ -149,8 +149,8 @@ def assemble(frame,m,ttt1=False,xform=None,variants=None,cache_init=None):
                         if flag and 0<=t<128 and before[t] is not None and L[s] is not None:
                             SEAMS.append((ri,sum((L[s][k]-before[t][k])**2 for k in range(3))**.5)); L[s]=avg(L[s],before[t],f,gi)
                     elif gi==3:
-                        # Mesure (sonde Jin) : depot de la moitie (drapeau) ou du sommet entier ;
-                        # l'emplacement ne reprend JAMAIS la valeur du cache. En 3D : depot du sommet.
+                        # Measured (Jin probe): stores the half (flag) or the whole vertex;
+                        # the slot NEVER takes back the cache value. In 3D: store the vertex.
                         raw4=L[s]
                         if ttt1 and flag and idx in cache and G4_BLEND and L[s] is not None:
                             L[s]=avg(L[s],cache[idx],f)
@@ -160,10 +160,10 @@ def assemble(frame,m,ttt1=False,xform=None,variants=None,cache_init=None):
                     s+=1
         prev_high=list(scratch)
         scratch[:len(L)]=L; scratchw[:len(L)]=[16]*len(L)
-        for k in range(len(L)): WRITERS['tampon'][k]=(ri,'liste')
+        for k in range(len(L)): WRITERS['scratch'][k]=(ri,'list')
         for t,sl,flag in copies:
             if 0<=t<128 and L[sl] is not None:
-                scratch[t]=[L[sl][k]*flag/16 for k in range(3)] if (ttt1 and TTT1_EXACT) else L[sl]; WRITERS['tampon'][t]=(ri,5)
+                scratch[t]=[L[sl][k]*flag/16 for k in range(3)] if (ttt1 and TTT1_EXACT) else L[sl]; WRITERS['scratch'][t]=(ri,5)
                 if ttt1 and TTT1_EXACT: scratchw[t]=flag
         out[ri]=list(scratch)
     LAST_CACHE.clear(); LAST_CACHE.update(cache)

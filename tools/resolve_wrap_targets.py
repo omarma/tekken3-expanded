@@ -10,6 +10,12 @@ Prints one `symbol|defining_file|wrapper_file` record per symbol; the wrapper
 field is empty when no src/*.c defines it, which means a generated wrapper the
 caller must supply. Fails loudly rather than guessing: a symbol with no
 definition, or more than one, stops the configure step.
+
+--definitions-only leaves the wrapper field empty for every symbol: the
+caller knows each wrapper's file (CMakeLists.txt reads the game's from the
+sources of the build being configured, tools/collect_wraps.py), and two
+sources of src/ may define the same wrapper when only one of them is ever
+built.
 """
 
 from __future__ import annotations
@@ -68,6 +74,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=Path, required=True)
     ap.add_argument("--symbols", required=True, help="semicolon or comma separated")
+    ap.add_argument("--definitions-only", action="store_true",
+                    help="do not look for the wrappers under src/: the caller knows them")
     args = ap.parse_args()
 
     root: Path = args.root.resolve()
@@ -104,6 +112,9 @@ def main() -> int:
             continue
         # Wrappers are not all void: spu_snapshot_read returns int and
         # tekken3_outfits_input returns uint16_t.
+        if args.definitions_only:
+            records.append(f"{sym}|{defs[0]}|")
+            continue
         hits = [f for f, t in wrapper_text.items() if _defines(t, f"__wrap_{sym}")]
         if len(hits) > 1:
             names = ", ".join(str(f.relative_to(root)) for f in hits)

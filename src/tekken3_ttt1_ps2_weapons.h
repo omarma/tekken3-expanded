@@ -1,4 +1,4 @@
-/* Unknown's PS2 weapons (F29, GH#120, TIPS.md sections 226 and 227): her own
+/* Unknown's PS2 weapons (F29, GH#120): her own
  * katana (Yoshimitsu's style) and dagger (Kunimitsu's) of Tekken Tag Tournament
  * PS2, read on the player's disc by the setup (tools/ps2/ttt_weapons.py) and
  * drawn in her hand instead of the arcade's energy blade under PS2 EFFECTS

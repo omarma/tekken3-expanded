@@ -204,6 +204,14 @@ def download(name: str, url: str, expected: str, algorithm: str = "sha1", say=re
     return target
 
 
+def remove_tree(path, best_effort: bool = False) -> bool:
+    """tools/remove_tree.py: read-only and system folders too (B191)."""
+    if str(ROOT / "tools") not in sys.path:
+        sys.path.append(str(ROOT / "tools"))
+    from remove_tree import remove_tree as remove
+    return remove(path, best_effort=best_effort)
+
+
 def long_path(path: Path) -> str:
     """Windows: the NDK's deepest files pass 260 characters under a long folder."""
     text = str(path.resolve())
@@ -281,7 +289,7 @@ def tool_folders(say=report) -> dict[str, Path]:
         if not (marker.is_file() and marker.read_text().strip() == expected):
             zipped = download(name, BASE_URL + archive, expected, say=say)
             say(f"Unpacking the Android tools: {name}", "This only happens the first time.")
-            shutil.rmtree(long_path(path) if path.exists() else path, ignore_errors=True)
+            remove_tree(long_path(path) if path.exists() else path, best_effort=True)
             unpack(zipped, TOOLS)
             if not path.is_dir():
                 raise Stop(f"{archive} did not unpack to {folder}.")
@@ -345,7 +353,7 @@ def portable_jdk(say=report) -> Path:
     if not (marker.is_file() and marker.read_text().strip() == expected and jdk_home(folder)):
         zipped = download("Java", JDK_URL + archive, expected, "sha256", say=say)
         say("Unpacking the Android tools: Java", "This only happens the first time.")
-        shutil.rmtree(long_path(folder) if folder.exists() else folder, ignore_errors=True)
+        remove_tree(long_path(folder) if folder.exists() else folder, best_effort=True)
         unpack(zipped, TOOLS)
         if not jdk_home(folder):
             raise Stop(f"{archive} did not unpack to {JDK_RELEASE}.")
@@ -440,7 +448,7 @@ def build(*, out: Path = DEFAULT_OUT, bios_test: bool = False, defines=(), say=r
     say(message, detail) shows progress, run(command, env) runs a build step
     (and raises when it fails); env: the environment to start from. Raises
     Stop for what the player can fix. disc_sector_log: the game records the
-    disc sectors it reads (docs/android-size.md). plain_disc: the disc's
+    disc sectors it reads. plain_disc: the disc's
     tracks go in as plain .bin instead of packed."""
     if not bios_test and (not GAME_MARKER.is_file() or not CUE.is_file()):
         raise Stop("Set up the game first: run Setup Tekken 3, then this.")
@@ -470,7 +478,7 @@ def build(*, out: Path = DEFAULT_OUT, bios_test: bool = False, defines=(), say=r
         "--cmake", cmake, "--ninja", ninja,
         "-DPython3_EXECUTABLE=" + sys.executable,
         "-DPSX_DEBUG_TOOLS=OFF", "-DPSX_DEBUG_SERVER_LITE=OFF", "-DPSX_NETPLAY=OFF",
-        "-DPSXRECOMP_BIOS_STEMS=OpenBIOS", "-DTEKKEN3_BUILD_PC_PORT=OFF",
+        "-DPSXRECOMP_BIOS_STEMS=OpenBIOS",
     ]
     app_icon = icon(say)
     if app_icon:
@@ -536,7 +544,7 @@ def main() -> int:
     parser.add_argument("-D", dest="define", action="append", default=[],
                         help="extra CMake option for the Android build")
     parser.add_argument("--disc-sector-log", action="store_true",
-                        help="the game records the disc sectors it reads (docs/android-size.md)")
+                        help="the game records the disc sectors it reads (see tools/disc_usage.py)")
     parser.add_argument("--plain-disc", action="store_true",
                         help="put the disc's tracks in as plain .bin (a bigger APK) "
                              "instead of losslessly packed")

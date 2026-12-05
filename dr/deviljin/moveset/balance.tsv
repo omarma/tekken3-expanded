@@ -1,0 +1,13 @@
+command	dr_move	field	dr	retained	reference	rule	note	validated
+1+3	ThrmvLB2_00	throw damage	35	30	30	R146	same move as TTT1 1+3	2026-11-29
+d+3	Dj_t_slk00	damage	12	5	5	R144	same move as TTT1 d+3	2026-11-29
+f+2	Jz_rp00F	free	48	35	1	R144	same move as TTT1 f+2; guard advantage -12 -> +1 (reference +1)	2026-11-29
+d/b+2	Dv_gepan00	damage	18	14	10	R144	same role as TTT1 d/b+2	2026-11-29
+d/b+2	Dv_gepan00	free	58	48	-2	R144	same role as TTT1 d/b+2; guard advantage -17 -> -7 (reference -2)	2026-11-29
+f+1+3	ThrmvLB2_00F	throw damage	35	30	30	R146	same role as TTT1 1+3	2026-11-29
+f+2+4	ThrmvRB2_00F	throw damage	35	30	30	R146	same role as TTT1 1+3	2026-11-29
+u+1+2	Dv_beam_01	damage	30	26	20	R144	same role as TTT1 u+1+2	2026-11-29
+d+3+4, -	jz_c20E	free	64	55	-12	R144	same move as TTT1 d+3+4, -; guard advantage -21 -> -12 (reference -12)	2026-11-29
+f,f, 3	Dv_com_01	free	50	57	-12	R144	same move as TTT1 f,f, 3; guard advantage -5 -> -12 (reference -12)	2026-11-29
+N,b,N,f+2, 1, -, d+2	JIN_co02	damage	21	15	15	R144	same move as TTT1 N,b,N,f+2, 1, -, d+2	2026-11-29
+b+4	Jz_keriage0	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-11-29

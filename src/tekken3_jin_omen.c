@@ -5,7 +5,7 @@
  * property 0x45 once converted): the Devil face, red eye, tattooed forehead
  * and gem. Jin on his TTT1 moves (motion mode 4) keeps his Tekken 3 model,
  * whose face is one 32 x 64 8-bit image the engine's expression table points
- * at (0x800959CC by model, positions 0x8009579C, sizes 0x8009586C; TIPS § 20).
+ * at (0x800959CC by model, positions 0x8009579C, sizes 0x8009586C).
  * While the expression lasts, the mark (Jin-TTT1-omen-mark.bin in the TTT1
  * asset root, tools/ttt1_jin_omen_mark.py) is painted over that image.
  *
@@ -18,17 +18,23 @@
  * unless the engine has replaced them meanwhile (an expression copy, a new
  * fight). An engine expression during the Omen (a blink) is painted again.
  * TEKKEN3_JIN_OMEN_MARK overrides the file.
+ *
+ * Only for that Tekken 3 model: Jin drawn by a TTT1 model (F32) shows the
+ * arcade's own mark through the face machine (tekken3_ttt1_face_tick).
  */
 #include "psx_runtime.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
+#include "tekken3_t3_roster.h"
 #include "gpu_render.h"
 #include "tekken3_ttt1_assets.h"
+#include "tekken3_jin_omen.h"
+#include "tekken3_ttt1_mod.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { JIN_ID = 9, DEVIL_EXPRESSION = 5, MARK_W = 32, MARK_H = 64, WORDS = MARK_W / 2 };
-enum { ACTOR = 0x800a9228, STRIDE = 0x188c };
+enum { DEVIL_EXPRESSION = 5, MARK_W = 32, MARK_H = 64, WORDS = MARK_W / 2 };
 enum { FACE_TABLE = 0x800959cc, FACE_POSITIONS = 0x8009579c, FACE_SIZES = 0x8009586c };
 /* Jin's other images on that palette, in his page (VRAM words, player 1;
  * measured on the polygons that use it): his expressions above the shown
@@ -85,7 +91,7 @@ static void mark_used(unsigned char *used, const uint16_t *words, int n) {
 
 /* The shown face of this player's model (16 x 64 VRAM words), or 0. */
 static int locate(unsigned player, int *x, int *y) {
-    unsigned model = psx_mod_read_half(ACTOR + player * STRIDE + 0x1c);
+    unsigned model = tekken3_actor_half(player, TEKKEN3_ACTOR_MODEL);
     if (model > 51) return 0;                          /* guests: model 52, no engine expressions */
     uint32_t entry = psx_mod_read_word(FACE_TABLE + model * 4);
     if ((entry >> 24) == 0xff) return 0;
@@ -168,7 +174,10 @@ static void paint(unsigned player, Face *f) {
 void tekken3_jin_omen_face(unsigned player, unsigned character, int advanced, int expression, unsigned duration) {
     if (player > 1) return;
     Face *f = &faces[player];
-    if (character != JIN_ID) { restore(player, f, 1); f->timer = 0; return; }
+    /* Drawn by a TTT1 model (natives' default since F32, Devil Jin): its band holds other
+     * images at the PS1 face's, ear's and palette's places (the mark landed on his shoulder,
+     * B196). Its own expression 5 and forehead show the mark (tekken3_ttt1_face_tick). */
+    if (character != TEKKEN3_T3_JIN || tekken3_ttt1_native_model_player(player)) { restore(player, f, 1); f->timer = 0; return; }
     if (expression == DEVIL_EXPRESSION) f->timer = duration ? duration : 1;
     else if (expression >= 0) f->timer = 0;
     else if (advanced && f->timer) f->timer--;

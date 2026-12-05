@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Tetsujin's and Kinjin's tail on Roger's and Alex's moves (feat/tetsujin-tail, GH#223).
+"""Tetsujin's and Kinjin's tail on Roger's and Alex's moves (GH#223).
 
 Neither TTT1 nor Tekken 3 gives Tetsujin a tail: TTT1's Tetsujin has no
-accessory block and no piece, whatever moveset he draws (TIPS.md section 78).
+accessory block and no piece, whatever moveset he draws.
 Tekken 5 Dark Resurrection does it for Mokujin: his combat model carries a
 hidden tail (a mesh group on joint 114, four soft bones 111..114 under the
 pelvis, sprung by the game's MOP physics, textured like his body), shown when
-he fights with Roger Jr.'s moves (handoff/mokujin-roger-tail.md). This is that
+he fights with Roger Jr.'s moves. This is that
 tail for Tetsujin, with Mokujin's shapes and proportions (measured in the ISO,
 model 1992, mesh group 1): three identical bars, eight-sided and bevelled at
 both ends, two interlocked chain links at each joint (root, between the bars,
@@ -156,7 +156,7 @@ def ball(mesh, cx):
 
 def material(stick):
     """Material of the sword's blade (the first STK1 block): the body's page and palette."""
-    if stick[:4] != b'STK1': raise ValueError('pas un .stick')
+    if stick[:4] != b'STK1': raise ValueError('not a .stick')
     return struct.unpack_from('<3H', stick, 4)[2]
 
 

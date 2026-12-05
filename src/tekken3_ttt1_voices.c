@@ -4,26 +4,30 @@
 #include "psx_runtime.h"
 #include "savestate.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
+#include "tekken3_bytes.h"
+#include "tekken3_t3_roster.h"
 #include "psx_sha256.h"
 #include "spu.h"
 #include "audio_trace.h"
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_arcade_stages.h"
+#include "tekken3_ttt1_voices.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_ttt1_sfx.h"
+#include "tekken3_select_name.h"
+#include "tekken3_cine.h"
+#include "tekken3_ttt_music.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-extern unsigned tekken3_ttt1_player_motion_mode(unsigned player);
 extern void __real_func_80040C90(CPUState *cpu);
 extern void __real_spu_render(int16_t *out, int frames);
 extern void __real_spu_set_host_mix_volume(int sfx, int music);
 extern void __real_spu_init(void);
 extern int __real_spu_snapshot_read(const uint8_t *p, uint32_t len);
-/* TTT1 sounds other than voices: tekken3_ttt1_sfx.c. */
-extern void tekken3_ttt1_sfx_mix(int16_t *out,int frames,int audible,const int16_t main_volume[2],int gain);
-extern void tekken3_ttt1_sfx_stop(void);
-extern void tekken3_ttt1_sfx_tick(void);
 
 typedef struct { const unsigned char *pcm; uint32_t frames; } GuestSample;
 typedef struct { unsigned id, group, slot; uint32_t pos, calls; } GuestVoice;
@@ -71,23 +75,17 @@ typedef struct {
 static GuestBank banks[2];
 static GuestVoice voices[2][2];
 static int sfx_gain = 100, music_gain = 100, music_muted;
-/* A cinematic's music (src/tekken3_cine.c) mutes the game's. */
-extern int tekken3_cine_music_mix(int16_t *out,int frames,int audible,int gain,int *mute);
-/* So does a TTT stage's music (tekken3_ttt_music.c, TTT Stages). */
-extern int tekken3_ttt_music_mix(int16_t *out,int frames,int audible,const int16_t main_volume[2],int gain);
-extern void tekken3_ttt_music_state_reset(void);
 static uint32_t telemetry;
 
-static uint32_t rd32(const unsigned char *p) {
-    return p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
-}
+/* A signed 16-bit sample. Not tekken3_rd16 converted to int16_t: the same
+ * value, but not the same instructions with every compiler (AArch64). */
 static int16_t rd16(const unsigned char *p) {
     return (int16_t)(p[0] | (unsigned)p[1]<<8);
 }
-extern int tekken3_devil_jin_player(unsigned player);
+/* Jin on his DR moves with his DR body keeps his cries too. */
 /* Devil Jin plays TTT1 moves (mode 2) but keeps Jin's cries (native_cry). */
 static int guest_active(unsigned p) {
-    return p<2 && tekken3_ttt1_player_motion_mode(p)==2 && !tekken3_devil_jin_player(p);
+    return p<2 && tekken3_ttt1_player_motion_mode(p)==2 && !tekken3_jin_drawn_player(p);
 }
 static int load_bank(unsigned p);
 /* F35: a native on its DR moves (mode 4) whose pack has <Name>-DR-voices.juv
@@ -171,7 +169,7 @@ static int load_bank(unsigned p) {
     /* The pack states its own length; the old fixed 527148 was Jun's. */
     unsigned char head[32];
     if(fread(head,1,sizeof head,f)!=sizeof head){fclose(f);return 0;}
-    unsigned size=rd32(head+8), count=rd32(head+12);
+    unsigned size=tekken3_rd32(head+8), count=tekken3_rd32(head+12);
     if(size<32 || size>8u*1024*1024 || count<1 || count>MAX_SAMPLES ||
        size<32+count*16){fclose(f);return 0;}
     unsigned char *data=(unsigned char*)malloc(size);
@@ -187,14 +185,14 @@ static int load_bank(unsigned p) {
         ok=!tekken3_guest_digests_frozen() ||
            !strcmp(hash,"a83562e4efd6d6d0db0e23ed8a7a6cb4cb5972e74fad66d873d3122ef81a0be3");
     }
-    ok=ok && rd32(data)==0x3156554a && rd32(data+4)==1 && rd32(data+16)==44100;
+    ok=ok && tekken3_rd32(data)==0x3156554a && tekken3_rd32(data+4)==1 && tekken3_rd32(data+16)==44100;
     /* Payload contiguity and bounds are still enforced; only the requirement
      * that the i-th sample be numbered 160+i is gone - it described Jun. */
     uint32_t next=32+count*16;
     for(unsigned i=0;ok && i<count;i++) {
         const unsigned char *entry=data+32+i*16;
-        uint32_t offset=rd32(entry+4),frames=rd32(entry+8);
-        unsigned group=rd32(entry+12)>>16, index=rd32(entry+12)&65535;
+        uint32_t offset=tekken3_rd32(entry+4),frames=tekken3_rd32(entry+8);
+        unsigned group=tekken3_rd32(entry+12)>>16, index=tekken3_rd32(entry+12)&65535;
         if(offset!=next || offset>size || !frames || frames>(size-offset)/2 ||
            group<GROUP_MIN || group>GROUP_MAX || index>=MAX_SAMPLES) {
             ok=0;break;
@@ -207,13 +205,13 @@ static int load_bank(unsigned p) {
     }
     k->bank=data;
     k->sample_count=count;
-    k->pool=rd32(data+20);k->odds=rd32(data+24);
+    k->pool=tekken3_rd32(data+20);k->odds=tekken3_rd32(data+24);
     for(unsigned i=0;i<count;i++) {
         const unsigned char *entry=k->bank+32+i*16;
-        k->samples[i].pcm=k->bank+rd32(entry+4);
-        k->samples[i].frames=rd32(entry+8);
-        k->ids[i]=rd32(entry);
-        unsigned group=rd32(entry+12)>>16;
+        k->samples[i].pcm=k->bank+tekken3_rd32(entry+4);
+        k->samples[i].frames=tekken3_rd32(entry+8);
+        k->ids[i]=tekken3_rd32(entry);
+        unsigned group=tekken3_rd32(entry+12)>>16;
         k->group_slot[group][k->group_count[group]++]=(unsigned char)i;
     }
     for(unsigned g=GROUP_MIN;g<=GROUP_MAX;g++)
@@ -233,7 +231,7 @@ static int load_bank(unsigned p) {
 void tekken3_ttt1_voices_tick(void) {
     tekken3_ttt1_sfx_tick();
     for(unsigned p=0;p<2;p++) {
-        if(!bank_voiced(p) || psx_mod_read_half(0x800ae204)!=8)
+        if(!bank_voiced(p) || psx_mod_read_half(TEKKEN3_SCREEN)!=TEKKEN3_SCREEN_FIGHT)
             voices[p][CRY_VOICE].group=voices[p][KO_VOICE].group=0;
         if(telemetry) {
             /* +0..+16 the cries' voice, +20..+28 the KO voice: commands,
@@ -276,17 +274,17 @@ static void native_cry(CPUState *cpu) {
  * (0x80041590); in the pose only, sound_play (0x800753BC) is given the
  * landing of the common bank instead (tone 1, event 0x104F, which Gon plays
  * himself when he lands), on the cry's channel and volume: key bank 01,
- * channel 6, volume 6, program 0, tone 1. Chosen by ear by the user over the
+ * channel 6, volume 6, program 0, tone 1. Chosen by ear over the
  * jump landing (tone 12), the take-off (tone 5) and no sound. The Jacks'
  * crash is an event of their own scripts (0x7098, 0x80040DF4): untouched. */
-enum { GON=17, GON_POSE_FIRST=0xd67, GON_POSE_LAST=0xd6a, GON_CRASH=0x2007, GON_FALL=0x4000|6<<10|6<<6|1,
-       FIGHTER=0x800a9228, FIGHTER_SIZE=0x188c, NESTED_RETURN=0x80010000 };
+enum { GON_POSE_FIRST=0xd67, GON_POSE_LAST=0xd6a, GON_CRASH=0x2007, GON_FALL=0x4000|6<<10|6<<6|1 };
+enum { NESTED_RETURN=0x80010000u };
 static int gon_pose_fall(CPUState *cpu) {
     unsigned p=cpu->gpr[4];
     if(p>1 || (cpu->gpr[6]&65535)!=GON_CRASH)return 0;
-    uint32_t a=FIGHTER+p*FIGHTER_SIZE;
+    uint32_t a=tekken3_actor(p);
     unsigned move=psx_mod_read_half(a+0xa0);
-    if(psx_mod_read_half(a+0x18)!=GON || move<GON_POSE_FIRST || move>GON_POSE_LAST)return 0;
+    if(psx_mod_read_half(a+TEKKEN3_ACTOR_ID)!=TEKKEN3_T3_GON || move<GON_POSE_FIRST || move>GON_POSE_LAST)return 0;
     fprintf(stderr,"Gon: Tarzan pose fall, P%u move %03X cry %04X -> common sound %04X\n",p+1,move,GON_CRASH,GON_FALL);
     /* a nested call that stops at a return address never reached */
     uint32_t ra=cpu->gpr[31];
@@ -305,7 +303,7 @@ void __wrap_func_80040C90(CPUState *cpu) {
         fprintf(stderr,"SOUNDLOG P%u voice %04X table %u ra=%08X\n",cpu->gpr[4]+1,cpu->gpr[6]&65535,cpu->gpr[5],cpu->gpr[31]);
     if((cpu->pc==0 || cpu->pc==0x80040c90) && gon_pose_fall(cpu))return;
     if((cpu->pc==0 || cpu->pc==0x80040c90) && cpu->gpr[4]<2 &&
-       tekken3_ttt1_player_motion_mode(cpu->gpr[4])==2 && tekken3_devil_jin_player(cpu->gpr[4]))native_cry(cpu);
+       tekken3_ttt1_player_motion_mode(cpu->gpr[4])==2 && tekken3_jin_drawn_player(cpu->gpr[4]))native_cry(cpu);
     unsigned p=cpu->gpr[4], command=cpu->gpr[6]&65535;
     if((cpu->pc==0 || cpu->pc==0x80040c90) && p<2 && tekken3_ttt1_player_motion_mode(p)==4 && !dr_voiced(p))native_cry(cpu);
     /* A guest without voices must not borrow the cries of Jin, whose
@@ -326,8 +324,11 @@ void __wrap_func_80040C90(CPUState *cpu) {
          * names no cry, is DR's own draw of an attack cry: one of the bank's
          * first `pool` attack cries, `odds` times in 256 (measured in DR;
          * Tekken 3 draws once in 4 from its own list). T3 has already set
-         * the cry's cooldown: a draw without a cry stays silent. */
-        if(group==2 && index==DR_DRAW && !guest_active(p)) {
+         * the cry's cooldown: a draw without a cry stays silent. A guest on
+         * a DR pack of moves draws the same way when its bank carries DR's
+         * draw (odds set, tools/psp/dr_move_sounds.py): without it the draw's
+         * index fell on the bank's first attack cry every time. */
+        if(group==2 && index==DR_DRAW && (!guest_active(p) || k->odds)) {
             unsigned pool=k->pool && k->pool<k->group_count[2]?k->pool:k->group_count[2];
             if((dr_rand()&255)>=k->odds) {
                 if(soundlog)fprintf(stderr,"%s voice: P%u DR draw, no cry\n",tekken3_guest_name_for(p),p+1);
@@ -348,6 +349,10 @@ void __wrap_func_80040C90(CPUState *cpu) {
      * the KO cry and its own echo task. Logged for tools/test_ko_echo.py. */
     if((cpu->pc==0 || cpu->pc==0x80040c90) && p<2 && (cpu->gpr[6]&65535)>>12==GROUP_KO && !bank_voiced(p))
         fprintf(stderr,"TTT1 voices: P%u native KO cry %04X\n",p+1,cpu->gpr[6]&65535);
+    /* B194: a native on its TTT1 model shows the board's cry face with its attack cries
+     * (on TTT1 moves, the index native_cry brought into its own cries). */
+    if((cpu->pc==0 || cpu->pc==0x80040c90) && p<2)
+        tekken3_ttt1_native_face_cry(p,cpu->gpr[5],cpu->gpr[6]&65535,cpu->gpr[31]);
     __real_func_80040C90(cpu);
 }
 
@@ -358,6 +363,8 @@ static void mix_render(int16_t *out,int frames) {
     int audible=(g.ctrl&0xc000)==0xc000;
     int16_t main_volume[2]={(int16_t)spu_read(0x1f801db8),(int16_t)spu_read(0x1f801dba)};
     tekken3_ttt1_sfx_mix(out,frames,audible,main_volume,sfx_gain);
+    /* The fighter's name at the cabinet selector (src/tekken3_select_name.c). */
+    tekken3_select_name_mix(out,frames,audible,main_volume,sfx_gain);
     /* TTT stage 4's thunder (src/tekken3_arcade_stages.c), with the sounds. */
     tekken3_arcade_stages_thunder_mix(out,frames,audible,main_volume,sfx_gain);
     int embu_music=0;
@@ -372,7 +379,7 @@ static void mix_render(int16_t *out,int frames) {
         GuestVoice *v=&voices[p][which];
         if(!v->group || !banks[p].loaded)continue;
         if(!(guest_active(p) || (tekken3_ttt1_player_motion_mode(p)==4 && !tekken3_devil_jin_player(p))) ||
-           psx_mod_read_half(0x800ae204)!=8){v->group=0;continue;}
+           psx_mod_read_half(TEKKEN3_SCREEN)!=TEKKEN3_SCREEN_FIGHT){v->group=0;continue;}
         const GuestSample *sample=&banks[p].samples[v->slot];
         uint32_t echoes=v->group==GROUP_KO?2:0, end=sample->frames+echoes*ECHO_DELAY;
         for(int f=0;f<frames && v->pos<end;f++,v->pos++) {
@@ -412,9 +419,9 @@ void __wrap_spu_set_host_mix_volume(int sfx,int music) {
     music_gain=music<0?0:music>100?100:music;
     __real_spu_set_host_mix_volume(sfx,music_muted?0:music);
 }
-void __wrap_spu_init(void) { stop_voices();tekken3_ttt_music_state_reset();tekken3_arcade_stages_thunder_stop();__real_spu_init(); }
+void __wrap_spu_init(void) { stop_voices();tekken3_select_name_stop();tekken3_ttt_music_state_reset();tekken3_arcade_stages_thunder_stop();__real_spu_init(); }
 int __wrap_spu_snapshot_read(const uint8_t *p,uint32_t len) {
     int result=__real_spu_snapshot_read(p,len);
-    if(result){stop_voices();tekken3_ttt_music_state_reset();tekken3_arcade_stages_thunder_stop();}
+    if(result){stop_voices();tekken3_select_name_stop();tekken3_ttt_music_state_reset();tekken3_arcade_stages_thunder_stop();}
     return result;
 }

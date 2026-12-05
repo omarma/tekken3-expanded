@@ -1,8 +1,8 @@
 /* The cinematic engine: tekken3_cine_play() plays a .cine file
- * (docs/CINE-FORMAT.md) in a fight, on a frame loop of its own. It replaced
+ * in a fight, on a frame loop of its own. It replaced
  * the old way, which played our cutscenes through Ogre's (the Arcade
  * overlay's phases 16 and 17, rewritten words, clips added to the .jmv
- * packs as fake moves; removed, TIPS.md section 130). The game's hooks it
+ * packs as fake moves; since removed). The game's hooks it
  * draws and records through: src/tekken3_cine_hooks.c.
  *
  * The loop. While a cinematic plays, the fight's phase is held at 17 (so
@@ -27,6 +27,14 @@
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "tekken3_arcade_stages.h"
+#include "tekken3_cine_props.h"
+#include "tekken3_game.h"
+#include "tekken3_cine.h"
+#include "tekken3_ttt1_roster.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_native_moves.h"
+#include "tekken3_ttt1_combat.h"
+#include "tekken3_ttt1_wolf.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,11 +42,10 @@
 
 enum { ACTORS_MAX=8, PLAYED=2, MODELS_MAX=8, FADES_MAX=64, BONES_MAX=32, CHANNELS=57, HAND_STEPS=512, WING_STEPS=1024 };
 enum { SPARKS_MAX=64, SPRITES_MAX=64, SPRITE_POINTS_MAX=32, SWAPS_MAX=16, LOADS_MAX=2*(SWAPS_MAX+1), SHOWS_MAX=64, STORMS_MAX=64 };
-enum { ACTOR0=0x800a9228, ACTOR_SIZE=0x188c, STATE=0x800ae204, PHASE=0x800ae224 };
 typedef struct { int from,to,a,b; } Fade;
 /* `filter`: a screen filter over frames from..to (both drawn). */
-enum { FILTERS_MAX=16, FILTER_VIGNETTE=0, FILTER_TINT=1 };
-typedef struct { int from,to,type,p[3]; } Filter;
+enum { FILTERS_MAX=16, FILTER_VIGNETTE=0, FILTER_TINT=1, FILTER_IRIS=2, PROP_STEPS_MAX=16, STAGE_OFFS_MAX=8 };
+typedef struct { int from,to,type,p[4]; } Filter;
 typedef struct { int frame,actor,bone,kind; } Spark;
 /* A sprite block: k soft puffs a frame, each x y z (stage), radius, alpha (0: not drawn). */
 typedef struct { int first,count,points; uint32_t colour; int32_t (*p)[5]; } Sprites;
@@ -79,6 +86,10 @@ typedef struct {
     int ttt_courtyard;                          /* its courtyard, |x|, |z| <= this (the floor), 0 no limit */
     int floor_light_look;                       /* `floor-light look`: the TTT floor's light under the look point, eye high */
     struct { int frame,type; } storms[STORMS_MAX]; int storm_count;
+    /* `prop`: from each frame on, an actor's prop held or set down (tekken3_cine_props.h). */
+    Tekken3CineProp props[PROP_STEPS_MAX]; int prop_count;
+    /* `stage-off`: frames from..to (both) black behind an actor (the stage hidden behind it). */
+    struct { int from,to; } stage_offs[STAGE_OFFS_MAX]; int stage_off_count,stage_off_actor;
 } Cine;
 static void storms(void);
 
@@ -220,7 +231,31 @@ static Cine *cine_read(const char *path) {
             if(n!=6 || c->filter_count==FILTERS_MAX || num(w[5])<0 || num(w[5])>3) ok=0;
             else c->filters[c->filter_count++]=(Filter){num(w[1]),num(w[2]),FILTER_TINT,{(int)strtoul(w[4],NULL,16),num(w[5]),0}};
         }
+        else if(!strcmp(w[0],"filter") && n>=4 && !strcmp(w[3],"iris")) {
+            if(n!=8 || c->filter_count==FILTERS_MAX) ok=0;
+            else c->filters[c->filter_count++]=(Filter){num(w[1]),num(w[2]),FILTER_IRIS,{num(w[4]),num(w[5]),num(w[6]),num(w[7])}};
+        }
         else if(!strcmp(w[0],"filter")) fprintf(stderr,"Cine: %s line %d: filter \"%s\" not played\n",path,lineno,n>3?w[3]:"");
+        else if(!strcmp(w[0],"stage-off") && (n==3 || n==4)) {
+            if(n==4) c->stage_off_actor=num(w[3]);
+            if(c->stage_off_count==STAGE_OFFS_MAX || c->stage_off_actor<0 || c->stage_off_actor>=PLAYED) ok=0;
+            else { c->stage_offs[c->stage_off_count].from=num(w[1]); c->stage_offs[c->stage_off_count++].to=num(w[2]); }
+        }
+        else if(!strcmp(w[0],"prop") && n>=4 && num(w[1])>=0 && num(w[1])<PLAYED) {
+            /* prop <i> <frame> -, prop <i> <frame> <name> world m0..m11, prop <i> <frame> <name> bone <b> m0..m11 */
+            int held=n==18 && !strcmp(w[4],"bone"),first=held?6:5;
+            Tekken3CineProp *q=&c->props[c->prop_count];
+            if(c->prop_count==PROP_STEPS_MAX || !(n==4 ? !strcmp(w[3],"-") : held || (n==17 && !strcmp(w[4],"world")))) ok=0;
+            else {
+                memset(q,0,sizeof *q);
+                q->actor=num(w[1]); q->frame=num(w[2]); q->bone=held?num(w[5]):-1;
+                if(n>4) {
+                    snprintf(q->name,sizeof q->name,"%s",w[3]);
+                    for(int k=0;k<12;k++) q->m[k]=num(w[first+k]);
+                }
+                c->prop_count++;
+            }
+        }
         else if(!strcmp(w[0],"music") && n==3) {
             snprintf(c->music,sizeof c->music,"%s/%s",c->dir,w[1]); c->music_frame=num(w[2]);
         }
@@ -297,7 +332,6 @@ static int frame_or_zero(void) { int f=tekken3_cine_engine_frame(); return f<0?0
 /* Model files a player is drawn with (a prefix under the TTT1 catalogue),
  * NULL for its own; from the cinematic's preparation on, so that a player
  * reloaded for it loads the first ones already. */
-extern int tekken3_cine_pending(void);
 const char *tekken3_cine_model(unsigned player,int *known) {
     *known=cine && (playing || tekken3_cine_pending()) && player<PLAYED && player<(unsigned)cine->actor_count && cine->actors[player].model_count;
     if(!*known) return NULL;
@@ -484,7 +518,7 @@ static int cut_at(int f) {
  * 489, 621 and 1169). Paul's spark on Hwoarang (Embu, 1834) stayed on in
  * Jun's shot from 1849; the PS2 has none. Not while an aura plays: Kazuya's
  * lightning goes on across his ending's cuts. */
-enum { EFFECTS=0x800a3408, EFFECT_SIZE=0x40, EFFECT_COUNT=3, LIGHT_TIMER=0x8009e5ec };
+enum { EFFECTS=0x800a3408u, LIGHT_TIMER=0x8009e5ecu }; enum { EFFECT_SIZE=0x40, EFFECT_COUNT=3 };
 static int cut_last=-1;
 static void cuts(void) {
     int f=tekken3_cine_engine_frame(),n=0;
@@ -514,7 +548,7 @@ static void cuts(void) {
  * ends at the function's own epilogue (0x80050EC0, its saved registers and
  * return). FRAME bytes below the stack pointer hold a fifth argument
  * (sp + 16) and some scratch (sp + SCRATCH). */
-enum { ENTRY=0x80050450, EPILOGUE=0x80050ec0, FRAME=64, SCRATCH=32 };
+enum { ENTRY=0x80050450u, EPILOGUE=0x80050ec0u }; enum { FRAME=64, SCRATCH=32 };
 static int tracing(void) {
     static int t=-1;
     if(t<0) t=getenv("TEKKEN3_CINE_TRACE")!=NULL;
@@ -534,14 +568,18 @@ static void issue(CPUState *cpu,uint32_t fn,int argc,const uint32_t *args) {
 
 /* ---- The loop ------------------------------------------------------------ */
 
-void tekken3_cine_floor_before(void);                          /* src/tekken3_cine_floor.c */
-void tekken3_cine_floor_after(CPUState *cpu,uint32_t p1,uint32_t p2);
-
 static uint32_t tiles;          /* the black tile at the display list's far end, one per buffer */
-static uint32_t ot(void) { return psx_mod_read_word(psx_mod_read_word(0x800a8c54)+4); }
+static uint32_t ot(void) { return psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT)+4); }
+/* TEKKEN3_DRAW_SKIP is the game's frame skip, not the dark arena
+ * (TEKKEN3_DARK_ARENA) these tests were written for. Only the fight's own
+ * loop sets it, and that loop does not run while a cinematic plays: the tile
+ * is linked every frame, in a dark arena too (under the tile 0x8006D7CC links
+ * for it), and the loop's call of 0x80048374 below never runs. It must not:
+ * 0x8006D7CC has called it for a dark arena already, and a primitive linked
+ * twice loops the display list. */
 static void far_tile(void) {
-    if(psx_mod_read_word(0x800adca4)) return;          /* a dark arena links its own (0x80048374) */
-    uint32_t t=tiles+16*(psx_mod_read_word(0x800adefc)&1);
+    if(psx_mod_read_word(TEKKEN3_DRAW_SKIP)) return;          /* never set here */
+    uint32_t t=tiles+16*(psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1);
     psx_mod_write_word(t+4,0x60000000u); psx_mod_write_word(t+8,0); psx_mod_write_word(t+12,0x01e00170u);
     uint32_t at=ot()+0xffc;
     /* Never twice in the list (a loop the GPU would walk for ever). */
@@ -567,7 +605,7 @@ static void far_tile(void) {
  * (rotation in the GTE as the floor left it, translation 0x800ADF70 + 0x14:
  * camera = R · p + T), linked near the front of the display list (one packet
  * a puff: E1 additive, then its polygons). */
-enum { WORLD_VIEW=0x800adf70, NEAR_PX=120, PUFFS_MAX=96, SEGMENTS=10, PUFF_WORDS=1+SEGMENTS*6+2*SEGMENTS*8 };
+enum { NEAR_PX=120, PUFFS_MAX=96, SEGMENTS=10, PUFF_WORDS=1+SEGMENTS*6+2*SEGMENTS*8 };
 static uint32_t puffs;              /* PUFFS_MAX packets per buffer */
 static void sprites(CPUState *cpu) {
     int f=tekken3_cine_engine_frame();
@@ -584,9 +622,9 @@ static void sprites(CPUState *cpu) {
      * just before, leaves its own; the puffs were thousands of units off). */
     const uint32_t *c=cpu->gte_ctrl;
     double r[9],t[3],h=(double)(c[26]&0xffff),ofx=(int32_t)c[24]/65536.0,ofy=(int32_t)c[25]/65536.0;
-    for(int i=0;i<9;i++) r[i]=(int16_t)psx_mod_read_half(WORLD_VIEW+2*(uint32_t)i);
-    for(int i=0;i<3;i++) t[i]=(int32_t)psx_mod_read_word(WORLD_VIEW+0x14+4*(uint32_t)i);
-    uint32_t base=puffs+(psx_mod_read_word(0x800adefc)&1)*PUFFS_MAX*4*(1+PUFF_WORDS),slot=ot()+4;
+    for(int i=0;i<9;i++) r[i]=(int16_t)psx_mod_read_half(TEKKEN3_WORLD_VIEW+2*(uint32_t)i);
+    for(int i=0;i<3;i++) t[i]=(int32_t)psx_mod_read_word(TEKKEN3_WORLD_VIEW+0x14+4*(uint32_t)i);
+    uint32_t base=puffs+(psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1)*PUFFS_MAX*4*(1+PUFF_WORDS),slot=ot()+4;
     static const double ring[3]={0.35,0.7,1.0},shade[4]={1.0,0.8,0.4,0.0};   /* the texture's falloff */
     int drawn=0;
     #define XY(x,y) ((((uint32_t)(int32_t)lround(y))&0xffffu)<<16|(((uint32_t)(int32_t)lround(x))&0xffffu))
@@ -646,6 +684,30 @@ static void sprites(CPUState *cpu) {
     #undef XY
 }
 
+/* ---- Props and the stage left out ------------------------------------------- */
+
+static int hidden(unsigned p);
+static int stage_off(void);
+/* Each actor's `prop` step of this frame (the last one begun), handed to the
+ * props' drawing, which draws it with the actor (none when hidden). */
+static void draw_props(CPUState *cpu) {
+    (void)cpu;
+    int f=tekken3_cine_engine_frame();
+    for(unsigned p=0;p<PLAYED;p++) {
+        const Tekken3CineProp *s=NULL;
+        if(f>=0 && p<(unsigned)cine->actor_count)
+            for(int i=0;i<cine->prop_count;i++)
+                if(cine->props[i].actor==(int)p && cine->props[i].frame<=f && (!s || cine->props[i].frame>=s->frame)) s=&cine->props[i];
+        tekken3_cine_props_frame(p,s && s->name[0] && !hidden(p)?s:NULL,p<(unsigned)cine->actor_count?cine->actors[p].place:NULL);
+    }
+    tekken3_cine_backdrop(f>=0 && stage_off()?cine->stage_off_actor:-1);
+}
+static int stage_off(void) {
+    int f=tekken3_cine_engine_frame();
+    for(int i=0;i<cine->stage_off_count;i++) if(f>=cine->stage_offs[i].from && f<=cine->stage_offs[i].to) return 1;
+    return 0;
+}
+
 /* ---- Screen filters -------------------------------------------------------- */
 
 /* Each `filter` of this frame, linked at the front of the display list (in
@@ -663,8 +725,8 @@ static void sprites(CPUState *cpu) {
  * (Gouraud from 0 on the ellipse to `force` at the corner, 16 segments a
  * quadrant, clamped at 128); a PS1 GPU cannot multiply, so the ramp is
  * subtracted (semi-transparency 2, B - F: F 0 to 255 where the PS2's alpha
- * goes 0 to 128, 255 beyond), the same on white, darker on dark colours (the
- * user's choice, 2026-11-02, over a softer ramp and a half-tone).
+ * goes 0 to 128, 255 beyond), the same on white, darker on dark colours (a
+ * design choice, 2026-11-02, over a softer ramp and a half-tone).
  *
  * tint RRGGBB mode: a full screen rectangle of this colour with the PS1
  * semi-transparency `mode` (0 B/2 + F/2, 1 B + F, 2 B - F, 3 B + F/4). TTT's
@@ -759,6 +821,42 @@ static void tint(const Filter *fl) {
     w[1]=sxy(0,0); w[2]=(uint32_t)SCREEN_H<<16|(uint32_t)(SCREEN_W+2*margin);
     chain_prim(w,3);
 }
+/* iris x y r0 r1: black outside a circle of the PS2 screen centred on (x, y),
+ * its radius going from r0 at `from` to r1 at `to` (TTT's cmd 22, 0x3AC818:
+ * Ganryu's ending closes on him). The centre and the radius follow the
+ * picture, not the filters' stretch over True Widescreen's margins (the
+ * scene is not stretched there, it shows more): x * 368 / 640 and y * 480 /
+ * 448, the circle kept round on screen; the black reaches the margins. A ring
+ * of IRIS_STEPS flat quads from the circle out to a circle round the whole
+ * screen (or the inner one where that is further); a stretch of the circle
+ * wholly outside the screen draws nothing. */
+enum { IRIS_STEPS=32 };
+static void iris(const Filter *fl,int f) {
+    double r=fl->to>fl->from?fl->p[2]+(double)(fl->p[3]-fl->p[2])*(f-fl->from)/(fl->to-fl->from):fl->p[3];
+    double cx=fl->p[0]*(double)SCREEN_W/PS2_W,cy=fl->p[1]*(double)SCREEN_H/PS2_H;
+    double rx=r*SCREEN_W/PS2_W,ry=r*SCREEN_H/PS2_H;
+    double out=0;
+    const double corner[4][2]={{-margin,0},{SCREEN_W+margin,0},{-margin,SCREEN_H},{SCREEN_W+margin,SCREEN_H}};
+    for(int k=0;k<4;k++) { double d=hypot(corner[k][0]-cx,corner[k][1]-cy); if(d>out) out=d; }
+    out+=16;
+    uint32_t w[5];
+    w[0]=0xE1000000u|1u<<10;        /* draw on the shown area */
+    chain_prim(w,1);
+    #define XY(x,y) ((((uint32_t)(int32_t)lround(y))&0xffffu)<<16|(((uint32_t)(int32_t)lround(x))&0xffffu))
+    for(int s=0;s<IRIS_STEPS;s++) {
+        double a0=s*2*3.141592653589793/IRIS_STEPS,a1=(s+1)*2*3.141592653589793/IRIS_STEPS;
+        double ix0=cx+rx*cos(a0),iy0=cy+ry*sin(a0),ix1=cx+rx*cos(a1),iy1=cy+ry*sin(a1);
+        double d0=hypot(ix0-cx,iy0-cy),d1=hypot(ix1-cx,iy1-cy);
+        if(d0>=out && d1>=out) continue;
+        double o0=d0>out?d0:out,o1=d1>out?d1:out;
+        w[0]=0x28000000u;           /* black, opaque */
+        w[1]=XY(ix0,iy0); w[2]=XY(ix1,iy1);
+        w[3]=XY(cx+(ix0-cx)/(d0>0?d0:1)*o0,cy+(iy0-cy)/(d0>0?d0:1)*o0);
+        w[4]=XY(cx+(ix1-cx)/(d1>0?d1:1)*o1,cy+(iy1-cy)/(d1>0?d1:1)*o1);
+        chain_prim(w,5);
+    }
+    #undef XY
+}
 static void filters(void) {
     int f=tekken3_cine_engine_frame();
     if(f<0 || !cine->filter_count) return;
@@ -768,11 +866,11 @@ static void filters(void) {
         return;
     }
     margin=psx_mod_widescreen_x_margin(); if(margin<0) margin=0;
-    chain_open(filter_area+(psx_mod_read_word(0x800adefc)&1)*4*FILTER_WORDS);
+    chain_open(filter_area+(psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1)*4*FILTER_WORDS);
     for(int i=0;i<cine->filter_count;i++) {
         const Filter *fl=&cine->filters[i];
         if(f<fl->from || f>fl->to) continue;
-        if(fl->type==FILTER_VIGNETTE) vignette(fl); else tint(fl);
+        if(fl->type==FILTER_VIGNETTE) vignette(fl); else if(fl->type==FILTER_IRIS) iris(fl,f); else tint(fl);
     }
     chain_close();
 }
@@ -791,7 +889,7 @@ static int records(void) {
         }
     }
     for(unsigned p=0;p<PLAYED;p++) {
-        uint32_t x=ACTOR0+p*ACTOR_SIZE,stance=psx_mod_read_word(x+0x54);
+        uint32_t x=tekken3_actor(p),stance=psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE);
         saved_record[p][0]=stance; saved_record[p][1]=psx_mod_read_word(x+0x4c);
         if(stance<0x80010000u) return 0;
         for(unsigned k=0;k<56;k+=4) psx_mod_write_word(record[p]+k,psx_mod_read_word(stance+k));
@@ -807,14 +905,14 @@ static int records(void) {
  * only once its moves are in the guests' pool: copied again while the
  * pre-roll lasts. */
 static void hold(unsigned p) {
-    uint32_t x=ACTOR0+p*ACTOR_SIZE;
-    if(tekken3_cine_engine_frame()<0 && psx_mod_read_word(x+0x54)!=record[p]) {
-        uint32_t stance=psx_mod_read_word(x+0x54);
+    uint32_t x=tekken3_actor(p);
+    if(tekken3_cine_engine_frame()<0 && psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)!=record[p]) {
+        uint32_t stance=psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE);
         for(unsigned k=4;k<56;k+=4) if(k!=24 && k!=28 && k!=32) psx_mod_write_word(record[p]+k,psx_mod_read_word(stance+k));
         saved_record[p][0]=stance; saved_record[p][1]=psx_mod_read_word(x+0x4c);
     }
-    psx_mod_write_word(x+0x54,record[p]); psx_mod_write_word(x+0x4c,record[p]);
-    psx_mod_write_half(x+0x5a,HELD-1); psx_mod_write_half(x+0x58,HELD); psx_mod_write_half(x+0x50,HELD);
+    psx_mod_write_word(x+TEKKEN3_ACTOR_MOVE,record[p]); psx_mod_write_word(x+0x4c,record[p]);
+    psx_mod_write_half(x+0x5a,HELD-1); psx_mod_write_half(x+TEKKEN3_ACTOR_FRAME,HELD); psx_mod_write_half(x+0x50,HELD);
     aura(p);
 }
 
@@ -823,7 +921,7 @@ static void hold(unsigned p) {
 static void background(void) {
     /* Version 1 loads no arena: in another one than the cinematic's (a
      * test in any fight), that arena's own colour. */
-    int arena=psx_mod_read_byte(0x800adc84);
+    int arena=psx_mod_read_byte(TEKKEN3_ARENA);
     if(arena!=cine->arena) {
         static int told;
         if(!told++) fprintf(stderr,"Cine: played in arena %d, not its own %d\n",arena,cine->arena);
@@ -831,7 +929,7 @@ static void background(void) {
     int colour=cine->background;
     if(colour<0) colour=cine->dark || arena>=14?0:(int)(psx_mod_read_word(0x80097a64+(uint32_t)arena*4)&0x00ffffffu);
     for(unsigned i=0;i<4;i++) psx_mod_write_word(0x8009e73cu+i*16,0x60000000u|(uint32_t)colour);
-    psx_mod_write_byte(0x800afaa0,(uint8_t)cine->dark);
+    psx_mod_write_byte(TEKKEN3_DARK_ARENA,(uint8_t)cine->dark);
 }
 
 /* ---- The floor's grid --------------------------------------------------- */
@@ -850,16 +948,15 @@ static void background(void) {
  * centred on the point looked at, a camera at the floor's level (the Embu's
  * Eddy) sent it thousands of units away. */
 enum { FLOOR_X=0xf68, FLOOR_Z=0xf70, APART=6000, TTT_AHEAD=8000 };
-extern int tekken3_cine_camera(int16_t eye[3],int16_t target[3]);
 static int stage_forced;
 /* A TTT stage's floor (`ttt-stage`, 15 x 15 cells of 1 300 on stage 4): the
  * Embu's camera, up to ~6 000 from Jin looking away, saw the grid's edge at
- * the foot of the stairs and the balustrades (frames 630-720, 1340-1380: the
- * user). Centred on where the line of sight meets the floor, TTT_AHEAD at
+ * the foot of the stairs and the balustrades (frames 630-720,
+ * 1340-1380). Centred on where the line of sight meets the floor, TTT_AHEAD at
  * most ahead of the eye along the floor (the Eddy shots look level), with
  * its 8 neighbours, kept within `ttt-stage`'s courtyard (stage 4: 12 350,
  * the cell edge past the balustrades' feet; 10 000 and 11 050 left bands,
- * the user's picture at 726). */
+ * the reference picture at 726). */
 static void ttt_floor_centre(int on) {
     int16_t eye[3],target[3];
     tekken3_ttt_floor_light(on && stage_forced && cine->floor_light_look);
@@ -876,7 +973,7 @@ static void floor_centre(int on) {
     ttt_floor_centre(on);
     if(!on) {
         if(moved) for(unsigned p=0;p<2;p++) {
-            psx_mod_write_word(ACTOR0+p*ACTOR_SIZE+FLOOR_X,kept[p][0]); psx_mod_write_word(ACTOR0+p*ACTOR_SIZE+FLOOR_Z,kept[p][1]);
+            tekken3_actor_set_word(p,FLOOR_X,kept[p][0]); tekken3_actor_set_word(p,FLOOR_Z,kept[p][1]);
         }
         moved=0;
         return;
@@ -885,7 +982,7 @@ static void floor_centre(int on) {
     if(!tekken3_cine_camera(eye,target)) return;
     double px[2],pz[2];
     for(unsigned p=0;p<2;p++) {
-        kept[p][0]=psx_mod_read_word(ACTOR0+p*ACTOR_SIZE+FLOOR_X); kept[p][1]=psx_mod_read_word(ACTOR0+p*ACTOR_SIZE+FLOOR_Z);
+        kept[p][0]=tekken3_actor_word(p,FLOOR_X); kept[p][1]=tekken3_actor_word(p,FLOOR_Z);
         px[p]=(int32_t)kept[p][0]; pz[p]=(int32_t)kept[p][1];
     }
     if((px[0]-px[1])*(px[0]-px[1])+(pz[0]-pz[1])*(pz[0]-pz[1])<(double)APART*APART) return;
@@ -897,8 +994,8 @@ static void floor_centre(int on) {
     double x=eye[0]+t*d[0],z=eye[2]+t*d[2];
     unsigned near=(x-px[1])*(x-px[1])+(z-pz[1])*(z-pz[1])<(x-px[0])*(x-px[0])+(z-pz[0])*(z-pz[0]);
     for(unsigned p=0;p<2;p++) {
-        psx_mod_write_word(ACTOR0+p*ACTOR_SIZE+FLOOR_X,kept[near][0]);
-        psx_mod_write_word(ACTOR0+p*ACTOR_SIZE+FLOOR_Z,kept[near][1]);
+        tekken3_actor_set_word(p,FLOOR_X,kept[near][0]);
+        tekken3_actor_set_word(p,FLOOR_Z,kept[near][1]);
     }
     moved=1;
 }
@@ -916,20 +1013,7 @@ static void floor_centre(int on) {
  * files come from src/tekken3_cine_swap.c: read once in the pre-roll (each
  * character the cinematic changes to, then the actor's own again), served at
  * once at the change, which then takes a single frame. */
-extern int tekken3_guest_id(const char *key);
-extern int tekken3_t3_key_id(const char *key);
-extern void tekken3_guest_follow(unsigned player,unsigned id,unsigned costume);
-extern int tekken3_native_moves_force(unsigned player,unsigned id);
-extern int tekken3_native_moves_set(unsigned player,unsigned id,const char *key,unsigned moveset,const char *source);
-extern void tekken3_ttt1_guest_now(unsigned player);
-extern void tekken3_cine_swap_loading(int on,unsigned side);
-extern void tekken3_cine_swap_forget(void);
 enum { NATIVES=23 };
-static int character_id(const char *token) {
-    if(*token>='0' && *token<='9') return atoi(token);
-    int k=tekken3_guest_id(token);
-    return k>=0?k:tekken3_t3_key_id(token);
-}
 static const char *segment_character(const Actor *a,int s,int *costume) {
     *costume=s<0?a->costume:a->swaps[s].costume;
     return s<0?a->character:a->swaps[s].character;
@@ -976,7 +1060,7 @@ static void plan_loads(void) {
 /* Before the game loads the actor: who it is to the roster and the moves. */
 static int load_begin(unsigned p,int s,int *id,int *costume) {
     const char *who=segment_character(&cine->actors[p],s,costume);
-    if((*id=character_id(who))<0) { fprintf(stderr,"Cine: no character \"%s\" for actor %u\n",who,p); return 0; }
+    if((*id=tekken3_cine_character_id(who))<0) { fprintf(stderr,"Cine: no character \"%s\" for actor %u\n",who,p); return 0; }
     tekken3_guest_follow(p,(unsigned)*id,(unsigned)*costume);
     if(*id<NATIVES) {
         /* A native plays the poses on its TTT1 moves (mode 4), as the scene loads it. */
@@ -993,14 +1077,14 @@ static int load_begin(unsigned p,int s,int *id,int *costume) {
  * 1 its first frame (0x800B4060, state 0); then a frame each (state 1,
  * without the script). Everything kept across a call is static. */
 static int run(CPUState *cpu) {
-    const uint32_t p1=ACTOR0,p2=ACTOR0+ACTOR_SIZE;
+    const uint32_t p1=TEKKEN3_ACTOR0,p2=TEKKEN3_ACTOR1;
     static unsigned p;
     static uint32_t x,a,b,s0,v,bit;
     static int k,id,costume; static uint32_t keep[12];
     switch(line) { case 0:
     plan_loads();
     for(k=0;k<load_count;k++) {
-        p=loads[k].player; x=ACTOR0+p*ACTOR_SIZE;
+        p=loads[k].player; x=tekken3_actor(p);
         if(!load_begin(p,loads[k].segment,&id,&costume)) { loaded[p]=loads[k].segment; continue; }
         for(unsigned i=0;i<12;i++) keep[i]=psx_mod_read_word(x+i*4);
         /* The last frame's display list may still wait in libgpu's queue (it
@@ -1011,10 +1095,10 @@ static int run(CPUState *cpu) {
          * loaders hold it with this counter only while they run). */
         CALL(0x80029638,1);
         CALL(0x8004f274,x,(uint32_t)id,(uint32_t)costume);
-        CALL(0x8002d1dc,H(x+0x16));
-        psx_mod_write_half(x+0x16,(uint16_t)cpu->gpr[2]);
+        CALL(0x8002d1dc,H(x+TEKKEN3_ACTOR_MOVES));
+        psx_mod_write_half(x+TEKKEN3_ACTOR_MOVES,(uint16_t)cpu->gpr[2]);
         CALL(0x80069aa8,0);
-        CALL(0x8006c618,(uint32_t)psx_mod_read_half(0x800adc84),H(p1+0x1c),H(p2+0x1c),H(p1+0x16),H(p2+0x16));
+        CALL(0x8006c618,(uint32_t)psx_mod_read_half(TEKKEN3_ARENA),H(p1+TEKKEN3_ACTOR_MODEL),H(p2+TEKKEN3_ACTOR_MODEL),H(p1+TEKKEN3_ACTOR_MOVES),H(p2+TEKKEN3_ACTOR_MOVES));
         CALL(0x80069f74,0);         /* the move table's new slot: its file read, relocated */
         CALL0(0x8006a158);          /* each player on its slot's moves (0x8002CE14, 0x8002D07C) */
         /* The files loaded on this side (0x800A0898 + 2 * side) forgotten: the
@@ -1038,7 +1122,7 @@ static int run(CPUState *cpu) {
          * packets, in places the new one's now fill: emptied, in case it is
          * sent again before the next frame rebuilds it. */
         {
-            uint32_t cur=psx_mod_read_word(0x800adefc)&1,other=ot()+(cur?-0x1000u:0x1000u);
+            uint32_t cur=psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1,other=ot()+(cur?-0x1000u:0x1000u);
             psx_mod_write_word(other+0xffc,0x00ffffffu);
         }
         CALL(0x8003c258,x);
@@ -1052,8 +1136,8 @@ static int run(CPUState *cpu) {
         tekken3_ttt1_guest_now(p);
         /* The engine's record again from the new character's stance (its
          * moves are another file). */
-        if(record[p] && psx_mod_read_word(x+0x54)!=record[p]) {
-            v=psx_mod_read_word(x+0x54);
+        if(record[p] && psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)!=record[p]) {
+            v=psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE);
             if(v>=0x80010000u) {
                 for(unsigned i=4;i<56;i+=4) if(i!=24 && i!=28 && i!=32) psx_mod_write_word(record[p]+i,psx_mod_read_word(v+i));
                 saved_record[p][0]=v; saved_record[p][1]=psx_mod_read_word(x+0x4c);
@@ -1071,10 +1155,10 @@ static int run(CPUState *cpu) {
         CALL0(0x80074f44);
         /* The side the human plays (0x800AFA88 + 0x1D bit 0) is the one
          * Ogre's cutscene turns into Heihachi; the rest of its setup kept. */
-        a=psx_mod_read_byte(0x800afa88+0x1d)&1?p1:p2; b=a==p1?p2:p1;
-        psx_mod_write_half(a+0x16,(uint16_t)((int16_t)psx_mod_read_half(a+0x14)/4));
-        psx_mod_write_half(a+0x18,(uint16_t)((int16_t)psx_mod_read_half(a+0x14)/4));
-        CALL(0x8006c618,(uint32_t)psx_mod_read_half(0x800adc84),H(p1+0x1c),H(p1+0x1c),H(p2+0x16),H(p2+0x16));
+        a=psx_mod_read_byte(TEKKEN3_MODE+0x1d)&1?p1:p2; b=a==p1?p2:p1;
+        psx_mod_write_half(a+TEKKEN3_ACTOR_MOVES,(uint16_t)((int16_t)psx_mod_read_half(a+0x14)/4));
+        psx_mod_write_half(a+TEKKEN3_ACTOR_ID,(uint16_t)((int16_t)psx_mod_read_half(a+0x14)/4));
+        CALL(0x8006c618,(uint32_t)psx_mod_read_half(TEKKEN3_ARENA),H(p1+TEKKEN3_ACTOR_MODEL),H(p1+TEKKEN3_ACTOR_MODEL),H(p2+TEKKEN3_ACTOR_MOVES),H(p2+TEKKEN3_ACTOR_MOVES));
         s0=psx_mod_read_byte(b+0x1e);
         CALL(0x80036310,a,cpu->gpr[29]+SCRATCH,cpu->gpr[29]+SCRATCH+4);
         CALL(0x80035ce0,a,psx_mod_read_word(cpu->gpr[29]+SCRATCH),psx_mod_read_word(cpu->gpr[29]+SCRATCH+4));
@@ -1086,14 +1170,14 @@ static int run(CPUState *cpu) {
         CALL(0x8006c63c,1,1);
         CALL(0x8006c63c,2,1);
         for(p=0;p<2;p++) {
-            x=ACTOR0+p*ACTOR_SIZE;
+            x=tekken3_actor(p);
             psx_mod_write_half(x+0x0e,0x4000); psx_mod_write_half(x+0x0c,0);
             psx_mod_write_word(x,0); psx_mod_write_word(x+4,0); psx_mod_write_word(x+8,0); psx_mod_write_half(x+0x10,0);
             psx_mod_write_half(x+0x2c,0x4000);
         }
         /* The actors' own placement (the default is the one above). */
         for(p=0;p<PLAYED && p<(unsigned)cine->actor_count;p++) {
-            const int *pl=cine->actors[p].place; x=ACTOR0+p*ACTOR_SIZE;
+            const int *pl=cine->actors[p].place; x=tekken3_actor(p);
             psx_mod_write_word(x,(uint32_t)pl[0]); psx_mod_write_word(x+4,(uint32_t)pl[1]); psx_mod_write_word(x+8,(uint32_t)pl[2]);
             psx_mod_write_half(x+0x0e,(uint16_t)pl[3]); psx_mod_write_half(x+0x2c,(uint16_t)pl[3]);
         }
@@ -1109,14 +1193,14 @@ static int run(CPUState *cpu) {
         background();
         cuts();                     /* before the frame's sparks fire */
         for(p=0;p<2;p++) {
-            x=ACTOR0+p*ACTOR_SIZE;
+            x=tekken3_actor(p);
             if(p<(unsigned)cine->actor_count) hold(p);
-            bit=psx_mod_read_word(psx_mod_read_word(x+0x54)+0x24)&0x40000000u;
-            psx_mod_write_word(psx_mod_read_word(x+0x54)+0x24,psx_mod_read_word(psx_mod_read_word(x+0x54)+0x24)&0xbfffffffu);
+            bit=psx_mod_read_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24)&0x40000000u;
+            psx_mod_write_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24,psx_mod_read_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24)&0xbfffffffu);
             CALL(0x800458c8,x,p2);
             psx_mod_write_word(0x80096ea8,1);
             CALL(0x8003a818,x);
-            psx_mod_write_word(psx_mod_read_word(x+0x54)+0x24,(psx_mod_read_word(psx_mod_read_word(x+0x54)+0x24)&0xbfffffffu)|bit);
+            psx_mod_write_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24,(psx_mod_read_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24)&0xbfffffffu)|bit);
         }
         storms();                   /* the TTT stage's lightning (`storm`) */
         CALL(0x800670fc,0);
@@ -1126,11 +1210,12 @@ static int run(CPUState *cpu) {
         tekken3_cine_floor_after(cpu,p1,p2);    /* the tiles near the camera it dropped */
         floor_centre(0);
         sprites(cpu);               /* the GTE still holds the view */
+        draw_props(cpu);            /* `prop`: held or set down, sorted by depth */
         CALL(0x8007745c,1);         /* the hit effects (Jin's lightning), as the fight's loop runs them */
         CALL0(0x8006d7cc);
-        if(!psx_mod_read_word(0x800adca4)) far_tile();
-        else CALL(0x80048374,psx_mod_read_word(0x800adefc));
-        CALL(0x80039ddc,(uint32_t)psx_mod_read_half(0x800adc84));
+        if(!psx_mod_read_word(TEKKEN3_DRAW_SKIP)) far_tile();
+        else CALL(0x80048374,psx_mod_read_word(TEKKEN3_DRAW_BUFFER));    /* never run: see far_tile */
+        CALL(0x80039ddc,(uint32_t)psx_mod_read_half(TEKKEN3_ARENA));
         CALL(0x8003ec64,p1,p2);
         CALL0(0x80039f84);
         CALL0(0x80036000);
@@ -1150,14 +1235,13 @@ static int run(CPUState *cpu) {
     return 1;
 }
 
-extern void tekken3_ttt1_embu_effects_reset(void);
 /* The fight as the cinematic found it: phase, the actors' placement (+0x00
  * to +0x2F: position, angles, base), the fill tiles' colour, the dark look,
  * and its camera: the setup starts the scripted camera (0x800670FC(2): its
  * mode at 0x800A0418, eye and target at 0x800A0428, the camera object at
  * 0x800A8C70), which the fight's own (0x800630D8, following the fighters)
  * never took back: it stayed on the cinematic's last shot. */
-enum { CAM_MODE=0x800a0400, CAM_MODE_SIZE=0x80, CAM_OBJECT=0x800a8c40, CAM_OBJECT_SIZE=0xc0 };
+enum { CAM_MODE=0x800a0400u, CAM_OBJECT=0x800a8c40u }; enum { CAM_MODE_SIZE=0x80, CAM_OBJECT_SIZE=0xc0 };
 static struct { unsigned phase; uint32_t actor[2][12],fill[4]; uint8_t dark;
                 uint32_t mode[CAM_MODE_SIZE/4],object[CAM_OBJECT_SIZE/4]; } resume;
 /* `ttt-stage` / `storm`: a TTT arcade stage drawn instead of the arena (TTT
@@ -1181,12 +1265,14 @@ int tekken3_cine_ttt_stage(void) { return cine?cine->ttt_stage:-1; }
  * fight under it. */
 static void let_go(void) {
     for(unsigned p=0;p<PLAYED && p<(unsigned)cine->actor_count;p++) {
-        uint32_t x=ACTOR0+p*ACTOR_SIZE;
-        if(saved_record[p][0]) { psx_mod_write_word(x+0x54,saved_record[p][0]); psx_mod_write_word(x+0x4c,saved_record[p][1]); }
+        uint32_t x=tekken3_actor(p);
+        if(saved_record[p][0]) { psx_mod_write_word(x+TEKKEN3_ACTOR_MOVE,saved_record[p][0]); psx_mod_write_word(x+0x4c,saved_record[p][1]); }
     }
     playing=0; line=0;
     if(stage_forced) { tekken3_ttt_stage_force(-1); stage_forced=0; }
     g_psx_gpu_allow_oversize=0;
+    tekken3_cine_props_release();
+    tekken3_cine_props_frame(0,NULL,NULL); tekken3_cine_props_frame(1,NULL,NULL); tekken3_cine_backdrop(-1);
     tekken3_cine_swap_forget();
     tekken3_ttt1_embu_effects_reset();
 }
@@ -1206,11 +1292,11 @@ static void finish(void) {
     void (*then)(void)=done; done=NULL;
     if(then) { then(); return; }
     /* Nobody takes over (a test in a fight): the fight goes on where it was. */
-    psx_mod_write_half(PHASE,(uint16_t)resume.phase);
+    psx_mod_write_half(TEKKEN3_PHASE,(uint16_t)resume.phase);
     for(unsigned p=0;p<2;p++)
-        for(unsigned k=0;k<0x30;k+=4) psx_mod_write_word(ACTOR0+p*ACTOR_SIZE+k,resume.actor[p][k/4]);
+        for(unsigned k=0;k<0x30;k+=4) tekken3_actor_set_word(p,k,resume.actor[p][k/4]);
     for(unsigned i=0;i<4;i++) psx_mod_write_word(0x8009e73cu+i*16,resume.fill[i]);
-    psx_mod_write_byte(0x800afaa0,resume.dark);
+    psx_mod_write_byte(TEKKEN3_DARK_ARENA,resume.dark);
     for(unsigned k=0;k<CAM_MODE_SIZE;k+=4) psx_mod_write_word(CAM_MODE+k,resume.mode[k/4]);
     for(unsigned k=0;k<CAM_OBJECT_SIZE;k+=4) psx_mod_write_word(CAM_OBJECT+k,resume.object[k/4]);
 }
@@ -1229,11 +1315,10 @@ static int hidden(unsigned p) {
 /* Once an actor is drawn (its draw returned: a generated function returns
  * at each call it makes), Unknown's wolf after her (src/tekken3_ttt1_wolf.c). */
 extern void __real_func_8003B4F8(CPUState *cpu);
-extern void tekken3_ttt1_wolf_after_actor(CPUState *cpu,uint32_t actor);
 void __wrap_func_8003B4F8(CPUState *cpu) {
     static uint32_t return_pc,return_sp,actor;
     if(cpu->pc==0 || cpu->pc==0x8003b4f8u) {
-        if((cpu->gpr[4]==ACTOR0 || cpu->gpr[4]==ACTOR0+ACTOR_SIZE) && hidden(cpu->gpr[4]!=ACTOR0)) {
+        if((cpu->gpr[4]==TEKKEN3_ACTOR0 || cpu->gpr[4]==TEKKEN3_ACTOR1) && hidden(cpu->gpr[4]!=TEKKEN3_ACTOR0)) {
             cpu->pc=cpu->gpr[31]; return;
         }
         return_pc=cpu->gpr[31]; return_sp=cpu->gpr[29]; actor=cpu->gpr[4];
@@ -1264,7 +1349,7 @@ extern void __real_func_80037B28(CPUState *cpu);
 void __wrap_func_80037B28(CPUState *cpu) {
     if(playing && (cpu->pc==0 || cpu->pc==0x80037b28u))
         for(unsigned p=0;p<PLAYED;p++)
-            if(cpu->gpr[4]==psx_mod_read_word(ACTOR0+p*ACTOR_SIZE+0x1274) && shadowless(p)) {
+            if(cpu->gpr[4]==tekken3_actor_word(p,0x1274) && shadowless(p)) {
                 cpu->gpr[2]=cpu->gpr[6]; cpu->pc=cpu->gpr[31]; return;
             }
     __real_func_80037B28(cpu);
@@ -1308,11 +1393,11 @@ static int held(void) {
 void __wrap_func_80050450(CPUState *cpu) {
     if(playing && (cpu->pc==0 || cpu->pc==ENTRY) && (line || !cpu->gpr[2])) {
         if(!line) {                 /* the phase machine's turn, not paused: a frame begins */
-            if(psx_mod_read_word(STATE)!=8) { tekken3_cine_abandon(); fprintf(stderr,"Cine: the fight ended under it\n"); }
+            if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { tekken3_cine_abandon(); fprintf(stderr,"Cine: the fight ended under it\n"); }
             else {
-                cpu->gpr[29]-=FRAME; psx_mod_write_half(PHASE,17);
+                cpu->gpr[29]-=FRAME; psx_mod_write_half(TEKKEN3_PHASE,TEKKEN3_FIGHT_PHASE_OGRE_SCENE_END);
                 caller_prims=psx_mod_read_word(0x800adf64);
-                psx_mod_write_word(0x800adf64,psx_mod_read_word(0x800ae040+28*psx_mod_read_word(0x800adefc)+24));
+                psx_mod_write_word(0x800adf64,psx_mod_read_word(0x800ae040+28*psx_mod_read_word(TEKKEN3_DRAW_BUFFER)+24));
             }
         }
         if(playing) {
@@ -1337,7 +1422,6 @@ void __wrap_func_80050450(CPUState *cpu) {
  * its position (+0x00, 16); for the camera (kind -1) the eye and target given
  * to 0x80063EEC (6 int32). All of them each time the view is built: after
  * both actors' animation step (src/tekken3_cine_hooks.c). */
-extern int tekken3_cine_frame(void);
 static FILE *recording;
 static FILE *recorder(void) {
     static int tried;
@@ -1355,7 +1439,7 @@ void tekken3_cine_record_camera(const int32_t view[6]) {
     fwrite(head,4,2,f); fwrite(view,4,6,f);
     /* Both actors as their animation step left them this frame. */
     for(unsigned p=0;p<2;p++) {
-        uint32_t actor=ACTOR0+p*ACTOR_SIZE;
+        uint32_t actor=tekken3_actor(p);
         uint8_t body[32+576+16];
         for(unsigned k=0;k<32+576;k++) body[k]=psx_mod_read_byte(actor+0xf54+k);
         for(unsigned k=0;k<16;k++) body[608+k]=psx_mod_read_byte(actor+k);
@@ -1394,7 +1478,7 @@ int tekken3_cine_prepare(const char *path) {
  * `pre` black frames (actors still settling), then calls `on_done`. */
 int tekken3_cine_play(const char *path,int pre,void (*on_done)(void)) {
     if(playing || (path && !tekken3_cine_prepare(path)) || !cine) return 0;
-    if(psx_mod_read_word(STATE)!=8) { fprintf(stderr,"Cine: not in a fight\n"); return 0; }
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { fprintf(stderr,"Cine: not in a fight\n"); return 0; }
     if(!tiles && !(tiles=psx_mod_alloc_gpu_dma_memory(32,16))) return 0;
     playing=1; tick=0; preroll=pre<0?0:pre; done=on_done; loaded[0]=loaded[1]=-1;
     /* Its close shots: a polygon near the camera spans more than the PS1 GPU
@@ -1402,18 +1486,18 @@ int tekken3_cine_play(const char *path,int pre,void (*on_done)(void)) {
      * camera went missing; the PS2 draws it. Allowed while it plays. */
     g_psx_gpu_allow_oversize=1;
     /* What a fight needs back when nobody takes over at the end (finish). */
-    resume.phase=psx_mod_read_half(PHASE);
+    resume.phase=tekken3_phase();
     for(unsigned p=0;p<2;p++)
-        for(unsigned k=0;k<0x30;k+=4) resume.actor[p][k/4]=psx_mod_read_word(ACTOR0+p*ACTOR_SIZE+k);
+        for(unsigned k=0;k<0x30;k+=4) resume.actor[p][k/4]=tekken3_actor_word(p,k);
     for(unsigned i=0;i<4;i++) resume.fill[i]=psx_mod_read_word(0x8009e73cu+i*16);
-    resume.dark=psx_mod_read_byte(0x800afaa0);
+    resume.dark=psx_mod_read_byte(TEKKEN3_DARK_ARENA);
     for(unsigned k=0;k<CAM_MODE_SIZE;k+=4) resume.mode[k/4]=psx_mod_read_word(CAM_MODE+k);
     for(unsigned k=0;k<CAM_OBJECT_SIZE;k+=4) resume.object[k/4]=psx_mod_read_word(CAM_OBJECT+k);
     tekken3_ttt1_embu_effects_reset();         /* its own lightning packs */
     storm_last=-1; cut_last=-1;
     if(cine->ttt_stage>=0 && !(stage_forced=tekken3_ttt_stage_force(cine->ttt_stage)))
         fprintf(stderr,"Cine: TTT stage %d unavailable, the arena's own\n",cine->ttt_stage);
-    psx_mod_write_half(PHASE,17);
+    psx_mod_write_half(TEKKEN3_PHASE,TEKKEN3_FIGHT_PHASE_OGRE_SCENE_END);
     fprintf(stderr,"Cine: \"%s\" plays, %d frames after %d of pre-roll\n",cine->name,cine->length,preroll);
     return 1;
 }
@@ -1431,6 +1515,6 @@ void tekken3_cine_test_tick(void) {
         delay=atoi(at+1);
     }
     if(delay<0 || playing) return;
-    if(psx_mod_read_word(STATE)!=8 || psx_mod_read_half(PHASE)!=8) { count=0; return; }
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || tekken3_phase()!=TEKKEN3_FIGHT_PHASE_ROUND) { count=0; return; }
     if(++count==delay) { tekken3_cine_play(path,0,NULL); delay=-1; }
 }

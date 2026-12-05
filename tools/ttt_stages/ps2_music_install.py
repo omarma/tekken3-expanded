@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import struct
 import sys
 import time
@@ -36,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt_stages')]
 import music_version as version  # noqa: E402
+from remove_tree import remove_tree  # noqa: E402  B191: folders Explorer marked read-only
 
 DEFAULT_OUT = ROOT / 'workspace/ttt-stages/ps2-music-pack'
 
@@ -112,11 +112,11 @@ def install(disc: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
         raise ValueError(f'{disc}: not Tekken Tag Tournament USA (SLUS-20001) for PS2, the stage music was not found')
     pack = build(data)
     temp = out.with_name(out.name + '.new')
-    shutil.rmtree(temp, ignore_errors=True)
+    remove_tree(temp)
     temp.mkdir(parents=True)
     (temp / version.PS2_FILE).write_bytes(pack)
     (temp / version.STAMP).write_text(f'{version.PS2_VERSION}\n', encoding='utf-8')
-    shutil.rmtree(out, ignore_errors=True)
+    remove_tree(out)
     temp.replace(out)
     say(f'TTT stage PS2 music version {version.PS2_VERSION}: {len(PIECES)} pieces, '
         f'{len(pack)} bytes in {out} ({time.time() - start:.1f} s)')

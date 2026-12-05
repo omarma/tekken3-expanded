@@ -8,7 +8,7 @@ A savestate (.p2s) is a zip whose eeMemory.bin is the 32 MiB main RAM
 (zstd-compressed members: Python 3.14's zipfile reads them). The layout
 below was read from the public TKMovesets2 sources (Kiloutre, GPL-3;
 Structs_t5.h, game_addresses.ini) and checked on the data; this reader is
-our own. Player 1 at 0x3A8AD0, players 0x8D0 apart, moveset pointer at
+written from scratch. Player 1 at 0x3A8AD0, players 0x8D0 apart, moveset pointer at
 +0x50. Moveset: name strings at +8.. (character, creator, date), alias
 table (36 words) at +0x18 + 144, then the table of (address, count) lists at
 +0x180: move is the 12th. A move is 76 bytes: name, animation name,
@@ -24,8 +24,8 @@ n), window start / end, starting frame. 0x8005 opens a shared group
 the side steps.
 
 Also reads Tekken: Dark Resurrection (PSP, ULUS10139), which keeps these
-records little-endian with PSP addresses (layout and proofs: tools/psp/layout.py,
-TIPS.md section 49 bis): 37 aliases per header table (current ones at +0xAC),
+records little-endian with PSP addresses (layout and proofs: tools/psp/layout.py):
+37 aliases per header table (current ones at +0xAC),
 list table at +0x188, requirement lists ended by 330. Source: a 24 MiB RAM
 dump from 0x08800000 (ram.bin), or --live: the running PPSSPP, paused for the
 read through its debugger (--save-ram keeps the dump).
@@ -110,7 +110,7 @@ class Moveset:
     def __init__(s, ram, player=0, game=PS2):
         s.ram, s.g = ram, game
         s.mb = s.u32(game.p1 + player * game.psize + game.motbin)
-        # Character name: ASCII ('[DEVIL JIN]') or Shift-JIS ('[ポール]' for Paul, both versions).
+        # Character name: ASCII or Shift-JIS (DR's Jin: '風間 仁').
         s.name = s.cstr(s.u32(s.mb + 8)).encode('latin1').decode('shift_jis', 'replace')
         s.lists = {n: (s.u32(s.mb + game.table + i * 8), s.u32(s.mb + game.table + i * 8 + 4)) for i, n in enumerate(LISTS)}
         s.aliases = [s.u32(s.mb + game.alias + i * 4) for i in range(game.n_alias)]
@@ -141,8 +141,8 @@ class Moveset:
     def hit_damage(s, hc):
         """Damage of the default hit condition (12-byte entries: requirement list, damage, reactions):
         the first entry whose requirements are empty, the one Practice shows. Entries before it are
-        conditional, e.g. condition 32 (DR 34), parameter 950: 1.5 x the damage (Paul's
-        Pl_hadoh03 49 / 33 on PS2)."""
+        conditional, e.g. condition 32 (DR 34), parameter 950: 1.5 x the damage (49 / 33
+        on a PS2 move)."""
         for k in range(32):
             if s.unconditional(s.u32(hc + k * 12)): return s.u32(hc + k * 12 + 4)
         return s.u32(hc + 4)

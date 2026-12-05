@@ -1,13 +1,16 @@
 {
  "_doc": [
-  "F32 E0 : modele TTT1 (borne Tag) de chaque natif de Tekken 3, par touche de selection. Touches comme dans la borne",
-  "(select_apply_costume_button, ttt-ps1/src/menus/8016AEFC.c) : LP -> variante 0, LK -> 1, RP -> 2, RK -> 3,",
-  "Start -> 4 si elle existe, sinon rien (null : Start ne choisit pas, comme la borne ; Tag retombe sur 0 mais n'existe pas sur PS1). PS1 : LP Carre, RP Triangle, LK Croix,",
-  "RK Rond, Start. Exception choisie : Mokujin (pas de Tetsujin). Valeurs = emplacements TTT1 (table 0x8001110C),",
-  "planches : tools/ttt1/model/native_sheet.py. Gon, Dr. B et les soldats Force n'ont pas de modele TTT1.",
-  "eyes_shut (B176) : emplacement -> expression du .face montree yeux fermes (clignement et coups de Tekken 3, acteur +0x1290),",
-  "a la place du clignement de la borne (0x801949C0) quand celui-ci n'est pas des yeux fermes : Xiaoyu 108 (3 = sourire,",
-  "yeux ouverts ; 84, memes images, a 4), Lei et Anna (0 : la borne ne les fait pas cligner). Choisi a l'oeil sur les images."
+  "F32 E0: TTT1 model (Tag cabinet) of each Tekken 3 native, per selection button. Buttons as on the cabinet",
+  "(select_apply_costume_button, the arcade's selector routine at 0x8016AEFC): LP -> variant 0, LK -> 1, RP -> 2, RK -> 3,",
+  "Start -> 4 if it exists, otherwise nothing (null: Start does not pick, as on the cabinet; Tag falls back to 0 but does not exist on PS1). PS1: LP Square, RP Triangle, LK Cross,",
+  "RK Circle, Start. Chosen exception: Mokujin (no Tetsujin). Values = TTT1 slots (table 0x8001110C),",
+  "sheets: tools/ttt1/model/native_sheet.py. Gon, Dr. B and the Force soldiers have no TTT1 model.",
+  "eyes_shut (B176): slot -> the .face expression shown with eyes shut (Tekken 3's blinks and hits, actor +0x1290),",
+  "instead of the cabinet's blink (0x801949C0) when that one is not shut eyes: Xiaoyu 108 (3 = smile,",
+  "eyes open; 84, same images, at 4), Lei and Anna (0: the cabinet does not make them blink). Chosen by eye on the images.",
+  "face_flags (B194): slot -> [flag A expression (hit reaction: pain), flag B expression (eyes shut)] where the cabinet's",
+  "tables (0x80194A40 / 0x80194AC0) give 0, as for all of Anna's slots; Tekken 3's board gives her 1 / 2 (slot 36).",
+  "Slot 106 (two images: 1 eyes shut, 2 eyes shut and frowning) takes 2 / 1 and blinks with 1. Chosen on the images."
  ],
  "version": 1,
  "natives": {
@@ -107,7 +110,7 @@
    "random_select": {
     "slot": 85,
     "chance": "1/6",
-    "doc": "la borne le donne une fois sur six quand Xiaoyu sort de la case aleatoire"
+    "doc": "the cabinet gives it one time in six when Xiaoyu comes out of the random cell"
    },
    "eyes_shut": {
     "108": 4
@@ -225,8 +228,14 @@
    "eyes_shut": {
     "36": 4,
     "37": 4,
-    "106": 4,
+    "106": 1,
     "111": 4
+   },
+   "face_flags": {
+    "36": [1, 2],
+    "37": [1, 2],
+    "106": [2, 1],
+    "111": [1, 2]
    }
   },
   "trueogre": {

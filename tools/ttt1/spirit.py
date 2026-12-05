@@ -12,7 +12,7 @@ type 18 (A, 0x8015BA1C / 0x8015A31C), two of type 19 (B, 0x8015BB80 /
 0x8015BE4C / 0x8015AE94), and A sends a type 21 every 32 frames (W,
 0x8015AAAC / 0x8015AC00). Each is a POLY_FT4 billboard, additive (texture
 pages with ABR 1), whose image steps through a table of (u, v) and page
-indices (ttt-ps1/src/decor/8015A584.c, 80156CB8.c): A 0x800235DC / 0x80023624,
+indices (TTT1's code at 0x8015A584 and 0x80156CB8): A 0x800235DC / 0x80023624,
 36 images of 64 x 64, 2 frames each; B 0x80023688 / 0x800236E4, 45 images,
 1 frame each (counter 0..0x2C); C 0x80023734 / 0x8002377C, 36 images of
 128 x 128, 2 frames each; W and S 0x800237A0 (8 of 32 x 32, page 9). Before
@@ -22,8 +22,8 @@ checked against MAME's uploads on the final stage, 2026-10-22).
 
 TTT1 builds its page and palette tables at boot (0x80347760, 0x80347710),
 read here as MAME shows them: page index 4 + 2 k is 0x820 + k, 5 + 2 k is
-0x830 + k (indices 4..19, a 64-wide column of the upper half each, A to C's
-images covering x 0..511 of y 512..1023), and the four palettes.
+0x830 + k (indices 4..19, a 64-wide column of the upper half each, the images
+of A to C covering x 0..511 of y 512..1023), and the four palettes.
 
 All of A, B and C is 232 448 halfwords, for 80 640 free in the wolf's pages
 (x 640..1023, y 512..767): they are not uploaded once. The pack carries every
@@ -36,7 +36,7 @@ x 960.. y 512.
 
 The pack, <Name>-TTT1-wolf.glow, little-endian:
   'GLOW', u16 version 2, u16 rectangles, u16 sequences (4), u16 0, u16 the
-  bones of C's, A's and B's anchors (BONES: the root, the two knees),
+  bones of the anchors of C, A and B (BONES: the root, the two knees),
   then each rectangle: u16 x, y, w, h (VRAM, y >= 512) and w x h halfwords,
   then A, B and C, streamed: u16 images, u16 size in pixels, and each image's
   size / 4 x size halfwords (4 bits, its sequence's palette),
@@ -116,14 +116,14 @@ def build(game, files, wolf_tim, bones):
         n, x, y, w, h = struct.unpack_from('<I4H', wolf_tim, p)
         pixels = wolf_tim[p + 12:p + 12 + 2 * w * h]; p += n
         if x + w > 128 or y + h > 128 or x // 64 != (x + w - 1) // 64:
-            raise ValueError(f'loup : image ({x},{y}) {w}x{h} hors du pli 128 x 128')
+            raise ValueError(f'wolf: image ({x},{y}) {w}x{h} outside the 128 x 128 fold')
         if clut:
             cx, cy, cw, ch, cpix = clut
-            if CLUT_X + cx + cw > GLOW_CLUT_X or cy + ch > 4: raise ValueError(f'loup : palette ({cx},{cy}) hors de sa bande')
+            if CLUT_X + cx + cw > GLOW_CLUT_X or cy + ch > 4: raise ValueError(f'wolf: palette ({cx},{cy}) outside its band')
             rects.append((CLUT_X + cx, CLUT_Y + cy, cw, ch, cpix))
         rects.append((BAND_X + x % 64, 512 + y + (128 if x >= 64 else 0), w, h, pixels))
-    # The effects' palettes after the wolf's; A, B and C's images whole, for
-    # the runtime to upload; W's in VRAM.
+    # The effects' palettes after the wolf's; the images of A, B and C whole,
+    # for the runtime to upload; W's in VRAM.
     streams, w_seq = [], []
     for k, name in enumerate('ABCW'):
         cx, cy = clut_origin(PALETTES[name])

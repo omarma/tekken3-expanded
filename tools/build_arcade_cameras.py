@@ -4,7 +4,7 @@ On a T3 arcade stage (Arcade Stages), the winner's pose and the K.O. replay
 follow Tekken 3 arcade's cameras (src/tekken3_arcade_cameras.c); the view of
 the loser stays the PS1's (B110).
 The two games share these routines, only constants and a few choices differ
-(workspace notes: B87 cams/REPORT.md). Each routine here is copied from the
+(B87). Each routine here is copied from the
 recompiled source and renamed __wrap_func_<address>; a few statements, found
 by their MIPS word, route an operand through a hook of tekken3_arcade_cameras.c
 that returns the original value unless an arcade stage wants the arcade's.

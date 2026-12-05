@@ -49,3 +49,4 @@ unmodified; the history and authors of each page are on the wiki.
 | `wang.wiki` | [Wang Jinrei/Tekken Tag Tournament Movelist](https://tekken.fandom.com/wiki/Wang_Jinrei/Tekken_Tag_Tournament_Movelist) |
 | `xiaoyu.wiki` | [Ling Xiaoyu/Tekken Tag Tournament Movelist](https://tekken.fandom.com/wiki/Ling_Xiaoyu/Tekken_Tag_Tournament_Movelist) |
 | `yoshimitsu.wiki` | [Yoshimitsu/Tekken Tag Tournament Movelist](https://tekken.fandom.com/wiki/Yoshimitsu/Tekken_Tag_Tournament_Movelist) |
+| `dr-jin.wiki` | [Jin Kazama/Tekken 5 : Dark Resurrection Movelist](https://tekken.fandom.com/wiki/Jin_Kazama/Tekken_5_:_Dark_Resurrection_Movelist) (fetched 2026-10-26; Jin's DR COMMAND LIST, without the Soul Omen moves the pack leaves out) |

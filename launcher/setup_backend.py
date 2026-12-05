@@ -148,16 +148,19 @@ def arcade_stages_made(pc=True):
     return pc and not (ARCADE_STAGES_PACKS/'version.txt').exists() and arcade_stages_current(ARCADE_STAGES_INSTALLED)
 
 def prepare_arcade_stages(tekken3,env,pc=True):
-    """The 13 arcade stage packs from tekken3.zip, unless this version is
-    already there. Optional: a failure only keeps the PS1 stages. True when
-    the packs are ready."""
+    """The 13 arcade stage packs from tekken3.zip, with the arcade's 2D art
+    (the stock fighters' selector portraits, B186; the HUD lettering, round
+    timer and round marks, F41), unless this version is already there.
+    Optional: a failure keeps what an earlier setup made, else the PS1
+    stages (stages_kept). True when the packs are ready."""
     if arcade_stages_made(pc):return True
-    emit(message='Preparing the arcade stages',detail='Converting the Tekken 3 arcade stages from your tekken3.zip.')
+    emit(message='Preparing the arcade stages',detail='Converting the Tekken 3 arcade stages and 2D art from your tekken3.zip.')
     try:
         run([sys.executable,ROOT/'tools/arcade_stages/install.py','--tekken3',tekken3,'--out',ARCADE_STAGES_PACKS],environment=env,
             friendly='The arcade stages could not be prepared.')
     except SetupError:
-        emit(message='Skipping the arcade stages',detail='They could not be prepared from your tekken3.zip (see the setup log). The game keeps the PS1 stages.')
+        kept=stages_kept(pc)
+        emit(message='Skipping the arcade stages',detail='They could not be prepared from your tekken3.zip (see the setup log): '+kept+'.')
         return False
     return True
 
@@ -235,7 +238,7 @@ def prepare_ttt_ps2_music(ttt_disc,env,pc=True,keep=False):
     aside as unusable this time (B85), a current copy stays. Ready or not."""
     if not ttt_disc:
         if keep:return ttt_ps2_music_made(pc)
-        for folder in (TTT_PS2_MUSIC_PACK,*([TTT_PS2_MUSIC_INSTALLED] if pc else [])):shutil.rmtree(folder,ignore_errors=True)
+        for folder in (TTT_PS2_MUSIC_PACK,*([TTT_PS2_MUSIC_INSTALLED] if pc else [])):remove_tree(folder,best_effort=True)
         return False
     if ttt_ps2_music_made(pc):return True
     if not Path(ttt_disc).is_file():
@@ -265,7 +268,7 @@ def prepare_ttt_ps2_laser(ttt_disc,env,pc=True,keep=False):
     energy blade. keep: as for the PS2 music. Ready or not."""
     if not ttt_disc:
         if keep:return ttt_ps2_laser_made(pc)
-        for folder in (TTT_PS2_LASER_PACK,*([TTT_PS2_LASER_INSTALLED] if pc else [])):shutil.rmtree(folder,ignore_errors=True)
+        for folder in (TTT_PS2_LASER_PACK,*([TTT_PS2_LASER_INSTALLED] if pc else [])):remove_tree(folder,best_effort=True)
         return False
     if ttt_ps2_laser_made(pc):return True
     if not Path(ttt_disc).is_file():
@@ -365,7 +368,7 @@ def dr_converting():
     natives,characters=dr_words()
     made=([f"{natives[0]}'s moves" if len(natives)==1 else f'the moves of {names_and(natives)}'] if natives else [])+\
          ([f'making {names_and(characters)}'] if characters else [])
-    return f"Converting {' and '.join(made) or 'nothing'} from your Tekken: Dark Resurrection PSP disc. This takes a few minutes."
+    return f"Converting {' and '.join(made) or 'nothing'} from your Tekken: Dark Resurrection PSP disc. This takes 2 to 5 minutes."
 
 def dr_without():
     """What the player has without the DR import: the natives on their own moves, no DR page
@@ -409,10 +412,29 @@ def dr_off(folder):
     for name in (V.CATALOG,V.STAMP,'report.json'):(folder/name).unlink(missing_ok=True)
     if gone:log_line(f'Tekken 5 DR Content off: {len(gone)} DR files removed from {folder}')
 
-def prepare_dr(dr_iso,env,keep=False,ppsspp=None):
+def dr_zip_names(include_ttt1=True,reimport=False):
+    """B203: the DR characters whose model this setup's DR import builds from tektagt.zip as well
+    (tools/dr_setup.py ttt1_zip_needed: the DR model chain's TTT1 study is not made yet, as after
+    "free up disk space"), by name. None with a new TTT1 import: it checks the zip itself."""
+    if not include_ttt1 or reimport:return []
+    _,S=dr_tools();import dr_catalog
+    return [dr_catalog.NAMES.get(k,k) for k in S.ttt1_zip_needed(ROSTER)]
+
+def dr_zip_noted():
+    """The tektagt.zip the DR model chain finds by itself (the TTT1 import's source.json, else
+    TTT1_ZIP) when it is still there, else None."""
+    dr_tools()
+    try:
+        import dr_model_install
+        return dr_model_install.ttt1_zip(ROSTER)
+    except (ImportError,SystemExit):return None
+
+def prepare_dr(dr_iso,env,keep=False,ppsspp=None,ttt1=None):
     """The DR movesets in the catalogue, unless this version is already there.
     Optional: without the disc an earlier version stays; a failure or a missing
-    disc leaves the natives on their Tekken 3 and TTT1 moves. Ready or not."""
+    disc leaves the natives on their Tekken 3 and TTT1 moves. ttt1: the
+    tektagt.zip the setup was given, read by the DR models (dr_zip_names).
+    Ready or not."""
     if not dr_iso or keep:return dr_made()
     # A partial import (a DR character or moveset left out) is tried again with the disc.
     if dr_current(ROSTER) and not dr_missing(ROSTER):return True
@@ -422,24 +444,48 @@ def prepare_dr(dr_iso,env,keep=False,ppsspp=None):
         return False
     if not ttt1_ready(ROSTER) and ttt1_ready(INSTALLED):
         # workspace/ was deleted: the catalogue beside the game, as update_ttt1 does.
-        shutil.rmtree(ROSTER,ignore_errors=True);shutil.copytree(INSTALLED,ROSTER)
+        remove_tree(ROSTER);shutil.copytree(INSTALLED,ROSTER)
     emit(message='Adding the Dark Resurrection movesets',detail=dr_converting())
+    log=STATE/'setup.log';start=log.stat().st_size if log.is_file() else 0
     # ppsspp: the PPSSPP folder the player chose (B162); without it, dr_setup looks for one.
-    try:run([sys.executable,ROOT/'tools/dr_setup.py','--iso',dr_iso,'--roster',ROSTER,*(['--ppsspp',ppsspp] if ppsspp else [])],environment=env,
+    # ttt1: the zip of the tektagt.zip row (B203); without it, the one the TTT1 import noted.
+    given=bool(ttt1) and ttt1_zip_problem(ttt1) is None   # read by the chain only when its TTT1 study is not made
+    try:run([sys.executable,ROOT/'tools/dr_setup.py','--iso',dr_iso,'--roster',ROSTER,*(['--ppsspp',ppsspp] if ppsspp else []),
+             *(['--ttt1',ttt1] if given else [])],environment=env,
             friendly='The Dark Resurrection movesets could not be prepared.')
     except SetupError:
         emit(message='Skipping the Dark Resurrection movesets',detail='They could not be prepared from your PSP disc (see the setup log). '+dr_without())
         return False
-    dr_partial(ROSTER)
+    dr_partial(ROSTER,dr_causes(log,start))
     return True
 
-def dr_partial(folder):
-    """Said, like an optional file set aside (B85), when the import left something out."""
+def dr_causes(log,start=0):
+    """{DR character key: why it was left out} from dr_setup.py's lines in the setup log after `start`:
+    'tektagt.zip', 'model' or 'pack' (tools/dr_setup.py cause)."""
+    try:
+        with log.open('rb') as f:f.seek(start);text=f.read().decode('utf-8','replace')
+    except OSError:return {}
+    return dict(re.findall(r'^(\w+) left out \[([\w.]+)\]',text,re.M))
+
+def dr_partial(folder,causes=None):
+    """Said, like an optional file set aside (B85), when the import left something out, with its
+    cause (B203: a DR model left out for want of tektagt.zip was blamed on the PSP disc)."""
     gone=dr_missing(folder)
     if not gone:return
-    log_line(f"Dark Resurrection import partial, missing: {', '.join(gone)}")
-    emit(message='Going on without part of Dark Resurrection',
-         detail=f"Your PSP disc did not give {', '.join(gone)} (see the setup log). The rest of Dark Resurrection is in the game.")
+    dr_tools();import dr_catalog
+    why={dr_catalog.NAMES.get(k,k):c for k,c in (causes or {}).items()}
+    no_zip=[n for n in gone if why.get(n)=='tektagt.zip']
+    model=[n for n in gone if why.get(n)=='model']
+    disc=[n for n in gone if n not in no_zip and n not in model]
+    said=[]
+    if disc:said.append(f"Your PSP disc did not give {', '.join(disc)} (see the setup log).")
+    if model:said.append(f"The model of {names_and(model)} could not be built from your PSP disc and your tektagt.zip (see the setup log).")
+    if no_zip:said.append(f"{names_and(no_zip)} {'needs' if len(no_zip)==1 else 'need'} your tektagt.zip as well: a Dark Resurrection "
+                          "character's model is built from it and from your PSP disc, and the setup could not find it. "
+                          "Choose your tektagt.zip in the setup, then run it again.")
+    log_line(f"Dark Resurrection import partial, missing: {', '.join(gone)}"
+             +''.join(f' ({n}: {why[n]})' for n in gone if n in why))
+    emit(message='Going on without part of Dark Resurrection',detail=' '.join(said)+' The rest of Dark Resurrection is in the game.')
 
 def ttt1_plan(tekken3=None,cinematics=False):
     """What brings the TTT1 characters to this import version: ('current',[])
@@ -467,7 +513,7 @@ def update_ttt1(steps,env):
     if not ttt1_ready(ROSTER):
         # workspace/ was deleted: work on a copy of the installed catalogue.
         log_line(f'TTT1 update: {ROSTER} missing, working on a copy of {INSTALLED}')
-        shutil.rmtree(ROSTER,ignore_errors=True);shutil.copytree(INSTALLED,ROSTER)
+        remove_tree(ROSTER);shutil.copytree(INSTALLED,ROSTER)
     log_line('TTT1 update steps: '+', '.join(f'{s} ({V.STEPS[s][1]})' for s in steps))
     emit(message='Updating the TTT1 characters',detail=', '.join(V.STEPS[s][1] for s in steps)+'. No new import needed.')
     run([sys.executable,ROOT/'tools/ttt1_setup.py','--update','--roster',ROSTER],environment=env,
@@ -479,14 +525,25 @@ def install_roster():
     if not ttt1_ready(ROSTER):return
     temp=INSTALLED.with_name('ttt1.new')
     try:
-        shutil.rmtree(temp,ignore_errors=True);shutil.copytree(ROSTER,temp)
-        shutil.rmtree(INSTALLED,ignore_errors=True);temp.replace(INSTALLED)
+        remove_tree(temp);shutil.copytree(ROSTER,temp)
+        remove_tree(INSTALLED);temp.replace(INSTALLED)
     except OSError as error:
         log_line(str(error));raise SetupError('The TTT1 characters could not be copied beside the game. Close the game, then click Try again.') from error
 
 def log_line(text):
     STATE.mkdir(exist_ok=True)
     with (STATE/'setup.log').open('a',encoding='utf-8') as f:f.write(text+'\n')
+
+def remove_tree(path,best_effort=False):
+    """tools/remove_tree.py: a folder deleted even when File Explorer marked it
+    read-only or system for its desktop.ini (B191, GH#249). Strict by default:
+    a folder left half full raises. best_effort: what remains (a file held
+    open) is logged and left there. True: the folder is gone."""
+    tools=str(Path(__file__).resolve().parents[1]/'tools')
+    if tools not in sys.path:sys.path.insert(0,tools)
+    from remove_tree import remove_tree as remove
+    if remove(path,best_effort=best_effort):return True
+    log_line(f'{path}: could not be deleted completely, left as it is');return False
 
 def run(command, *, environment=None, directory=ROOT, friendly='Setup could not finish.', timeout=None, only_code=None,
         progress='Preparing game files'):
@@ -680,7 +737,7 @@ RETIRED_STAGED=('mods/packages/tekken3.visual.forest-hd','mods/forest-hd',
 
 def remove_retired():
     gone=[p for p in [ROOT/p for p in RETIRED_SOURCES]+[BUILD/p for p in RETIRED_STAGED] if p.exists()]
-    for path in gone:shutil.rmtree(path,ignore_errors=True)
+    for path in gone:remove_tree(path,best_effort=True)
     if gone:log_line('Removed, no longer part of the game: '+', '.join(p.relative_to(ROOT).as_posix() for p in gone))
 
 # An update unpacked over the older folder dates each file as its ZIP entry:
@@ -743,14 +800,50 @@ def sources_changed():
         if info.st_size!=seen[0] or digest(path)!=seen[2]:return True
     return False
 
+def other_region(disc):
+    """The European (SCES-01237) or Japanese (SLPS-01300) disc: its data track
+    converted to the one the game is generated from (launcher/disc_regions.py),
+    in .setup/disc-converted, with a .cue naming it and the disc's own audio
+    tracks. Any other .cue (the USA disc, or one verify-disc then rejects)
+    comes back unchanged."""
+    if disc.suffix.lower()!='.cue' or not disc.is_file():return disc
+    if str(ROOT/'launcher') not in sys.path:sys.path.insert(0,str(ROOT/'launcher'))
+    import disc_regions
+    lines=disc.read_text(encoding='utf-8',errors='replace').splitlines()
+    names=[m[1] for m in (re.search(r'FILE\s+"([^"]+)"',l,flags=re.I) for l in lines) if m]
+    if not names:return disc
+    track1=Path(names[0]) if Path(names[0]).is_absolute() else disc.parent/names[0]
+    found=disc_regions.identify(track1)
+    if not found:return disc
+    emit(message='Preparing your disc',detail=f'{found["name"]} ({found["serial"]}): converting it for the game (under a minute).')
+    target=STATE/'disc-converted'/'Tekken 3 (USA) (Track 1).bin'
+    try:disc_regions.apply(found['path'],track1,target)
+    except (OSError,disc_regions.PatchError) as error:
+        log_line(f'{found["serial"]}: {error}')
+        raise SetupError(f'Your {found["name"]} disc could not be converted ({error}). Open the setup log for details, then click Try again.') from error
+    log_line(f'{found["serial"]} disc converted: {target}')
+    out=[];first=True
+    for line in lines:
+        m=re.search(r'FILE\s+"([^"]+)"',line,flags=re.I)
+        if m:
+            name=target.name if first else str(Path(m[1]) if Path(m[1]).is_absolute() else (disc.parent/m[1]).resolve())
+            line=f'FILE "{name}" BINARY';first=False
+        out.append(line)
+    cue=target.parent/'Tekken 3 (USA).cue'
+    cue.write_text('\n'.join(out)+'\n',encoding='utf-8')
+    return cue
+
 def validate_disc(disc,updating=False):
     if not disc.is_file():
         if updating:raise SetupError(f'This update needs your Tekken 3 disc image again: it is no longer at {disc}. Choose it, then click Try again.')
-        raise SetupError('Choose your Tekken 3 USA PS1 disc image first.')
+        raise SetupError('Choose your Tekken 3 PS1 disc image first (USA, Europe or Japan).')
     emit(message='Checking your game files',detail='Checking the supported disc revision.')
     run([sys.executable,ROOT/'psxrecomp/psxrecomp_cli.py','verify-disc','--project-root',ROOT,'--config',ROOT/'game.toml','--disc',disc],
-        friendly='This disc does not match the supported Tekken 3 USA (SLUS-00402) release. Choose its CUE or BIN file, with all tracks present.',
+        friendly='This disc does not match a supported Tekken 3 release: USA (SLUS-00402), Europe (SCES-01237) or Japan (SLPS-01300). '
+                 'Choose its CUE or BIN file, with all tracks present.',
         only_code=3)   # psxrecomp_cli: 3 = digest mismatch, 1 = an error of its own
+
+TTT1_SETS='tektagt (World C1), tektagtuc1 (US C1), tektagtub (US B) or tektagtjc1 (Japan C1), non-merged'
 
 def validate_ttt1(ttt,updating=False):
     if not ttt.is_file():
@@ -761,7 +854,24 @@ def validate_ttt1(ttt,updating=False):
     definitions=load_json(probe.MANIFEST)['sets']
     try:probe.reconstruct(ttt,definitions[probe.ttt_set(ttt)])
     except (ValueError,zipfile.BadZipFile,OSError) as error:
-        log_line(str(error));raise SetupError('The arcade ZIP does not match a supported set. The TTT1 characters need tektagt (World C1), tektagtuc1 (US C1), tektagtub (US B) or tektagtjc1 (Japan C1), non-merged.') from error
+        log_line(str(error));raise SetupError(f'The arcade ZIP does not match a supported set. The TTT1 characters need {TTT1_SETS}.') from error
+
+def ttt1_zip_problem(ttt):
+    """Why tektagt.zip cannot be read again after the TTT1 import (B203: the DR models read it), in the
+    player's words, or None. Quick: the ZIP's directory, the program ROMs of a supported set by CRC
+    (validate_ttt1 checks every chip before an import)."""
+    # An empty field reaches prepare as the current folder (Path('').resolve()).
+    if not str(ttt or '').strip() or Path(ttt).is_dir():return 'None is given.'
+    if not Path(ttt).is_file():return 'It is no longer there (moved, renamed or deleted).'
+    if str(ROOT/'tools') not in sys.path:sys.path.insert(0,str(ROOT/'tools'))
+    import arcade_model_probe as probe
+    try:
+        sets=load_json(probe.MANIFEST)['sets']
+        with zipfile.ZipFile(ttt) as z:crcs={f'{i.CRC:08x}' for i in z.infolist() if not i.is_dir()}
+    except (OSError,zipfile.BadZipFile,KeyError):return 'It cannot be read as a ZIP file (damaged, or not a ZIP).'
+    program=lambda name:{s['crc32'] for r in sets[name]['regions'] if r['name']=='maincpu:rom' for s in r['loads']}
+    if not any(program(name)<=crcs for name in probe.TTT_SETS):return 'Its program ROMs are not those of a supported Tekken Tag Tournament set.'
+    return None
 
 # tekken3.zip's program ROMs, TET2/VER.E1 (tet2vere1.2e, .2j), by CRC as MAME
 # finds them: sets from older MAME versions give the same chips other names.
@@ -798,7 +908,7 @@ def restore_mods():
     back=[n for n in MOD_DATA if (MODS_KEPT/n).exists() and not (mods/n).exists()]
     for name in back:(MODS_KEPT/name).replace(mods/name)
     if back:log_line('Kept across the build: mods/'+', mods/'.join(back))
-    shutil.rmtree(MODS_KEPT,ignore_errors=True)
+    remove_tree(MODS_KEPT,best_effort=True)
 
 class kept_mods:
     def __enter__(self):
@@ -811,8 +921,8 @@ class kept_mods:
         restore_mods()
         return False
 
-# Add-ons: addons/<id>/addon.cmake, built into the game by CMakeLists.txt
-# (MODDING.md, "Add-ons"). Each may name a setup step in that file,
+# Add-ons: addons/<id>/addon.cmake, built into the game by CMakeLists.txt.
+# Each may name a setup step in that file,
 # set(TEKKEN3_ADDON_SETUP <script>), run here before the build with
 # --no-build: it makes what the add-on needs; the build is the game's.
 ADDONS=ROOT/'addons'
@@ -867,9 +977,27 @@ def forget_project_include():
         state.unlink(missing_ok=True)
     log_line(f'Dropped the developer include {match[1].strip()} from the build ({gone} object(s) to compile again)')
 
+def forget_moved_build():
+    """An install folder moved or renamed after a build (GH#247): CMake refuses
+    the cache written at the old path ("CMakeCache.txt directory ... is
+    different"). The cache and CMakeFiles/ go, the build configures again at
+    the new path; mods.kept and the game's data are not touched."""
+    cache=BUILD/'CMakeCache.txt'
+    try:text=cache.read_text(encoding='utf-8',errors='replace')
+    except OSError:return
+    match=re.search(r'^CMAKE_CACHEFILE_DIR:\w+=(.+)$',text,re.M)
+    if not match:return
+    old=match[1].strip()
+    same=lambda a,b:os.path.normcase(os.path.normpath(str(a)))==os.path.normcase(os.path.normpath(str(b)))
+    if same(old,BUILD):return
+    cache.unlink(missing_ok=True)
+    remove_tree(BUILD/'CMakeFiles',best_effort=True)
+    log_line(f'The build was configured in {old}: the install folder moved, the build configures again in {BUILD}')
+
 def build_game(toolchain,env,include_ttt1,skip_addons=()):
     cmake=toolchain/'bin/cmake.exe' if toolchain else shutil.which('cmake')
     emit(message='Preparing the game to build',detail='First setup can take several minutes.')
+    forget_moved_build()
     forget_project_include()
     # Setup explicitly configures on every attempt, after generation/import.
     # Skip Ninja's automatic regeneration checks: future-dated archive inputs
@@ -882,7 +1010,7 @@ def build_game(toolchain,env,include_ttt1,skip_addons=()):
                '-DCMAKE_MAKE_PROGRAM='+str(toolchain/'bin/ninja.exe'),'-DPSX_STATIC_RUNTIME=ON']
     args+=['-DPSX_DEBUG_TOOLS=OFF','-DPSX_DEBUG_SERVER_LITE=OFF','-DPSX_NETPLAY=OFF',
           '-DPSXRECOMP_BIOS_STEMS=OpenBIOS','-DPSXRECOMP_FORCE_SETUP_HOST=OFF','-DPSXRECOMP_REQUIRE_GAME_C=ON',
-          '-DTEKKEN3_BUILD_PC_PORT=OFF','-DTEKKEN3_TTT1_CHARACTERS='+('ON' if include_ttt1 else 'OFF'),
+          '-DTEKKEN3_TTT1_CHARACTERS='+('ON' if include_ttt1 else 'OFF'),
           '-UCMAKE_PROJECT_INCLUDE','-DTEKKEN3_ADDONS_SKIP='+';'.join(skip_addons)]
     run(args,environment=env,friendly='The build tools could not finish setup. Open the setup log for details, then click Try again.')
     emit(message='Building your game',detail='This is the long part. Next time you can play immediately.')
@@ -892,9 +1020,37 @@ def build_game(toolchain,env,include_ttt1,skip_addons=()):
     for old in ('Tekken_3_Recompiled.exe','Tekken_3_Recompiled'):
         try:(BUILD/old).unlink()
         except FileNotFoundError:pass
+    fmv_tool(cmake,env)
     if WINDOWS:play_exe(cmake,env)
     elif sys.platform=='darwin':play_app()
     else:play_linux()
+
+# Unknown's TTT ending is converted from the PS2 disc by tools/ps2/ttt_fmv.c,
+# built by the game's CMake project (ttt-fmv) beside the game. Without it the
+# ending keeps the game's movie. The Android game set up alone has no PC
+# build: the same source compiled on its own (fmv_tool_alone), one C file.
+FMV_TOOL=BUILD/('ttt-fmv.exe' if WINDOWS else 'ttt-fmv')
+FMV_TOOL_ALONE=STATE/'ttt-fmv'/FMV_TOOL.name
+
+def fmv_tool(cmake,env):
+    try:run([cmake,'--build',BUILD,'--target','ttt-fmv'],environment=env,friendly="Unknown's ending converter could not be built.")
+    except SetupError as error:log_line(f'ttt-fmv skipped: {error}')
+
+def fmv_tool_alone(toolchain,env):
+    """tools/ps2/ttt_fmv.c compiled alone (the Android game set up without the PC game), with the
+    compiler the build would use, as the CMake target's Release build. The tool, or None."""
+    compiler=(toolchain/'bin/clang.exe') if toolchain else Path(shutil.which('cc') or shutil.which('clang') or 'cc')
+    FMV_TOOL_ALONE.parent.mkdir(parents=True,exist_ok=True)
+    try:run([compiler,'-O3','-DNDEBUG','-o',FMV_TOOL_ALONE,ROOT/'tools/ps2/ttt_fmv.c',*([] if WINDOWS else ['-lm'])],environment=env,
+            friendly="Unknown's ending converter could not be built.")
+    except (SetupError,OSError) as error:
+        log_line(f'ttt-fmv skipped: {error}')
+        return None
+    return FMV_TOOL_ALONE
+
+def fmv_converter():
+    """The converter this setup has: the PC build's, else the one compiled alone."""
+    return next((p for p in (FMV_TOOL,FMV_TOOL_ALONE) if p.is_file()),None)
 
 # Double-click to play, beside the setup script. A convenience only: when one
 # cannot be made, the setup script still does the same.
@@ -1014,14 +1170,14 @@ def free_space_question(size):
     return (f"{size/1024**3:.1f} GB in this folder are only used by the setup and by updates: the downloaded tools, "
             "the TTT1 import's work files and the build's intermediate files. The game does not need them.\n\n"
             "If you delete them, the next update that rebuilds the game can take as long as the first setup "
-            "(about 17 minutes), and one that imports the TTT1 characters again needs your tektagt.zip again.\n\nDelete them now?")
+            "(10 to 15 minutes), and one that imports the TTT1 characters again needs your tektagt.zip again.\n\nDelete them now?")
 
 def decline_free_space():
     save_json(STATE/'free-space.json',{'declined':True})
 
 def free_space():
     """Delete spare_files(); the next setup downloads, imports and builds them again."""
-    for name in SPARE_FOLDERS:shutil.rmtree(ROOT/name,ignore_errors=True)
+    for name in SPARE_FOLDERS:remove_tree(ROOT/name,best_effort=True)
     for path in list(spare_files()):
         try:path.unlink()
         except OSError:pass
@@ -1075,9 +1231,45 @@ TEKKEN3_EXPECTED=('Expected: MAME set tekken3, Tekken 3 (World, TET2/VER.E1), wi
 TTT_DISC_EXPECTED=('Expected: Tekken Tag Tournament USA for PS2 (SLUS-20001), version 1.00 or 2.00 (Greatest Hits), '
                    'as a .cue with its .bin, a .bin or an .iso.')
 
-def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,pc=True,dr_iso=None,dr_content=True,ppsspp=None):
+def stages_kept(pc=True):
+    """What the game keeps of tekken3.zip's packs without it (B203): an earlier setup's arcade
+    stages stay (CMakeLists.txt stages workspace/arcade-stages/pack, and the copy beside the game
+    is kept across the build), without what a newer version adds; none made, the PS1 stages."""
+    v=arcade_stages_version()
+    made=max([v.read_stamp(ARCADE_STAGES_PACKS)]+([v.read_stamp(ARCADE_STAGES_INSTALLED)] if pc else []))
+    if made>=v.ARCADE_STAGES_VERSION:return 'the arcade stages and the arcade 2D art an earlier setup made stay'
+    if made:return ('the arcade stages an earlier setup made stay, without what this version adds to them '
+                    '(the arcade 2D art: HUD lettering, round timer and round marks)')
+    return 'the game keeps the PS1 stages and the PS1 HUD'
+
+def tekken3_without(pc=True):
+    levels=any(p.is_file() for p in (ROOT/'workspace/difficulty/levels.bin',BUILD/'mods/difficulty/levels.bin'))
+    return (stages_kept(pc)+', and '+('the arcade difficulty levels an earlier setup made stay.' if levels
+                                       else 'the game keeps its PS1 difficulty levels.'))
+
+def ttt_disc_without(cinematics,pc=True):
+    """What the game has without the TTT PS2 disc (B203: not only the music). A copy of this version
+    stays (prepare_ttt_ps2_music's keep); an older PS2 effects pack, which the game no longer reads
+    (src/tekken3_ttt1_ps2_laser.c PACK_VERSION), is said."""
+    said=["the PS2 music of the TTT stages an earlier setup made stays" if ttt_ps2_music_made(pc)
+          else 'the TTT stages play their arcade music, also with BGM SELECT: REMIXED']
+    effects=ttt_ps2_laser_made(pc)
+    if effects:said.append('the PS2 effects an earlier setup made stay')
+    else:
+        L=laser_version()
+        old=max([L.read_stamp(TTT_PS2_LASER_PACK)]+([L.read_stamp(TTT_PS2_LASER_INSTALLED)] if pc else []))
+        said.append(("the PS2 effects an earlier setup made are of an older version that this game no longer reads, so " if old else '')
+                    +"Devil's and Angel's lasers keep the arcade's yellow beam, the Mishima and Unknown their TTT1 strong-hit "
+                     "effects, and Unknown her energy blade")
+    if cinematics:
+        said.append("TTT Cinematics' endings play over Tekken 3's music"+('' if effects else ", Ganryu's ending has no bouquet,")
+                    +" and Unknown's Arcade ending shows the game's own movie")
+    return '; '.join(said)+'.'
+
+def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,pc=True,dr_iso=None,dr_content=True,ppsspp=None,ttt1=None):
     """The optional files given that this setup reads and cannot use: a
-    list of dicts (key, file, name, path, reason, without, expected)."""
+    list of dicts (key, file, name, path, reason, without, expected).
+    ttt1: the tektagt.zip given, which the DR models may read again (B203)."""
     problems=[]
     cinematics=cinematics and include_ttt1
     if tekken3 and not tekken3_supported(tekken3):
@@ -1085,17 +1277,15 @@ def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,p
         try:needed=not arcade_stages_made(pc) or (include_ttt1 and ttt1_plan(tekken3,cinematics)[0]=='import')
         except Exception:needed=True
         if needed:problems.append(dict(key='tekken3',file='tekken3.zip',name='Tekken 3 arcade · tekken3.zip',path=str(tekken3),reason=tekken3_problem(tekken3),
-            without='the arcade difficulty levels and the arcade stages are left out: the game keeps its PS1 difficulty levels and stages.',
-            expected=TEKKEN3_EXPECTED))
-    # Read for the stages' PS2 music and the PS2 laser, and for the endings' music at every setup with TTT Cinematics.
+            without=tekken3_without(pc),expected=TEKKEN3_EXPECTED))
+    # Read for the stages' PS2 music and the PS2 effects, and for the endings' music and Unknown's ending
+    # movie at every setup with TTT Cinematics.
     if include_ttt1 and ttt_disc and (cinematics or not ttt_ps2_music_made(pc) or not ttt_ps2_laser_made(pc)):
         reason=('It is no longer there (moved, renamed or deleted).' if not Path(ttt_disc).is_file()
                 else None if ttt_disc_supported(ttt_disc)
                 else 'It is not Tekken Tag Tournament USA (SLUS-20001) for PS2, or the image is incomplete or damaged.')
         if reason:problems.append(dict(key='ttt_disc',file='TTT PS2 disc',name='Tekken Tag Tournament · USA PS2 disc',path=str(ttt_disc),reason=reason,
-            without='the TTT stages play their arcade music, also with BGM SELECT: REMIXED'
-                    +(", and TTT Cinematics' endings play over Tekken 3's music" if cinematics else '')+'.',
-            expected=TTT_DISC_EXPECTED))
+            without=ttt_disc_without(cinematics,pc),expected=TTT_DISC_EXPECTED))
     # Read only when this version's DR movesets and characters are not made yet, or a
     # partial import is tried again. Without the disc, an older DR import is said too:
     # what it keeps (B85). A partial one is said when the import ends (dr_partial).
@@ -1104,12 +1294,13 @@ def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,p
         V=dr_tools()[0]
         made=dr_made();folder=ROSTER if ttt1_ready(ROSTER) else INSTALLED
         stamp=V.read_stamp(folder);gone=dr_missing(folder) if stamp else []
-        reason=dr_tools()[1].iso_problem(dr_iso,ppsspp) if dr_iso and (not made or gone) else None
+        runs=bool(dr_iso) and (not made or bool(gone))        # this setup's DR import reads the disc
+        reason=dr_tools()[1].iso_problem(dr_iso,ppsspp) if runs else None
         if not dr_iso and stamp and not made:
             reason='Your Dark Resurrection movesets and characters were made by an older version of this setup.'
+        try:reimport=ttt1_plan(tekken3,cinematics)[0]=='import'
+        except Exception:reimport=False
         if reason:
-            try:reimport=ttt1_plan(tekken3,cinematics)[0]=='import'
-            except Exception:reimport=False
             problems.append(dict(key='dr_iso',file='Dark Resurrection PSP disc',name='Tekken: Dark Resurrection · USA PSP disc',
                 path=str(dr_iso or 'Not given'),reason=reason,
                 without=(dr_without()
@@ -1117,6 +1308,23 @@ def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,p
                          f'Dark Resurrection stays as an earlier setup made it (version {stamp}; this setup makes version {V.DR_IMPORT_VERSION}).' if not made else
                          'Dark Resurrection stays as it is, without what is missing.'),
                 expected=DR_EXPECTED))
+        # B203: a DR character's model is built from tektagt.zip too, read again by the DR import when
+        # the model chain's TTT1 study is not made (a first DR import, or workspace/ deleted). The zip
+        # of the tektagt.zip row: moved since the TTT1 import, the character was left out unsaid.
+        names=dr_zip_names(include_ttt1,reimport) if runs and not reason else []
+        zip_reason=ttt1_zip_problem(ttt1) if names else None
+        if zip_reason and dr_zip_noted():zip_reason=None        # the chain finds the import's own
+        if zip_reason:
+            who=names_and(names);natives=dr_words()[0] if V.NATIVES else []
+            page=' The selector has no DARK RESURRECTION page.' if set(names)>=set(dr_words()[1]) else ''
+            rest=f' The DR moves of {names_and(natives)} are made.' if natives else ''
+            problems.append(dict(key='dr_ttt1',file='tektagt.zip',name=f"TTT1 arcade · tektagt.zip, for {who}'s Dark Resurrection model",
+                path=str(ttt1) if zip_reason!='None is given.' else 'Not given',
+                reason=zip_reason+f" {who}'s model is built from your PSP disc and from your tektagt.zip,"
+                       " read again because this setup makes the model anew.",
+                without=f"{who} {'is' if len(names)==1 else 'are'} left out of Dark Resurrection this time.{page}{rest}"
+                        f" Choose your tektagt.zip and run the setup again to add {who}.",
+                expected=f'Expected: your TTT1 arcade ZIP, {TTT1_SETS}.'))
     return problems
 
 def optional_text(problems):
@@ -1138,6 +1346,86 @@ def go_on_without(problems):
                              f", or without {'it' if one else 'them'}.")
     for p in problems:emit(message=f"Going on without your {p['file']}",detail=f"{p['reason']} Without it, {p['without']}")
 
+def answer_path(answer):
+    """A path typed, or dropped on a terminal: without the quotes, backslashes
+    or file:// URI the terminal adds."""
+    answer=answer.strip()
+    if answer.startswith('file://'):
+        from urllib.parse import unquote,urlparse
+        answer=unquote(urlparse(answer).path)
+    elif len(answer)>1 and answer[0]==answer[-1] and answer[0] in '\'"':answer=answer[1:-1]
+    elif not WINDOWS:answer=re.sub(r'\\(.)',r'\1',answer)   # GNOME and macOS escape spaces and brackets
+    return str(Path(answer).expanduser()) if answer else ''
+
+# The terminal setup (Setup Tekken 3.sh, and Setup Tekken 3.command without Tk):
+# the window's files and add-ons, asked in its order (B198, GH#256: the
+# terminal asked only for the disc and the two arcade ZIPs, never for the TTT
+# PS2 disc, TTT Cinematics or Tekken 5 DR Content). An earlier setup's choices
+# are offered again (--choose-files, or an update that stopped).
+def ask_inputs(saved=None,ask=input,say=print):
+    """prepare's files from the terminal's answers: a dict with disc, ttt1,
+    include_ttt1, tekken3, ttt_disc, ttt_cinematics, dr_iso, dr_content, ppsspp."""
+    saved=saved or {}
+    def question(text):
+        try:return ask(text).strip()
+        except EOFError:raise SetupError('The setup needs your answers: run it from a terminal.') from None
+    def path(text,key,skip='Return to skip',before=None):
+        """The answer's path; Return keeps the earlier one (or skips), none leaves it out (None)."""
+        before=(saved.get(key) or '') if before is None else before
+        hint=f' [Return: {before}; type none to leave it out]' if before and skip else f' [Return: {before}]' if before else f'; {skip}' if skip else ''
+        while True:
+            answer=question(f'{text}{hint}: ')
+            if skip and answer.lower()=='none':return None
+            if answer:return answer_path(answer)
+            if before or skip:return before
+    def yes(text,key):
+        before=bool(saved.get(key))
+        answer=question(f"{text} [{'Y/n' if before else 'y/N'}] ").lower()[:1]
+        return before if not answer else answer in ('y','o')
+    inputs=dict(disc=path('Your Tekken 3 PlayStation disc (.cue, .bin or .iso; USA, Europe or Japan)','disc',skip=''),tekken3='',ttt_disc='',
+                ttt_cinematics=False,dr_iso='',dr_content=False,ppsspp='')
+    ttt1=path('Your TTT1 arcade ROM (tektagt.zip) for the Tekken Tag Tournament Content: TTT1 characters, TTT stages and music',
+              'ttt1',skip='Return to set up without it',before=saved.get('ttt1','') if saved.get('include_ttt1',True) else '')
+    inputs.update(ttt1=ttt1 or '',include_ttt1=bool(ttt1))
+    if not ttt1:return inputs
+    # Asked with the TTT content only, as the window greys these rows without it (B203: tekken3.zip's
+    # stages and 2D art are made without the TTT1 characters by prepare, but no setup was ever run so).
+    inputs['tekken3']=path('Optional, your Tekken 3 arcade ROM (tekken3.zip) for the arcade stages, the arcade 2D art '
+                           '(HUD lettering, round timer, selector portraits) and the arcade difficulty levels','tekken3') or ''
+    inputs['ttt_disc']=path('Optional, your Tekken Tag Tournament USA PS2 disc (.cue, .bin or .iso) for the PS2 music of '
+                            "the TTT stages, the PS2 effects (Devil's and Angel's lasers, strong-hit effects, Unknown's weapons) "
+                            "and, with TTT Cinematics, the endings' music, Ganryu's bouquet and Unknown's ending movie",'ttt_disc') or ''
+    inputs['ttt_cinematics']=yes('Add-on TTT Cinematics, the Tekken Tag Tournament endings?','ttt_cinematics')
+    dr_iso=path("Optional, add-on Tekken 5 DR Content (experimental; Jin's and Paul's DR movesets, and Devil Jin): "
+                'your Tekken: Dark Resurrection USA PSP disc (.iso), copied with PPSSPP','dr_iso',
+                skip='Return to keep it as it is, none to turn it off' if saved.get('dr_content') and not saved.get('dr_iso') else 'Return to skip')
+    # Return with no disc keeps Tekken 5 DR Content as it was (an earlier DR import stays, as in the window).
+    inputs.update(dr_iso=dr_iso or '',dr_content=bool(dr_iso) or (dr_iso is not None and bool(saved.get('dr_content'))))
+    if not inputs['dr_content']:return inputs
+    # PPSSPP's folder (B162): asked only when the search misses it.
+    ppsspp=saved.get('ppsspp') or ''
+    try:found,note=ppsspp_note(ppsspp)
+    except Exception as error:found,note=False,'';log_line(f'PPSSPP search: {error}')
+    if found:say(note);inputs['ppsspp']=ppsspp;return inputs
+    say(note if ppsspp and note else 'PPSSPP not found on this computer: Tekken 5 DR Content needs it, installed or portable.')
+    try:dr_tools();import ppsspp_vfpu;where=ppsspp_vfpu.where_to_point()
+    except Exception:where="PPSSPP's folder"
+    inputs['ppsspp']=path(f'Your PPSSPP: {where}','ppsspp') or ''
+    return inputs
+
+def terminal_args(inputs):
+    """ask_inputs' answers as the setup window's command line (easy_launcher.py start)."""
+    if not inputs['include_ttt1']:return [f"--disc={inputs['disc']}",'--no-ttt1']
+    args=[f"--disc={inputs['disc']}",f"--ttt1={inputs['ttt1']}"]
+    if inputs['tekken3']:args.append(f"--tekken3={inputs['tekken3']}")
+    if inputs['ttt_cinematics']:args.append('--ttt-cinematics')
+    if inputs['ttt_disc']:args.append(f"--ttt-disc={inputs['ttt_disc']}")
+    if inputs['dr_content']:
+        args.append('--dr-content')
+        if inputs['dr_iso']:args.append(f"--dr-iso={inputs['dr_iso']}")
+        if inputs['ppsspp']:args.append(f"--ppsspp={inputs['ppsspp']}")
+    return args
+
 def prepare_cinematics(ttt_disc,catalogue=None,out=None):
     """The TTT cinematics beside the installed catalogue (tools/ttt_cinematics.py)."""
     catalogue,out=catalogue or INSTALLED,out or CINEMATICS
@@ -1147,8 +1435,18 @@ def prepare_cinematics(ttt_disc,catalogue=None,out=None):
         except FileNotFoundError:pass
     emit(message="Preparing the TTT cinematics",detail="With the music of TTT's endings from your PS2 disc." if ttt_disc
          else "No Tekken Tag Tournament PS2 disc given: the cinematics play over Tekken 3's music.")
-    run([sys.executable,ROOT/'tools/ttt_cinematics.py','--catalogue',catalogue,'--out',out,*(['--ttt-disc',ttt_disc] if ttt_disc else [])],
+    tool=fmv_converter()
+    run([sys.executable,ROOT/'tools/ttt_cinematics.py','--catalogue',catalogue,'--out',out,*(['--ttt-disc',ttt_disc] if ttt_disc else []),
+         *(['--fmv-tool',tool] if ttt_disc and tool else [])],
         friendly="The TTT cinematics could not be prepared. Open the setup log for details, then click Try again.")
+    # B203: Unknown's ending movie missing with the disc given is said, not only logged; the rest goes on.
+    if ttt_disc and not (Path(out)/'unknown-ending.str').is_file():
+        why=("its converter could not be built (see the setup log)" if not tool else
+             "it was not found where the setup reads it on your PS2 disc (known on version 1.00 of the USA disc; "
+             "version 2.00, Greatest Hits, has not been checked)")
+        log_line(f"Unknown's ending movie left out: {why}")
+        emit(message="Going on without Unknown's ending movie",
+             detail=f"Unknown's Arcade ending shows the game's own movie: {why}. The other TTT cinematics are ready.")
 
 def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,android=False,pc=True,dr_iso=None,dr_content=None,ppsspp=None):
     """First setup, or an update: generate the game again only for a new
@@ -1177,11 +1475,13 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
     # and the endings play over T3's music.
     if not include_ttt1:ttt_disc=dr_iso=None;dr_content=False
     if not dr_content:dr_iso=None
-    # Optional: an unsupported tekken3.zip only costs the arcade difficulty
-    # levels and the arcade stages, an unsupported TTT PS2 disc the PS2 music;
-    # checked now rather than failing at the end of the import. The terminal
-    # setup asks whether to go on (the window asked before starting).
-    problems=optional_problems(include_ttt1,tekken3,ttt_disc,cinematics,pc,dr_iso,dr_content,ppsspp)
+    # Optional: an unsupported tekken3.zip only costs what it would make
+    # (tekken3_without), an unsupported TTT PS2 disc its music, effects and
+    # endings' extras (ttt_disc_without), a tektagt.zip moved since the TTT1
+    # import a DR character's model (B203); checked now rather than failing
+    # at the end of the import. The terminal setup asks whether to go on (the
+    # window asked before starting).
+    problems=optional_problems(include_ttt1,tekken3,ttt_disc,cinematics,pc,dr_iso,dr_content,ppsspp,ttt1=ttt if include_ttt1 else None)
     go_on_without(problems)
     if any(p['key']=='tekken3' for p in problems):tekken3=None
     # A disc set aside keeps what it made before (prepare_ttt_ps2_music's keep).
@@ -1189,11 +1489,13 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
     if disc_set_aside:ttt_disc=None
     # The DR disc set aside: an earlier version of the DR movesets stays.
     dr_set_aside=any(p['key']=='dr_iso' for p in problems)
+    # tektagt.zip set aside for the DR models (B203): the DR import goes on, those characters left out.
+    dr_zip=None if any(p['key']=='dr_ttt1' for p in problems) or not include_ttt1 else ttt
     # Checked whenever the cinematics are on (they read it at every setup).
     cinematics_disc=ttt_disc if cinematics else None
     generate=not game_current()
     if generate:
-        if disc.is_file():disc=single_bin(cue_for(disc))
+        if disc.is_file():disc=other_region(single_bin(cue_for(disc)))
         validate_disc(disc,updating)
     else:log_line(f'Game generated by release {RELEASE}: rebuilding only')
     plan,steps=ttt1_plan(tekken3,cinematics) if include_ttt1 else ('none',[])
@@ -1207,7 +1509,7 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
     env=dict(os.environ)
     env.update(PYTHONUTF8='1',PYTHONNOUSERSITE='1',CMAKE_BUILD_PARALLEL_LEVEL=str(min(8,max(2,os.cpu_count() or 2))))
     if toolchain:
-        # Keep compiler setup local to this process; do not modify the user's PATH.
+        # Keep compiler setup local to this process; do not modify the system PATH.
         env['PATH']=str(toolchain/'bin')+os.pathsep+env.get('PATH','')
         env.update(PSXRECOMP_TOOLCHAIN_DIR=str(toolchain),RETCOMM_TOOLCHAIN_DIR=str(toolchain))
     if generate:
@@ -1215,16 +1517,18 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
         run([sys.executable,ROOT/'psxrecomp/psxrecomp_cli.py','generate','--project-root',ROOT,
              '--config',ROOT/'game.toml','--disc',disc,'--no-toolchain-download'],environment=env,
             friendly='The game files could not be prepared. Open the setup log for details, then click Try again.')
+        # Copied into disc/ by the generation: the converted track is not needed any more.
+        remove_tree(STATE/'disc-converted',best_effort=True)
     prepare_textures()
     if plan=='import':
-        emit(message='Adding the TTT1 characters',detail='Importing their models, moves, voices and portraits from your ROM. The first time takes about 15 minutes. This runs muted.')
+        emit(message='Adding the TTT1 characters',detail='Importing their models, moves, voices and portraits from your ROM. The first time takes 3 to 6 minutes. This runs muted.')
         command=[sys.executable,ROOT/'tools/ttt1_setup.py','--ttt1',ttt,'--no-rebuild']
         if tekken3:command+=['--tekken3',tekken3]
         run(command,
             environment=env,friendly="The TTT1 characters' import could not finish. Open the setup log for details, then click Try again.")
     elif plan=='update':update_ttt1(steps,env)
     # The Dark Resurrection movesets and characters, from the TTT1 catalogue just made (before install_roster).
-    if dr_content:dr=prepare_dr(dr_iso,env,keep=dr_set_aside,ppsspp=ppsspp)
+    if dr_content:dr=prepare_dr(dr_iso,env,keep=dr_set_aside,ppsspp=ppsspp,ttt1=dr_zip)
     else:
         # Unticked: no DR content, in the catalogue nor beside the game.
         dr=False
@@ -1242,6 +1546,8 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
         # and TTT's stages and music from workspace/ itself (CMakeLists.txt).
         if include_ttt1 and not ttt1_current(ROSTER):
             raise SetupError("The TTT1 characters' import is incomplete. Click Try again.")
+        # No PC build here: Unknown's ending converter compiled alone (B203).
+        if cinematics and cinematics_disc and not FMV_TOOL.is_file():fmv_tool_alone(toolchain,env)
         if cinematics:prepare_cinematics(cinematics_disc,ROSTER,ANDROID_CINEMATICS)
         else:cinematics_off(ANDROID_CINEMATICS)
         save_json(STATE/'android.json',{'release':RELEASE,'ttt1':include_ttt1,'ttt_cinematics':cinematics,'arcade_stages':arcade_stages,
@@ -1352,9 +1658,10 @@ if __name__=='__main__':
     parser.add_argument('--disc',type=Path,help='required, unless --update, or --android builds the APK of a game already set up')
     parser.add_argument('--ttt1',type=Path,default=Path())
     parser.add_argument('--no-ttt1',action='store_true')
-    parser.add_argument('--tekken3',type=Path,help='tekken3.zip: the arcade difficulty levels and arcade stages')
+    parser.add_argument('--tekken3',type=Path,help='tekken3.zip: the arcade stages, the arcade 2D art and the arcade difficulty levels')
     parser.add_argument('--ttt-cinematics',action='store_true',help="TTT Cinematics, the Tekken Tag Tournament endings")
-    parser.add_argument('--ttt-disc',type=Path,help="Tekken Tag Tournament USA PS2 disc: the TTT stages' PS2 music and the endings' music")
+    parser.add_argument('--ttt-disc',type=Path,help="Tekken Tag Tournament USA PS2 disc: the TTT stages' PS2 music, the PS2 effects, "
+                        "and the endings' music, props and Unknown's ending movie")
     parser.add_argument('--dr-iso',type=Path,help="Tekken: Dark Resurrection USA PSP disc (.iso): the Tekken 5 DR Content (implies --dr-content)")
     parser.add_argument('--dr-content',action='store_true',help="Tekken 5 DR Content (experimental; for now Jin's DR moveset): without it, no DR content")
     parser.add_argument('--ppsspp',help="PPSSPP's folder or program, for the Tekken 5 DR Content (only if the setup does not find it)")
@@ -1365,7 +1672,12 @@ if __name__=='__main__':
     parser.add_argument('--update',action='store_true',help='update an existing install with the files it was set up with')
     parser.add_argument('--android',action='store_true',help='Build Android APK: the APK of the game already set up, updated first')
     parser.add_argument('--android-only',action='store_true',help='Build Android APK with --disc: the Android game alone, without the PC game')
+    parser.add_argument('--ask',action='store_true',help="with --text: ask for the files in the terminal, as the setup window does (the earlier setup's offered)")
     args=parser.parse_args()
+    if args.ask:
+        try:args=parser.parse_args(sys.argv[1:]+terminal_args(ask_inputs(load_json(STATE/'last-inputs.json'))))
+        except SetupError as error:print(error,file=sys.stderr);sys.exit(1)
+        except KeyboardInterrupt:print();sys.exit(1)
     if not args.disc and not args.update and not args.android:parser.error('--disc is required')
     if args.android_only and not args.disc:parser.error('--android-only needs --disc')
     TEXT=args.text

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Planche des modeles TTT1 (borne Tag) des natifs de Tekken 3 (F32, etape E0).
+"""Sheet of the TTT1 models (Tag arcade game) of the Tekken 3 native fighters.
 
-Chaque emplacement TTT1 d'un natif est rendu hors jeu, tel quel (modele 3DMK et
-textures de la ROM, sans conversion PS1), dans la premiere image de la garde
-(animation d'attente) de son propre moveset TTT1, de face et de trois-quarts.
+Each TTT1 slot of a native fighter is rendered outside the game, as is (3DMK model and
+ROM textures, no PS1 conversion), in the first frame of the guard stance
+(idle animation) of its own TTT1 moveset, from the front and three-quarter view.
 
     python tools/ttt1/model/native_sheet.py [--out workspace/f32-e0] [--only 9]
 
-Sorties (workspace/, ignore par git : donnees du jeu, ne rien publier) :
-  <out>/slot-<emplacement>.png      face | trois-quarts
-  <out>/<natif>.png                 une planche par natif, l'emplacement sous chaque image
-  <out>/slots.json                  table des emplacements (index, variante, nom, archives)
+Outputs (workspace/, ignored by git: game data, never publish):
+  <out>/slot-<slot>.png             front | three-quarter
+  <out>/<native>.png                one sheet per native fighter, the slot under each image
+  <out>/slots.json                  slot table (index, variant, name, archives)
 """
 import argparse, json, math, struct, sys
 from pathlib import Path
@@ -25,16 +25,16 @@ from fmt import row, nrows, block, parse_b, prim_verts, parse_c_ttt1
 from tex import vram_from_tims, page_image, PAL_Y
 from convert import ttt1_part_row
 
-# Natifs T3 presents dans TTT1 (index de personnage TTT1) ; Gon, Dr. B et les soldats n'y sont pas.
+# T3 native fighters present in TTT1 (TTT1 character index); Gon, Dr. B and the soldiers are not.
 NATIVES = list(range(17)) + [18, 20]
-PART_BONE = [0, 1, 11, 12, 13, 14, 15, 16, 17, 3, 4, 5, 6, 7, 8, 9, 10, 2]     # 0x8001A074, parties 0..17
+PART_BONE = [0, 1, 11, 12, 13, 14, 15, 16, 17, 3, 4, 5, 6, 7, 8, 9, 10, 2]     # 0x8001A074, parts 0..17
 MAIN_ROW = {ttt1_part_row(p): p for p in range(1, 18)}
-# Seconds maillages : meme os que leur partie (torse 1, bassin 4, tete 21) ; leur mot 6 ne la donne pas.
+# Second meshes: same bone as their part (torso 1, pelvis 4, head 21); their word 6 does not give it.
 SAME = {2: 1, 3: 1, 5: 4, 6: 4, 22: 21, 23: 21}
 
 
 def rotation(angle, neg=True):
-    """Meme formule que tools/ttt1/anim_model.rotation, en flottants."""
+    """Same formula as tools/ttt1/anim_model.rotation, in floats."""
     s, c = [], []
     for i in range(3):
         a = int(angle[i]) & 0xffff
@@ -46,18 +46,18 @@ def rotation(angle, neg=True):
                      [-s[1], s[0] * c[1], c[0] * c[1]]])
 
 
-# Le corps contre lequel butent les accessoires a ressort : toutes les lignes sauf la tete (21..23)
-# et les accessoires (24..29), assemblees dans la pose. Le corps est ouvert au cou (tete exclue) :
-# pas de tir de rayons ; un point est dedans s'il est derriere le triangle le plus proche (centre),
-# normale orientee vers l'exterieur (signe majoritaire par rapport au centre du corps).
+# The body the spring accessories bump against: every row except the head (21..23)
+# and the accessories (24..29), assembled in the pose. The body is open at the neck (head excluded):
+# no ray casting; a point is inside if it is behind the nearest triangle (centre),
+# normal pointing outwards (majority sign relative to the body's centre).
 BODY_ROWS = range(1, 21)
 DEBUG = False
-SKIN = 4.0     # tolerance : un point pose sur la surface n'est pas dedans
-TOUCH = 0.05   # part des points de l accessoire toleree dans le corps (racine contre la nuque)
+SKIN = 4.0     # tolerance: a point lying on the surface is not inside
+TOUCH = 0.05   # share of the accessory's points allowed inside the body (root against the nape)
 
 
 def inside(tri):
-    """tri : (n, 3, 3) triangles du corps -> fonction P (k, 3) -> booleens (k,)."""
+    """tri: (n, 3, 3) body triangles -> function P (k, 3) -> booleans (k,)."""
     c = tri.mean(1); n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     n /= np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
     if ((c - c.mean(0)) * n).sum(1).mean() < 0: n = -n
@@ -68,7 +68,7 @@ def inside(tri):
 
 
 def hang(R, axis, k=1.0):
-    """R suivi d'une rotation qui amene R @ axis vers le bas (y croissant), sur une part k de l'angle."""
+    """R followed by a rotation that brings R @ axis downwards (increasing y), by a share k of the angle."""
     d = R @ axis; n = np.linalg.norm(d)
     if n < 1e-6: return R
     d = d / n; g = np.array([0., 1., 0.]); v = np.cross(d, g); s = np.linalg.norm(v)
@@ -79,11 +79,11 @@ def hang(R, axis, k=1.0):
 
 
 def world(m, pose, swing=(), k=1.0):
-    """{ligne TTT1: (R, T)} : parties 1..17 animees par la pose (57 canaux), les autres lignes
-    (seconds maillages, os d'accessoires) rattachees a leur partie avec leur rotation de repos.
-    Os d'accessoires a ressort (swing : os TTT1 18..23) : au repos, la borne les laisse pendre ;
-    on les fait tomber vers le bas (axe = barycentre de leurs sommets) d'une part k de l'angle ;
-    triangles() cherche le plus grand k ou ils ne traversent pas le corps."""
+    """{TTT1 row: (R, T)}: parts 1..17 animated by the pose (57 channels), the other rows
+    (second meshes, accessory bones) attached to their part with their rest rotation.
+    Spring accessory bones (swing: TTT1 bones 18..23): at rest, the arcade game lets them hang;
+    they are dropped downwards (axis = centroid of their vertices) by a share k of the angle;
+    triangles() looks for the largest k where they do not cross the body."""
     def own(r):
         a = SM.vlist(m, r, True) if r < nrows(m) and row(m, r)[10] else None
         return np.array([v[:3] for v in a['verts']], float) if a and a['verts'] else None
@@ -128,8 +128,8 @@ def triangles(m, tex, pose, swing=()):
     geo = build(world(m, pose))
     rows = {b + 6 for b in swing}
     if rows and len(tris_of(geo, rows)):
-        # Chute des accessoires a ressort : la plus grande part k ou leurs triangles (sommets, milieux
-        # d'aretes, centres) n'entrent pas plus dans le corps qu'au repos.
+        # Drop of the spring accessories: the largest share k where their triangles (vertices, edge
+        # midpoints, centres) do not go into the body more than at rest.
         body = inside(tris_of(geo, BODY_ROWS))
         def probe(t):
             return np.concatenate([t.reshape(-1, 3), (t + t[:, [1, 2, 0]]).reshape(-1, 3) / 2, t.mean(1)])
@@ -137,7 +137,7 @@ def triangles(m, tex, pose, swing=()):
         for k in np.linspace(1, 0, 21)[:-1]:
             g = build(world(m, pose, swing, k))
             n_in = int(body(probe(tris_of(g, rows))).sum())
-            if DEBUG: print("k", round(k, 2), n_in, "repos", rest, "sur", len(probe(tris_of(g, rows))))
+            if DEBUG: print("k", round(k, 2), n_in, "rest", rest, "of", len(probe(tris_of(g, rows))))
             if n_in <= rest + TOUCH * len(probe(tris_of(g, rows))): geo = g; break
     vram = vram_from_tims(tex); texid = {}; tris = []
     for r, _ in order:
@@ -157,7 +157,7 @@ def triangles(m, tex, pose, swing=()):
 
 
 def render(tris, pages, yaw, scale, size, center, ss=2):
-    """Rendu logiciel z-buffer, textures, alpha 0 = trou ; yaw en degres autour de l'axe vertical."""
+    """Software z-buffer renderer, textures, alpha 0 = hole; yaw in degrees around the vertical axis."""
     Wd, Hd = size[0] * ss, size[1] * ss
     P = np.array([[t[1], t[2], t[3]] for t in tris], float) - center
     UV = np.array([[t[4], t[5], t[6]] for t in tris], float)
@@ -190,7 +190,7 @@ def render(tris, pages, yaw, scale, size, center, ss=2):
 
 
 def swinging(boot, c, v, slot):
-    """Os d'accessoires TTT1 (18..23) a ressort pour cet emplacement (tools/ttt1/accessories.py)."""
+    """TTT1 spring accessory bones (18..23) for this slot (tools/ttt1/accessories.py)."""
     import accessories
     return set(accessories.blocks(R.select(boot, c, v), slot))
 
@@ -211,12 +211,12 @@ def font(n):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--regions', type=Path, default=Path('C:/TekkenProject/Tekken3Recompiled/workspace/ttt1-import/ttt1'),
-                    help='regions ROM reconstruites (bankedroms.bin, maincpu_rom.bin)')
+    ap.add_argument('--regions', type=Path, default=Path(__file__).resolve().parents[3] / 'workspace/ttt1-import/ttt1',
+                    help='rebuilt ROM regions (bankedroms.bin, maincpu_rom.bin)')
     ap.add_argument('--out', type=Path, default=ROOT / 'workspace/f32-e0')
-    ap.add_argument('--only', type=int, nargs='*', help='index TTT1 des natifs a rendre')
-    ap.add_argument('--size', type=int, nargs=2, default=(340, 480), help='taille d\'une vue')
-    ap.add_argument('--ss', type=int, default=3, help='sur-echantillonnage')
+    ap.add_argument('--only', type=int, nargs='*', help='TTT1 index of the native fighters to render')
+    ap.add_argument('--size', type=int, nargs=2, default=(340, 480), help='size of one view')
+    ap.add_argument('--ss', type=int, default=3, help='supersampling')
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     bank, main, game = R.load(a.regions); boot = R.boot(a.regions)
@@ -236,7 +236,7 @@ def main():
         tris, pages = triangles(m, t, idle_pose(boot, bank, c, v), swinging(boot, c, v, slot))
         Q = np.array([p for tr in tris for p in tr[1:4]], float)
         built.append((c, v, name, slot, tris, pages, Q))
-    # une echelle par natif (la meme pour tous ses emplacements) : son plus grand modele remplit la vue
+    # one scale per native fighter (the same for all its slots): its largest model fills the view
     fit = {}
     for c, v, name, slot, tris, pages, Q in built:
         lo, hi = Q.min(0), Q.max(0); mid = (lo + hi) / 2
@@ -245,14 +245,14 @@ def main():
         fit[c] = min(fit.get(c, s), s)
     for c, v, name, slot, tris, pages, Q in built:
         SCALE = fit[c]; lo, hi = Q.min(0), Q.max(0); center = (lo + hi) / 2
-        center[1] = hi[1] - 0.45 * a.size[1] / SCALE                 # pieds sur la meme ligne
+        center[1] = hi[1] - 0.45 * a.size[1] / SCALE                 # feet on the same line
         views = [render(tris, pages, y, SCALE, tuple(a.size), center, a.ss) for y in (0, -45)]
         im = Image.new('RGBA', (a.size[0] * 2, a.size[1]), (0, 0, 0, 0))
         im.paste(views[0], (0, 0)); im.paste(views[1], (a.size[0], 0))
         im.save(a.out / f'slot-{slot:03d}.png')
         done.setdefault(c, []).append((v, name, slot, im, hi[1] - lo[1]))
-        print(c, v, name, slot, len(tris), 'triangles, hauteur', int(hi[1] - lo[1]), flush=True)
-    # planches : une par natif, deux vues par emplacement, l'emplacement dessous
+        print(c, v, name, slot, len(tris), 'triangles, height', int(hi[1] - lo[1]), flush=True)
+    # sheets: one per native fighter, two views per slot, the slot underneath
     f1, f2 = font(26), font(20)
     for c, items in done.items():
         w1 = a.size[0] * 2; pad = 12
@@ -263,7 +263,7 @@ def main():
             d.rectangle([x, 50, x + w1 - 1, 50 + a.size[1] - 1], fill=(58, 62, 70))
             sheet.paste(im, (x, 50), im)
             d.text((x + 6, 10), name, font=f1, fill=(240, 240, 240))
-            lab = f'emplacement {slot}  (variante {v})'
+            lab = f'slot {slot}  (variant {v})'
             d.text((x + 6, 60 + a.size[1]), lab, font=f2, fill=(255, 210, 90))
         sheet.save(a.out / f'native-{c:02d}-{items[0][1].lower().replace(" ", "")}.png')
 

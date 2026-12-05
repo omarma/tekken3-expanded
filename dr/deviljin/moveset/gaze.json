@@ -1,0 +1,45 @@
+{
+ "_doc": "DR's look at the opponent in the stance (tools/psp/dr_gaze.py): per game bone (dr_pose OS_JOINT numbering), its mean turn in its own frame over 115 frames of DR's Practice against Paul (dr_stance).",
+ "bones": {
+  "3": {
+   "turn": [
+    [
+     0.918149,
+     0.388195,
+     0.079417
+    ],
+    [
+     -0.304846,
+     0.820087,
+     -0.484279
+    ],
+    [
+     -0.253123,
+     0.420431,
+     0.871302
+    ]
+   ],
+   "degrees": 36.4
+  },
+  "4": {
+   "turn": [
+    [
+     0.968191,
+     0.237861,
+     -0.07764
+    ],
+    [
+     -0.248846,
+     0.947752,
+     -0.199607
+    ],
+    [
+     0.026105,
+     0.212578,
+     0.976795
+    ]
+   ],
+   "degrees": 18.8
+  }
+ }
+}

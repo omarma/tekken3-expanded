@@ -2,12 +2,12 @@
  *
  * T3: Tekken 3's stage. TTT: TTT's stage of the arena (TTT stage n is arena
  * n; arena 10, Eddy-B 10 or Eddy-A 13, one chance in two). RANDOM: T3 or TTT
- * as above, one chance in two. AUTO (handoff/ttt-stages.md, the user's
+ * as above, one chance in two. AUTO (design
  * choices of 2026-10-20): the fighter whose record gives the fight's arena
- * (0x8004F3B0: the CPU in Arcade, the player who chose last in VS, TIPS.md
- * section 26) decides. A guest: TTT's stage of its arena (guests.txt, third
+ * (0x8004F3B0: the CPU in Arcade, the player who chose last in VS)
+ * decides. A guest: TTT's stage of its arena (guests.txt, third
  * column; Bruce: Bryan's arena 0), Unknown her own, TTT's stage 14, in AUTO,
- * TTT and RANDOM alike (the user's choice, 2026-10-25). A native: Tekken 3's stage, but in the
+ * TTT and RANDOM alike (design choice, 2026-10-25). A native: Tekken 3's stage, but in the
  * arenas of native_draws, where TTT's stages would never come up otherwise:
  * arena 5 (Lei) T3 or TTT 5, arena 7 (Xiaoyu and Jin in costumes 3 and 4) T3
  * or School, arena 10 (Eddy, Tiger) T3, Eddy-B or Eddy-A. Every draw is
@@ -16,12 +16,12 @@
  * arena (0x800AFAA0, 0x80050F5C; Arcade: Ogre's arena 6, decided again when
  * the cutscene reloads Ogre as True Ogre): the same rules decide, a TTT
  * stage is drawn at night as TTT draws its stages with True Ogre in a team,
- * Tekken 3's stays the PS1's dark arena (B124, GH#172, the user's choices of
+ * Tekken 3's stays the PS1's dark arena (B124, GH#172, design choices of
  * 2026-10-28). But True Ogre as Arcade's CPU, the boss, keeps 1.4.0's rule:
  * TTT's stage 14, Unknown's, as it is, in TTT, T3 or 14 in RANDOM, his
  * Tekken 3 stage in AUTO and T3. A Continue fights the same fight again: it
  * keeps its stage. Gon's arena 13 (Roger and Alex's too) and Dr. B's 14 have no TTT
- * stage of their own (B122, GH#171, the user's choice of 2026-10-27): Gon's
+ * stage of their own (B122, GH#171, design choice of 2026-10-27): Gon's
  * takes Eddy-A by day (13), Dr. B's Nina's (9), as any arena does in TTT,
  * RANDOM and for a guest in AUTO (Roger, Alex); a native in AUTO, and T3,
  * keep the PS1 stage. The game then loads the arena of that TTT stage
@@ -49,15 +49,14 @@
 #include "tekken3_moveset_draw.h"
 #include "memcard.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-enum { SCREEN = 0x800ae204, OPTIONS = 5, FIGHT = 8, LOADING = 11, MENU = 4, MODE = 0x800afa88,
-       ARENA = 0x800adc84, ARENA_COPY = 0x800afaa2, DARK_ARENA = 0x800afaa0, NO_STAGE = 0x800adca4,
-       HUMAN = 0x800ae1f8, LAST_ARCADE_ARENA = 12, GON_ARENA = 13, DR_B_ARENA = 14, ARCADE = 0, PRACTICE = 5, DEMO = 6,
+enum { LAST_ARCADE_ARENA = 12, GON_ARENA = 13, DR_B_ARENA = 14,
        STAGE_MODES = 0x3f };
 enum { SET_T3, SET_TTT, SET_AUTO, SET_RANDOM, SETTINGS };
 static const char *const words[SETTINGS] = { "t3", "ttt", "auto", "random" };
@@ -66,8 +65,8 @@ static const char *const mode_names[] = { "Arcade", "VS", "Team Battle", "Time A
                                           "Attract demo" };
 /* The modes that decide: Arcade to Practice, and the attract's demo fight
  * (B75, GH#130: as any CPU fight; its arena is player 1's). */
-static int deciding_mode(unsigned mode) { return mode <= PRACTICE || mode == DEMO; }
-/* Decision 5 of handoff/ttt-stages.md (the user's, 2026-10-20): AUTO. */
+static int deciding_mode(unsigned mode) { return mode <= TEKKEN3_MODE_PRACTICE || mode == TEKKEN3_MODE_DEMO; }
+/* The default (design choice, 2026-10-20): AUTO. */
 enum { DEFAULT_SETTING = SET_AUTO };
 
 static int setting = -1;                 /* the saved choice, -1 not read */
@@ -169,7 +168,7 @@ static const struct { int arena, count, choices[3]; } native_draws[] = {
     { 10, 3, { -1, 10, 13 } },            /* Eddy, Tiger: T3, Eddy-B or Eddy-A */
 };
 enum { EDDY_ARENA = 10, EDDY_B = 10, EDDY_A = 13, NINA = 9, OGRE_ARENA = 6 };
-enum { FIGHTERS = 0x800add5c, TRUE_OGRE = 20, UNKNOWN_STAGE = 14 };   /* fighter IDs of players 1, 2 */
+enum { TRUE_OGRE = 20, UNKNOWN_STAGE = 14 };
 
 static int pick(int count) { return (int)tekken3_moveset_draw((unsigned)count, &draw_state); }
 /* TTT's stage of an arena (TTT, RANDOM, a guest in AUTO); Unknown's is 14
@@ -220,11 +219,11 @@ void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, i
     /* True Ogre (ID 20) on either side (Team Battle: the fighter on the
      * field): the dark arena (B124). As Arcade's CPU (no human on his
      * side), the boss: Unknown's stage 14 in TTT, T3 or 14 in RANDOM, T3 in
-     * AUTO and T3, as in 1.4.0 (the user's choice of 2026-10-28). */
+     * AUTO and T3, as in 1.4.0 (design choice of 2026-10-28). */
     int ogre[2], boss = 0;
     for (int p = 0; p < 2; p++) {
-        ogre[p] = psx_mod_read_half(FIGHTERS + 2 * p) == TRUE_OGRE;
-        boss |= mode == ARCADE && ogre[p] && !psx_mod_read_half(HUMAN + 2 * p);
+        ogre[p] = psx_mod_read_half(TEKKEN3_FIGHTER_IDS + 2 * p) == TRUE_OGRE;
+        boss |= mode == TEKKEN3_MODE_ARCADE && ogre[p] && !psx_mod_read_half(TEKKEN3_HUMAN + 2 * p);
     }
     int true_ogre = ogre[0] || ogre[1];
     if (arena >= 0 && arena <= DR_B_ARENA)
@@ -248,29 +247,29 @@ int tekken3_stage_source_load_arena(void) { return moving ? decided_arena : -1; 
 
 void tekken3_stage_source_tick(void) {
     if (!psx_mod_game_started()) return;
-    unsigned screen = psx_mod_read_word(SCREEN);
-    if (screen == OPTIONS) tekken3_stage_source_menu();
-    /* A Continue: in the fight, a human side handed to the CPU (TIPS.md
-     * section 74). Any screen but the fight, the loading screen, the
+    unsigned screen = tekken3_screen();
+    if (screen == TEKKEN3_SCREEN_OPTIONS) tekken3_stage_source_menu();
+    /* A Continue: in the fight, a human side handed to the CPU. Any
+     * screen but the fight, the loading screen, the
      * selector (9) or screen 1 ends the match. */
     static uint16_t was_human[2];
-    if (screen == MENU) { decided = -1; moving = 0; }
+    if (screen == TEKKEN3_SCREEN_MENU) { decided = -1; moving = 0; }
     /* Gon's or Dr. B's arena given a TTT stage: the arena of that stage,
      * every VBlank until the fight (as the STAGE line, F18). */
-    if (moving && screen == FIGHT) moving = 0;
+    if (moving && screen == TEKKEN3_SCREEN_FIGHT) moving = 0;
     if (moving && decided >= 0) {
-        if (psx_mod_read_half(ARENA) != (uint16_t)decided_arena) psx_mod_write_half(ARENA, (uint16_t)decided_arena);
-        if (psx_mod_read_byte(ARENA_COPY) != (uint8_t)decided_arena) psx_mod_write_byte(ARENA_COPY, (uint8_t)decided_arena);
+        if (psx_mod_read_half(TEKKEN3_ARENA) != (uint16_t)decided_arena) psx_mod_write_half(TEKKEN3_ARENA, (uint16_t)decided_arena);
+        if (psx_mod_read_byte(TEKKEN3_ARENA_COPY) != (uint8_t)decided_arena) psx_mod_write_byte(TEKKEN3_ARENA_COPY, (uint8_t)decided_arena);
     }
     /* The demo's decision ends with its fight: the Embu (state 6) that may
      * follow is mode 6 too, in Hwoarang's arena, and keeps the game's stage. */
-    if (psx_mod_read_word(MODE) == DEMO && screen != FIGHT && screen != LOADING && screen != 1) decided = -1;
-    if (screen != FIGHT && screen != LOADING && screen != 9 && screen != 1) {
+    if (tekken3_mode() == TEKKEN3_MODE_DEMO && screen != TEKKEN3_SCREEN_FIGHT && screen != TEKKEN3_SCREEN_LOADING && screen != 1) decided = -1;
+    if (screen != TEKKEN3_SCREEN_FIGHT && screen != TEKKEN3_SCREEN_LOADING && screen != TEKKEN3_SCREEN_SELECTOR && screen != 1) {
         continuing = 0; was_human[0] = was_human[1] = 0;
     }
-    if (screen == FIGHT)
+    if (screen == TEKKEN3_SCREEN_FIGHT)
         for (unsigned p = 0; p < 2; p++) {
-            uint16_t human = psx_mod_read_half(HUMAN + p * 2);
+            uint16_t human = psx_mod_read_half(TEKKEN3_HUMAN + p * 2);
             if (was_human[p] && !human) continuing = 1;
             was_human[p] = human;
         }
@@ -280,13 +279,13 @@ void tekken3_stage_source_tick(void) {
  * the decided one, Gon's or Dr. B's (when they keep it), the dark arena with
  * Tekken 3's stage decided (a TTT stage is drawn there at night, B124). */
 static int own_stage(void) {
-    int arena = psx_mod_read_half(ARENA);
-    return decided < 0 || !deciding_mode(psx_mod_read_word(MODE)) || arena != decided_arena ||
-           arena < 0 || arena > LAST_ARCADE_ARENA || (psx_mod_read_byte(DARK_ARENA) && decided != TEKKEN3_STAGE_TTT) ||
-           psx_mod_read_byte(NO_STAGE);
+    int arena = psx_mod_read_half(TEKKEN3_ARENA);
+    return decided < 0 || !deciding_mode(tekken3_mode()) || arena != decided_arena ||
+           arena < 0 || arena > LAST_ARCADE_ARENA || (psx_mod_read_byte(TEKKEN3_DARK_ARENA) && decided != TEKKEN3_STAGE_TTT) ||
+           psx_mod_read_byte(TEKKEN3_DRAW_SKIP);
 }
 int tekken3_stage_source(void) { return own_stage() ? TEKKEN3_STAGE_T3 : decided; }
-int tekken3_stage_arena(void) { return own_stage() ? -1 : psx_mod_read_half(ARENA); }
+int tekken3_stage_arena(void) { return own_stage() ? -1 : psx_mod_read_half(TEKKEN3_ARENA); }
 int tekken3_stage_true_ogre_boss(void) { return tekken3_stage_source() == TEKKEN3_STAGE_TTT && decided_boss; }
 int tekken3_stage_ttt_stage(void) { return tekken3_stage_source() == TEKKEN3_STAGE_TTT ? decided_stage : -1; }
 unsigned tekken3_stage_decisions(void) { return decisions; }

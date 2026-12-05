@@ -20,9 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt1'), str(ROOT / 'tools/ttt1/model')]
+import jmv
 WORK = ROOT / 'workspace/ttt1-import'
 OUT = WORK / 'devil-jin/guest'
-KEYS, ALIASES = 0x29ef00, 0x2a7350
+KEYS = 0x29ef00
 PREFIX = 'DevilJin-TTT1'
 
 # name: (Devil records added, [(Jin record, Devil record whose entries into
@@ -48,17 +49,14 @@ GRAFTS = {
 
 def auto_links(root, devil_pack, devil_aliases, jin_aliases, jin_records):
     """(Jin record, Devil record) for each Devil record with an entry into
-    `root`: the same record when Jin has it, else Jin's in the same slot."""
-    d = devil_pack
-    n = struct.unpack_from('<8I', d)[3]
-    meta = [struct.unpack_from('<4I', d, 32 + i * 16) for i in range(n)]
-    target = next(8192 + i for i, m in enumerate(meta) if m[1] == root)
+    `root`: the same record when Jin has it, else Jin's in the same slot.
+    devil_pack: Devil's combat pack, read (jmv.Pack)."""
+    target = jmv.BASE_ID + devil_pack.index(root)
     links = set()
-    for m in meta:
-        cp = struct.unpack_from('<14I', d, m[2])[3]
-        if not any(struct.unpack_from('<4H', d, cp + k * 12)[3] == target for k in range(m[3])):
+    for entry, cancels in zip(devil_pack.entries, devil_pack.cancels):
+        if not any(destination == target for _, _, _, destination, *_ in cancels):
             continue
-        donor = m[1]
+        donor = entry.provenance
         hosts = {donor} if donor in jin_records else \
             {jin_aliases[k] for k, a in enumerate(devil_aliases) if a == donor and jin_aliases[k] in jin_records}
         if not hosts: raise SystemExit(f'{root:08x}: no Jin record for Devil record {donor:08x}')
@@ -78,12 +76,11 @@ def main():
     bank = (WORK / 'ttt1/bankedroms.bin').read_bytes()
     # Same accessory bones as the Unknown@Jin pack this one extends.
     limbs = convert.limb_map(load(WORK / 'unknown/ttt1.3dm'))
-    devil_aliases = struct.unpack_from('<5515I', devil, ALIASES)
-    jin_aliases = struct.unpack_from('<5515I', jin, ALIASES)
+    devil_aliases, jin_aliases = M.alias_table(devil), M.alias_table(jin)
     # Jin's records as converted without graft (the Unknown@Jin pack).
     plain = (WORK / 'unknown/guest/Unknown@Jin-TTT1-combat.jmv').read_bytes()
-    jin_records = {struct.unpack_from('<4I', plain, 32 + i * 16)[1] for i in range(struct.unpack_from('<8I', plain)[3])}
-    devil_pack = (WORK / 'devil/guest/Devil-TTT1-combat.jmv').read_bytes()
+    jin_records = {e.provenance for e in jmv.entries(plain)}
+    devil_pack = jmv.Pack((WORK / 'devil/guest/Devil-TTT1-combat.jmv').read_bytes())
     links = []
     for name, (roots, explicit) in GRAFTS.items():
         found = explicit or [l for r in roots for l in auto_links(r, devil_pack, devil_aliases, jin_aliases, jin_records)]

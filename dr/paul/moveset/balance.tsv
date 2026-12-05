@@ -1,0 +1,26 @@
+command	dr_move	field	dr	retained	reference	rule	note	validated
+b+2	Pl_spfk	damage	22	16	12	R144	same role as TTT1 b+2	2026-11-29
+b+2	Pl_spfk	free	50	49	0	R144	same role as TTT1 b+2; guard advantage -6 -> -5 (reference 0)	2026-11-29
+b+3	Pl_agohiza	damage	14	21	30	R144	same role as TTT1 b+3	2026-11-29
+b+4	Pl_rk00B	free	49	45	-4	R144	same role as TTT1 b+4; guard advantage -13 -> -9 (reference -4)	2026-11-29
+d/b+2	Pl_t_srp00B	damage	28	14	10	R144	same role as TTT1 d/b+2	2026-11-29
+d/b+2	Pl_t_srp00B	free	66	61	-2	R144	same role as TTT1 d/b+2; guard advantage -12 -> -7 (reference -2)	2026-11-29
+d/b+4	Co_t_srk00	damage	7	9	13	R144	same role as TTT1 d/b+4	2026-11-29
+d/b+4	Co_t_srk00	free	44	46	-32	R144	same role as TTT1 d/b+4; guard advantage -13 -> -15 (reference -32); capped at the end of the move	2026-11-29
+d/f+4	Co_t_srkF	damage	23	19	15	R144	same role as TTT1 d/f+4	2026-11-29
+u/b+4	Co_jprk00B	free	53	46	-12	R144	same move as TTT1 u/b+4; guard advantage -19 -> -12 (reference -12)	2026-11-29
+d+1+2	Pl_Tetsuzan	damage	28	9	5	R144	same role as TTT1 d+1+2	2026-11-29
+d/f+1+2	Thrmv_B2_01	throw damage	40	35	35	R146	same move as TTT1 d/f+1+2	2026-11-29
+d/f+1, b	Pl_t_slpFRv	damage	10	11	15	R144	same role as TTT1 d+1	2026-11-29
+d/f+1, b	Pl_t_slpFRv	free	33	36	-8	R144	same role as TTT1 d+1; guard advantage 0 -> -3 (reference -8)	2026-11-29
+f+2, d+3	Pl_rplksf	damage	15	10	10	R144	same move as TTT1 f+2, d+3	2026-11-29
+d, f, 1+2	Pl_namatekki	damage	21	16	12	R144	same role as TTT1 d, f, 1+2	2026-11-29
+d, f, 1+2	Pl_namatekki	free	74	64	-4	R144	same role as TTT1 d, f, 1+2; guard advantage -19 -> -9 (reference -4)	2026-11-29
+d, f, d/b+4	Co_syark00	free	46	39	-8	R144	same move as TTT1 d, f, d/b+4; guard advantage -15 -> -8 (reference -8)	2026-11-29
+N,f,N,f+1+2	Thrmv_B2_00	throw damage	38	35	35	R146	same move as TTT1 N,f,N,f+1+2	2026-11-29
+d, f, 1+2	Pl_namatekki	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-11-29
+f,f, f+2, 2	pl_hz_01	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-11-29
+d, d/b, b+3, 2, 2	pl_hz_002	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-11-29
+d/b+2	Pl_t_srp00B	push	1341	824	TTT1 80045dcc	R164	TTT1 reference d/b+2: travel on hit 1341 against 824, its push curves on hit and on counter hit	2026-11-30
+d/f+2	Pl_t_srpF	push	497	882	TTT1 80046f44	R164	same move as TTT1 d/f+2: travel on hit 497 against 882, its push curves on hit and on counter hit	2026-11-30
+f,f, f+2, 2	pl_hz_01	damage	21	16	21	R165	its last hit lands on the airborne victim where TTT1's does not: the juggle at 39-54 against 15-39; lowered to the edge of the tolerance under its reference's 21	2026-11-30

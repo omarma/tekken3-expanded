@@ -8508,6 +8508,17 @@ static void handle_turbo(int id, const char *json)
     send_fmt("{\"id\":%d,\"ok\":true,\"enabled\":%d}", id, s_turbo_enabled);
 }
 
+/* {"cmd":"sprite_hd","enabled":0|1}: the sprite and texture substitutes
+ * (psx_mod_gpu_sprite_hd_set, _texture_hd_set) off or on again, for before /
+ * after shots. */
+static void handle_sprite_hd(int id, const char *json)
+{
+    extern int g_gpu_sprite_hd_off;
+    int enabled = json_get_int(json, "enabled", -1);
+    if (enabled >= 0) g_gpu_sprite_hd_off = !enabled;
+    send_fmt("{\"id\":%d,\"ok\":true,\"enabled\":%d}", id, !g_gpu_sprite_hd_off);
+}
+
 static void handle_turbo_state(int id, const char *json)
 {
     (void)json;
@@ -14006,6 +14017,7 @@ static const CmdEntry s_commands[] = {
     { "savestate",         handle_savestate },
     { "turbo",             handle_turbo },
     { "turbo_state",       handle_turbo_state },
+    { "sprite_hd",         handle_sprite_hd },
     { "pause",             handle_pause },
     { "continue",          handle_continue },
     { "step",              handle_step },

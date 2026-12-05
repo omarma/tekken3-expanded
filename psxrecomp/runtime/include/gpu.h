@@ -28,6 +28,7 @@ void     gpu_set_gp0_source(uint32_t addr); /* diagnostic source for next GP0 wo
  * depth-sorted world packets without guessing from primitive shape. */
 void     gpu_set_gp0_linked_list_node(uint32_t addr, uint32_t word_count);
 void     gpu_vblank_tick(void);        /* Toggle LCF, called at each simulated vblank */
+void     gpu_force_semi_clut(unsigned slot, uint16_t clut);  /* 0 clears; see gpu.c */
 
 /* Display presentation accessors (Phase 3). */
 const uint16_t* gpu_get_vram(void);    /* Pointer to 1024x512 16-bit VRAM */
@@ -225,6 +226,9 @@ int  gpu_ws_present_native_43(void);
  * cull immediates by the recompiler ([widescreen.cull]); 0 unless stretching. */
 int  psx_ws_x_margin(void);
 void gpu_ws_set_nw_world_history(int on);
+/* Letterbox fill: while on, a drawing area set to exactly rows [top, bottom]
+ * is widened to [0, full_bottom] (rendering only). See gpu.c. */
+void gpu_set_letterbox_fill(int on, uint32_t top, uint32_t bottom, uint32_t full_bottom);
 void gpu_ws_set_cull_guard_pixels(int pixels);
 void gpu_ws_set_background_guard_pixels(int pixels);
 /* Bias/range activation-window margin. This may include an additional

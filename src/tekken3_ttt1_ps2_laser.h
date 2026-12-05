@@ -21,8 +21,30 @@ enum {
  * `buffer` (0 or 1), declared to the upper half. 0: the arcade's yellow beam. */
 int tekken3_ps2_laser_frame(unsigned p, unsigned buffer, const Tekken3Ps2LaserImage **images,
                             uint32_t *packets);
+/* A Dark Resurrection character's own laser (<Radical>-DR-laser.tim of the
+ * catalogue, tools/psp/dr_hitspark.py): the star at the beam's start, one image
+ * a frame, then the ribbon's images, one for the whole beam a frame. Drawn
+ * whenever that character fights, PS2 EFFECTS or not. */
+enum {
+    TEKKEN3_DR_LASER_STARS = 28,          /* images 0..27: the star (32 x 32) */
+    TEKKEN3_DR_LASER_RIBBON = 28,         /* 28..35: the ribbon (32 x 16) */
+    TEKKEN3_DR_LASER_IMAGES = 36
+};
+/* 1 when player p's laser is drawn the DR way: the images (TEKKEN3_DR_LASER_*)
+ * and player p's packet block for display buffer `buffer`, as above. */
+int tekken3_dr_laser_frame(unsigned p, unsigned buffer, const Tekken3Ps2LaserImage **images,
+                           uint32_t *packets);
 /* PS2 EFFECTS on, with a pack read and an upper half drawn. */
 int tekken3_ps2_effects_on(void);
 /* The pack's folder (mods/ttt-ps2-laser, or TEKKEN3_TTT_PS2_LASER_DIR). */
 const char *tekken3_ps2_effects_dir(void);
+/* The pack version this build reads (tools/ps2/laser_version.py LASER_VERSION),
+ * and the one in the pack's version.txt: 0 without it. The lasers and Unknown's
+ * weapons read the pack only at this version (B205: an update without the PS2
+ * disc keeps an older pack, which PS2 EFFECTS does not show). */
+enum { TEKKEN3_PS2_EFFECTS_PACK_VERSION = 6 };
+int tekken3_ps2_effects_pack_version(void);
+/* Whether rectangle x, y, w, h of the upper VRAM half overlaps the cells the
+ * lasers' images were placed in. */
+int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h);
 #endif

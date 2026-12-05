@@ -16,21 +16,17 @@ fi
 if [[ " $* " == *" --settings "* ]] && "$venv/bin/python" -c 'import sys; sys.path.insert(0, "launcher"); import setup_backend as b; sys.exit(not b.ready())'; then
     exec "$venv/bin/python" -c 'import sys; sys.path.insert(0, "launcher"); import setup_backend as b; b.launch_game(settings="--settings" in sys.argv)' "$@"
 fi
-# An earlier setup: an update, with the files it was set up with.
-if [ -f .setup/ready.json ] && [ -f .setup/last-inputs.json ]; then
-    echo "Tekken 3 Expanded: setup with the files you chose before."
+# An earlier setup: an update, with the files it was set up with; --choose-files asks for them again.
+if [ -f .setup/ready.json ] && [ -f .setup/last-inputs.json ] && [[ " $* " != *" --choose-files "* ]]; then
+    echo "Tekken 3 Expanded: setup with the files you chose before (to choose other files: ./\"Setup Tekken 3.sh\" --choose-files)."
     update=(--text --play --update)
     [[ " $* " == *" --settings "* ]] && update+=(--settings)
     "$venv/bin/python" launcher/setup_backend.py "${update[@]}" && exit 0
     echo "The update stopped (log: .setup/setup.log). If a file moved, give it again:"
 fi
-echo "Tekken 3 Expanded: first setup. Drag each file onto this window (or type its path), then press Return."
-ask() { local answer; read -r -p "$1: " answer; answer=${answer%\'}; answer=${answer#\'}; answer=${answer%\ }; printf '%s' "${answer//\\ / }"; }
-disc=$(ask "Your Tekken 3 USA disc (.cue)")
-ttt1=$(ask "Your TTT1 arcade ROM (tektagt.zip)")
-tekken3=$(ask "Optional, your Tekken 3 arcade ROM (tekken3.zip) for the arcade difficulty levels; Return to skip")
-args=(--text --play --disc "$disc" --ttt1 "$ttt1")
-[ -n "$tekken3" ] && args+=(--tekken3 "$tekken3")
+# The questions are setup_backend.py's (--ask): the setup window's files and add-ons.
+echo "Tekken 3 Expanded: setup. Drag each file onto this window (or type its path), then press Return."
+args=(--text --play --ask)
 [[ " $* " == *" --settings "* ]] && args+=(--settings)
 "$venv/bin/python" launcher/setup_backend.py "${args[@]}"
 status=$?

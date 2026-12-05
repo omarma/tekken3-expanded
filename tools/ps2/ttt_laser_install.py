@@ -40,7 +40,8 @@ With them, the PS2 strong-hit effects of Jin, Heihachi, Kazuya, Devil,
 Angel and Unknown (laser_version.HITSPARK_FILES, ttt_hitspark_ps2.py): the rest of the
 PS2 EFFECTS content, read on the same disc. And Unknown's own PS2 katana and
 dagger (laser_version.WEAPONS_FILE, ttt_weapons.py), for her styles of
-Yoshimitsu and Kunimitsu.
+Yoshimitsu and Kunimitsu. And the props of the TTT endings' cinematics
+(laser_version.PROPS_FILE, ttt_bouquet.py): Ganryu's bouquet.
 
 The files and version.txt (laser_version.LASER_VERSION) go to a temporary
 folder that then replaces DIR (default workspace/ttt-ps2/laser-pack);
@@ -53,7 +54,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import shutil
 import struct
 import sys
 import time
@@ -61,7 +61,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/ps2'))
+sys.path.append(str(ROOT / 'tools'))
 import laser_version as version  # noqa: E402
+from remove_tree import remove_tree  # noqa: E402  B191: folders Explorer marked read-only
 import ttt_disc  # noqa: E402
 
 DEFAULT_OUT = ROOT / 'workspace/ttt-ps2/laser-pack'
@@ -165,7 +167,7 @@ def read_pack(pack: bytes):
 
 def sheet(images, out: Path, labels=None):
     """8 x 4 cells of 200 px, each image x3 at (4, 16), its label in yellow:
-    the study's layout (etude-hitspark-ps2, planches/ps2-devil-laser-set.png).
+    the hit spark study's layout (its PS2 Devil laser set sheet).
     images: [(width, height, pixels, 16 (r, g, b))]."""
     from PIL import Image, ImageDraw
     page = Image.new('RGB', (1600, 800))
@@ -194,24 +196,27 @@ def ps1_images(pack: bytes):
 def install(disc: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
     import ttt_hitspark_ps2
     import ttt_weapons
+    import ttt_bouquet
     start = time.time()
     entry, run = laser_set(disc)
     pack, angel = build(run), build(run, gold)
     hitsparks = ttt_hitspark_ps2.files(disc)
     weapons = ttt_weapons.build(disc)
+    props, _ = ttt_bouquet.build(disc)
     temp = out.with_name(out.name + '.new')
-    shutil.rmtree(temp, ignore_errors=True)
+    remove_tree(temp)
     temp.mkdir(parents=True)
     (temp / version.FILE).write_bytes(pack)
     (temp / version.ANGEL_FILE).write_bytes(angel)
     for name in version.HITSPARK_FILES: (temp / name).write_bytes(hitsparks[name])
     (temp / version.WEAPONS_FILE).write_bytes(weapons)
+    (temp / version.PROPS_FILE).write_bytes(props)
     (temp / version.STAMP).write_text(f'{version.LASER_VERSION}\n', encoding='utf-8')
-    shutil.rmtree(out, ignore_errors=True)
+    remove_tree(out)
     temp.replace(out)
     say(f"Devil's and Angel's PS2 laser version {version.LASER_VERSION}: {len(run)} images from TEKKEN.BIN file "
         f'{entry}, Devil {len(pack)} and Angel {len(angel)} bytes, and the strong-hit effects of '
-        f'{", ".join(n.split("-")[0] for n in version.HITSPARK_FILES)}, and Unknown\'s weapons ({len(weapons)} bytes) '
+        f'{", ".join(n.split("-")[0] for n in version.HITSPARK_FILES)}, Unknown\'s weapons ({len(weapons)} bytes) and Ganryu\'s bouquet ({len(props)} bytes) '
         f'in {out} ({time.time() - start:.1f} s)')
     return out
 

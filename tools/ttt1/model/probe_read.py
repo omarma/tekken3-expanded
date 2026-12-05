@@ -1,7 +1,7 @@
 import struct,sys
 sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__))); from fmt import *
 REC=4*(8+32+32+256*3)
-REC2=REC+4*256*4          # sonde etendue : + zone 8009D000..8009E000
+REC2=REC+4*256*4          # extended probe: + area 8009D000..8009E000
 def records(path='workspace/native/probe/probe-2costumes.bin',extended=False):
     b=open(path,'rb').read(); out=[]; R=REC2 if extended else REC
     for i in range(len(b)//R):

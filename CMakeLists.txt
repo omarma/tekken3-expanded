@@ -4,6 +4,14 @@ project(Tekken3Recomp LANGUAGES C CXX)
 # Tekken 3 Expanded.exe, the double-click way to play on Windows: the setup
 # builds it and copies it beside Setup Tekken 3.cmd (launcher/setup_backend.py).
 # Defined before runtime.cmake so none of the game's build settings reach it.
+# tools/ps2/ttt_fmv.c, the converter of Unknown's TTT ending (tools/ps2/ttt_fmv.py):
+# the setup builds it on demand, with the game's compiler.
+add_executable(ttt-fmv EXCLUDE_FROM_ALL tools/ps2/ttt_fmv.c)
+set_target_properties(ttt-fmv PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+if(NOT WIN32)
+    target_link_libraries(ttt-fmv PRIVATE m)
+endif()
+
 if(WIN32)
     add_executable(tekken3-play WIN32 launcher/bootstrap.c)
     target_link_libraries(tekken3-play PRIVATE user32)
@@ -64,16 +72,43 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_unlock_characters_mod.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_difficulty_mod.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_main_menu.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_select_name.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_game_options.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_stage_source.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_stage_select.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_bgm_select.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_round_music.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_arcade_hud.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_new_skin_mods.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_selector_timer_mod.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_high_vram_test.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_arcade_stages.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_arcade_cameras.c"
 )
+# A folder of content put beside the game at each link, as mods/<name>.
+# MARKER: the file the folder's maker writes last. Without it there is nothing
+# to stage, and nothing is declared; with it, a new one links again.
+# REPLACE: the staged copy is removed first, so that what the folder no longer
+# holds goes too.
+function(tekken3_stage_pack folder name)
+    cmake_parse_arguments(SP "REPLACE" "MARKER;COMMENT" "" ${ARGN})
+    if(SP_MARKER)
+        if(NOT EXISTS "${folder}/${SP_MARKER}")
+            return()
+        endif()
+        set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${folder}/${SP_MARKER}")
+    endif()
+    set(_staged "$<TARGET_FILE_DIR:psx-runtime>/mods/${name}")
+    set(_remove "")
+    if(SP_REPLACE)
+        set(_remove COMMAND ${CMAKE_COMMAND} -E rm -rf "${_staged}")
+    endif()
+    add_custom_command(TARGET psx-runtime POST_BUILD
+        ${_remove}
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${folder}" "${_staged}"
+        COMMENT "${SP_COMMENT}"
+        VERBATIM)
+endfunction()
 # Arcade Stages E3: the upper VRAM half's test package, inert unless staged.
 option(TEKKEN3_HIGH_VRAM_TEST "Stage the hidden High VRAM Test package" OFF)
 if(TEKKEN3_HIGH_VRAM_TEST)
@@ -96,28 +131,14 @@ add_custom_command(TARGET psx-runtime POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ARCADE_STAGES_PACKAGE}" "$<TARGET_FILE_DIR:psx-runtime>/mods/packages/tekken3.stage.arcade-stages/1.0.0/manifest.toml"
     COMMENT "Staging the Arcade Stages package"
     VERBATIM)
-set(ARCADE_STAGES_PACKS "${CMAKE_CURRENT_SOURCE_DIR}/workspace/arcade-stages/pack")
-if(EXISTS "${ARCADE_STAGES_PACKS}/version.txt")
-    set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${ARCADE_STAGES_PACKS}/version.txt")
-    add_custom_command(TARGET psx-runtime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:psx-runtime>/mods/arcade-stages"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${ARCADE_STAGES_PACKS}" "$<TARGET_FILE_DIR:psx-runtime>/mods/arcade-stages"
-        COMMENT "Staging the arcade stage packs"
-        VERBATIM)
-endif()
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/arcade-stages/pack" arcade-stages
+    MARKER version.txt REPLACE COMMENT "Staging the arcade stage packs")
 # TTT Stages (TTT Stages S3): the TTT stage packs (tools/arcade_stages/pack.py
 # --game ttt, from the player's tektagt.zip), drawn by the same engine when the
 # TTT1 package's feature ttt-stages is on; staged beside the game as
 # mods/ttt-stages, never committed.
-set(TTT_STAGES_PACKS "${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/pack")
-if(EXISTS "${TTT_STAGES_PACKS}/version.txt")
-    set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${TTT_STAGES_PACKS}/version.txt")
-    add_custom_command(TARGET psx-runtime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-stages"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${TTT_STAGES_PACKS}" "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-stages"
-        COMMENT "Staging the TTT stage packs"
-        VERBATIM)
-endif()
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/pack" ttt-stages
+    MARKER version.txt REPLACE COMMENT "Staging the TTT stage packs")
 # Tekken-only hooks inside the shared psxrecomp runtime (upstream guards them
 # with TEKKEN3_LAUNCHER, which also brings its launcher).
 target_compile_definitions(psx-runtime PRIVATE TEKKEN3_RUNTIME=1)
@@ -160,8 +181,14 @@ set_source_files_properties("${TEKKEN3_ARCADE_CAMERAS_SOURCE}" PROPERTIES
 # -D__wrap_<sym>=<sym>. Call sites elsewhere still say <sym> and therefore
 # reach the wrapper, which is what --wrap does, and a wrapper delegating to
 # __real_<sym> still finds the stock routine. Every other platform keeps the
-# linker option. WRAPPER names a generated wrapper that cannot be found by
-# scanning src/; DEFINED_IN overrides a defining TU that is not compiled.
+# linker option. WRAPPER names the file that defines __wrap_<sym>; DEFINED_IN
+# overrides a defining TU that is not compiled.
+#
+# The game's own hooks need no call of this: tekken3_collect_wraps, further
+# down, reads them from the sources. Only what it cannot read is declared by
+# hand, before it: a wrapper that a build step generates (WRAPPER), a stock
+# routine compiled somewhere else (DEFINED_IN), a definition inside an #if
+# block (under the CMake condition that matches).
 function(tekken3_wrap_symbol sym)
     cmake_parse_arguments(TW "" "WRAPPER;DEFINED_IN" "" ${ARGN})
     # Every platform: what is wrapped, and by which file when it was given
@@ -169,6 +196,9 @@ function(tekken3_wrap_symbol sym)
     set_property(GLOBAL APPEND PROPERTY TEKKEN3_WRAPPED_SYMS "${sym}")
     if(TW_WRAPPER)
         set_property(GLOBAL PROPERTY TEKKEN3_WRAP_HOLDER_${sym} "${TW_WRAPPER}")
+    endif()
+    if(TW_DEFINED_IN)
+        set_property(GLOBAL PROPERTY TEKKEN3_WRAP_DEF_${sym} "${TW_DEFINED_IN}")
     endif()
     if(NOT APPLE)
         target_link_options(psx-runtime PRIVATE "-Wl,--wrap=${sym}")
@@ -178,9 +208,113 @@ function(tekken3_wrap_symbol sym)
     if(TW_WRAPPER)
         set_property(GLOBAL PROPERTY TEKKEN3_WRAP_WRAPPER_${sym} "${TW_WRAPPER}")
     endif()
-    if(TW_DEFINED_IN)
-        set_property(GLOBAL PROPERTY TEKKEN3_WRAP_DEF_${sym} "${TW_DEFINED_IN}")
+endfunction()
+
+# The game's hooks, read from its sources: every __wrap_<sym> function defined
+# by a source of src/ that this build compiles is wrapped, with the file that
+# defines it (tools/collect_wraps.py). A hook is added by writing its
+# function; this file is not touched. Called once every target_sources of the
+# game is made and before the add-ons, which declare their own.
+# The configuration stops, naming the symbol and the file, when the sources
+# and the hand-made declarations disagree: a hook defined twice in this build,
+# one a generated file wraps too, one declared by hand that nothing defines.
+function(tekken3_collect_wraps)
+    get_target_property(_sources psx-runtime SOURCES)
+    set(_ours "")
+    foreach(_source IN LISTS _sources)
+        get_filename_component(_path "${_source}" ABSOLUTE)
+        get_filename_component(_dir "${_path}" DIRECTORY)
+        if(_dir STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/src" AND _path MATCHES "\\.(c|cpp)$")
+            list(APPEND _ours "${_path}")
+        endif()
+    endforeach()
+    # Declared by hand so far: with WRAPPER, a generated file's (not read
+    # here); without, one of the sources read here must define it.
+    get_property(_by_hand GLOBAL PROPERTY TEKKEN3_WRAPPED_SYMS)
+    set(_generated "")
+    foreach(_sym IN LISTS _by_hand)
+        get_property(_holder GLOBAL PROPERTY TEKKEN3_WRAP_HOLDER_${_sym})
+        if(_holder)
+            list(APPEND _generated "${_sym}")
+        endif()
+    endforeach()
+    set(_list "${CMAKE_CURRENT_BINARY_DIR}/tekken3_wrap_sources.txt")
+    set(_records "${CMAKE_CURRENT_BINARY_DIR}/tekken3_wraps.txt")
+    string(REPLACE ";" "\n" _text "${_ours}")
+    file(CONFIGURE OUTPUT "${_list}" CONTENT "${_text}\n" @ONLY)
+    string(REPLACE ";" "," _known "${_generated}")
+    set(_collect "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/collect_wraps.py"
+        --root "${CMAKE_CURRENT_SOURCE_DIR}" --sources-file "${_list}" "--known=${_known}")
+    execute_process(COMMAND ${_collect}
+        OUTPUT_VARIABLE _out ERROR_VARIABLE _err RESULT_VARIABLE _rc
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "The game's hooks could not be read from its sources "
+            "(tools/collect_wraps.py):\n${_err}")
     endif()
+    string(REPLACE "\r" "" _out "${_out}")
+    file(CONFIGURE OUTPUT "${_records}" CONTENT "${_out}\n" @ONLY)
+    set(_collected "")
+    string(REPLACE "\n" ";" _lines "${_out}")
+    foreach(_line IN LISTS _lines)
+        string(REPLACE "|" ";" _parts "${_line}")
+        list(GET _parts 0 _sym)
+        list(GET _parts 1 _file)
+        list(GET _parts 2 _at)
+        list(GET _parts 3 _kind)
+        file(RELATIVE_PATH _where "${CMAKE_CURRENT_SOURCE_DIR}" "${_file}")
+        list(APPEND _collected "${_sym}")
+        if(_sym IN_LIST _generated)
+            message(FATAL_ERROR "${_where}:${_at} defines __wrap_${_sym}, and a generated file wraps "
+                "${_sym} too (tekken3_wrap_symbol(${_sym} WRAPPER ...) in CMakeLists.txt): one of the "
+                "two has to go")
+        endif()
+        if(_sym IN_LIST _by_hand)
+            # Declared by hand for what the sources do not tell; the file is
+            # still the one read here.
+            set_property(GLOBAL PROPERTY TEKKEN3_WRAP_HOLDER_${_sym} "${_file}")
+            if(APPLE)
+                set_property(GLOBAL PROPERTY TEKKEN3_WRAP_WRAPPER_${_sym} "${_file}")
+            endif()
+            get_property(_defined_in GLOBAL PROPERTY TEKKEN3_WRAP_DEF_${_sym})
+            if(NOT _defined_in AND _kind STREQUAL "plain")
+                message(STATUS "tekken3_wrap_symbol(${_sym}) is no longer needed in CMakeLists.txt: "
+                    "${_where} defines __wrap_${_sym}")
+            endif()
+            continue()
+        endif()
+        if(_kind STREQUAL "conditional")
+            message(FATAL_ERROR "${_where}:${_at}: __wrap_${_sym} is defined inside an #if block, and "
+                "nothing here can tell whether this build compiles it. Declare it by hand, under the "
+                "CMake condition that matches: tekken3_wrap_symbol(${_sym})")
+        endif()
+        tekken3_wrap_symbol(${_sym} WRAPPER "${_file}")
+    endforeach()
+    foreach(_sym IN LISTS _by_hand)
+        if(NOT _sym IN_LIST _generated AND NOT _sym IN_LIST _collected)
+            message(FATAL_ERROR "CMakeLists.txt: tekken3_wrap_symbol(${_sym}), but no source of src/ "
+                "built here defines __wrap_${_sym}: the link would stop on it. Remove the line, or add "
+                "the source that defines it to this build")
+        endif()
+    endforeach()
+    list(LENGTH _collected _count)
+    list(LENGTH _generated _made)
+    message(STATUS "Hooks: ${_count} read from the sources, ${_made} generated")
+    # A source edited later may gain or lose a hook: CMake runs again before
+    # the build then. Where that is turned off (CMAKE_SUPPRESS_REGENERATION),
+    # the build itself stops when the hooks are no longer the ones read here,
+    # rather than link a wrapper nothing reaches.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${_ours} "${CMAKE_CURRENT_SOURCE_DIR}/tools/collect_wraps.py")
+    set(_checked "${CMAKE_CURRENT_BINARY_DIR}/tekken3_wraps.checked")
+    add_custom_command(OUTPUT "${_checked}"
+        COMMAND ${_collect} --check "${_records}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_checked}"
+        DEPENDS ${_ours} "${CMAKE_CURRENT_SOURCE_DIR}/tools/collect_wraps.py" "${_list}" "${_records}"
+        COMMENT "Checking the game's hooks against the configured ones"
+        VERBATIM)
+    add_custom_target(tekken3_wraps_check DEPENDS "${_checked}")
+    add_dependencies(psx-runtime tekken3_wraps_check)
 endfunction()
 
 # Resolve every accumulated symbol in one pass and apply the definitions.
@@ -197,6 +331,7 @@ function(tekken3_apply_wraps)
         COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/resolve_wrap_targets.py"
                 --root "${CMAKE_CURRENT_SOURCE_DIR}" --symbols "${_symarg}"
+                --definitions-only
         OUTPUT_VARIABLE _out ERROR_VARIABLE _err RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
@@ -224,9 +359,9 @@ function(tekken3_apply_wraps)
         endif()
         if(NOT _wrapper)
             message(FATAL_ERROR
-                "no wrapper found for ${_sym}: it is defined in ${_def} but no "
-                "src/*.c defines __wrap_${_sym}. Pass WRAPPER to "
-                "tekken3_wrap_symbol() when a generated file wraps it.")
+                "no wrapper known for ${_sym}: it is defined in ${_def} but "
+                "nothing told which file defines __wrap_${_sym}. Pass WRAPPER "
+                "to tekken3_wrap_symbol().")
         endif()
         set_property(SOURCE "${_def}" APPEND PROPERTY
             COMPILE_DEFINITIONS "${_sym}=__real_${_sym}")
@@ -238,8 +373,7 @@ function(tekken3_apply_wraps)
 endfunction()
 
 # Add-ons: addons/<id>/addon.cmake, each included once the game's own wraps
-# are declared and before the macOS emulation applies them (MODDING.md,
-# "Add-ons"). The setup lists in TEKKEN3_ADDONS_SKIP the ones it leaves out:
+# are declared and before the macOS emulation applies them. The setup lists in TEKKEN3_ADDONS_SKIP the ones it leaves out:
 # their setup step failed, or the build with them did. On Android too: what
 # an add-on stages under mods/ goes into the APK.
 set(TEKKEN3_ADDON_API 1)
@@ -368,6 +502,8 @@ function(tekken3_stage_addons)
     add_dependencies(psx-runtime tekken3_addons_stage)
 endfunction()
 
+# Hooks declared by hand: their wrappers are written into the build folder by
+# a build step, where tekken3_collect_wraps cannot read them.
 # Apple's ld64 has no --wrap, and the option is a hard error there. The
 # regenerated camera variant is a complete replacement: build_fight_camera.py
 # renames the stock definition to __wrap_func_80064E10, nothing calls
@@ -376,28 +512,6 @@ endfunction()
 # its own shard, and let the variant take the name the call sites use. Other
 # platforms keep the linker option.
 tekken3_wrap_symbol(func_80064E10 WRAPPER "${TEKKEN3_FIGHT_CAMERA_SOURCE}")
-# "QUIT GAME" in the main menu: the screen dispatch arm that enters the
-# menu overlay (src/tekken3_main_menu.c).
-tekken3_wrap_symbol(func_80028CD4)
-# Sounds that must not speed up with the load that follows them (same file).
-tekken3_wrap_symbol(func_800753BC)
-# BGM SELECT's RANDOM: the fight's version while music_play reads it
-# (src/tekken3_bgm_select.c).
-tekken3_wrap_symbol(func_8006AE14)
-# Arcade Stages E4 (src/tekken3_arcade_stages.c): the PS1 floor (both kinds)
-# and the stage tiles.
-tekken3_wrap_symbol(func_80048E58)
-tekken3_wrap_symbol(func_80049848)
-tekken3_wrap_symbol(func_8006D014)
-# Arcade Stages E5a: the colour fill arena 11 adds under its stage.
-tekken3_wrap_symbol(func_80048374)
-# The Embu's floor: both callers of the floor pointer 0x8009E728.
-tekken3_wrap_symbol(func_80048240)
-tekken3_wrap_symbol(func_80048208)
-# B79: the scripted camera's copy, held level as the arcade's after the K.O.
-tekken3_wrap_symbol(func_8004610C)
-# B126: TTT stage 11's wind in the accessory solver's pull (ApplyRotMatrix).
-tekken3_wrap_symbol(func_80081FD8)
 # B87: the end-of-round cameras, complete replacements built by
 # tools/build_arcade_cameras.py (as the fight camera's). B110: not the
 # loser's view (0x8006875C, 0x8006895C), the PS1's.
@@ -409,29 +523,24 @@ set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded/packages/tekken3.enhancement.true-widescreen/1.0.0/manifest.toml")
 
 # TTT1 characters. The code needs no game data to build; the characters come
-# from the user's own ROM (tools/ttt1_import.py, tools/ttt1_stage_roster.py)
+# from the player's own ROM (tools/ttt1_import.py, tools/ttt1_stage_roster.py)
 # and the mod stays idle until they are staged.
 option(TEKKEN3_TTT1_CHARACTERS "Build the TTT1 characters mod" ON)
 if(TEKKEN3_TTT1_CHARACTERS)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_mod.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_renderer.c")
-    tekken3_wrap_symbol(func_80036CAC)
-    tekken3_wrap_symbol(func_80035B28)
-    tekken3_wrap_symbol(func_80035BC0)
-    tekken3_wrap_symbol(func_80035190)
-    tekken3_wrap_symbol(func_80035CE8)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_motion.c")
-    tekken3_wrap_symbol(func_8003AD10)
-    tekken3_wrap_symbol(func_80037CBC)
-    tekken3_wrap_symbol(func_80034844)
-    tekken3_wrap_symbol(func_8006A3BC)
-    tekken3_wrap_symbol(func_8003C8F0)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_combat.c")
-    # Dark Resurrection's move cameras on a DR moveset (<prefix>-camera.txt, PSP-DR.md A3).
+    # Dark Resurrection's move cameras on a DR moveset (<prefix>-camera.txt).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_camera.c")
+    # The hands of a model on its DR moves (<prefix>-hands.bin).
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_hands.c")
+    # A DR move's reactions on its victim: in the air, on the floor, as they end.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_reactions.c")
+    # What a DR move changes while it plays: the reach of its hits, its attributes.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_moves.c")
     # Tekken 5 DR Content, the mod that lets the DR content in (mods/local-packages/tekken3.character.dr).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_content.c")
-    tekken3_wrap_symbol(func_80064080)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_jin_omen.c")
     # Unknown's wolf spirit, drawn after her from the cinematics' 0x8003B4F8 wrapper (F08).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_wolf.c")
@@ -450,171 +559,69 @@ if(TEKKEN3_TTT1_CHARACTERS)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/generated/SLUS_004.02_full_04.c" PROPERTIES HEADER_FILE_ONLY TRUE)
     set_source_files_properties("${TTT1_COMBAT_HOOKS}" "${TTT1_PUSH_HOOKS}" PROPERTIES
         INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+    # By hand: generated wrappers (tools/build_ttt1_combat_hooks.py).
     tekken3_wrap_symbol(func_8002F3AC WRAPPER "${TTT1_COMBAT_HOOKS}")
     tekken3_wrap_symbol(func_8003F098 WRAPPER "${TTT1_COMBAT_HOOKS}")
     tekken3_wrap_symbol(func_8002DE24 WRAPPER "${TTT1_COMBAT_HOOKS}")
     tekken3_wrap_symbol(func_8002D9E8 WRAPPER "${TTT1_COMBAT_HOOKS}")
-    # TTT Hitspark (F12): the strong-hit effect's quads, once linked (src/tekken3_ttt1_combat.c).
-    tekken3_wrap_symbol(func_8007745C)
-    tekken3_wrap_symbol(func_80077524)
-    # DR packs: the strong-hit effect lit as DR lights it (src/tekken3_ttt1_combat.c).
-    tekken3_wrap_symbol(func_80076C28)
-    # and the knockdown smoke's (F22): fx_scatter_tick, fx_scatter_advance.
-    tekken3_wrap_symbol(func_8004AC24)
-    tekken3_wrap_symbol(func_8004ACB4)
-    # and hit_fx_spawn (B139): a strong-hit effect keeps its sprite to its end.
-    tekken3_wrap_symbol(func_80076884)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_voices.c")
     # TTT stage music (TTT Stages S5), mixed by the voices' spu_render wrapper.
     # Its file is made from the player's tektagt.zip
     # (tools/ttt_stages/music_install.py), staged beside the game as
     # mods/ttt-music, never committed.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt_music.c")
-    set(TTT_MUSIC_PACK "${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/music-pack")
-    if(EXISTS "${TTT_MUSIC_PACK}/version.txt")
-        set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${TTT_MUSIC_PACK}/version.txt")
-        add_custom_command(TARGET psx-runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-music"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${TTT_MUSIC_PACK}" "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-music"
-            COMMENT "Staging the TTT stage music"
-            VERBATIM)
-    endif()
+    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/music-pack" ttt-music
+        MARKER version.txt REPLACE COMMENT "Staging the TTT stage music")
     # Their PS2 version (BGM SELECT: REMIXED), copied from the player's TTT
     # PS2 disc (tools/ttt_stages/ps2_music_install.py) as mods/ttt-ps2-music.
-    set(TTT_PS2_MUSIC_PACK "${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/ps2-music-pack")
-    if(EXISTS "${TTT_PS2_MUSIC_PACK}/version.txt")
-        set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${TTT_PS2_MUSIC_PACK}/version.txt")
-        add_custom_command(TARGET psx-runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-ps2-music"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${TTT_PS2_MUSIC_PACK}" "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-ps2-music"
-            COMMENT "Staging the TTT stage PS2 music"
-            VERBATIM)
-    endif()
+    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/ps2-music-pack" ttt-ps2-music
+        MARKER version.txt REPLACE COMMENT "Staging the TTT stage PS2 music")
     # Devil's and Angel's PS2 laser textures, read on the same disc
     # (tools/ps2/ttt_laser_install.py) as mods/ttt-ps2-laser, never committed.
-    set(TTT_PS2_LASER_PACK "${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-ps2/laser-pack")
-    if(EXISTS "${TTT_PS2_LASER_PACK}/version.txt")
-        set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${TTT_PS2_LASER_PACK}/version.txt")
-        add_custom_command(TARGET psx-runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-ps2-laser"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${TTT_PS2_LASER_PACK}" "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt-ps2-laser"
-            COMMENT "Staging Devil's and Angel's PS2 laser textures"
-            VERBATIM)
-    endif()
-    tekken3_wrap_symbol(func_80040C90)
+    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-ps2/laser-pack" ttt-ps2-laser
+        MARKER version.txt REPLACE COMMENT "Staging Devil's and Angel's PS2 laser textures")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_sfx.c")
-    tekken3_wrap_symbol(func_80040DF4)
-    tekken3_wrap_symbol(func_80041CB4)
-    tekken3_wrap_symbol(func_8003352C)
-    tekken3_wrap_symbol(func_800757A8)
-    tekken3_wrap_symbol(func_8008D658)
-    tekken3_wrap_symbol(func_8003CB84)
-    tekken3_wrap_symbol(spu_render)
-    tekken3_wrap_symbol(spu_set_host_mix_volume)
-    tekken3_wrap_symbol(spu_init)
-    tekken3_wrap_symbol(spu_snapshot_read)
-    tekken3_wrap_symbol(func_8002D178)
-    tekken3_wrap_symbol(func_8002D07C)
-    tekken3_wrap_symbol(func_80038B4C)
-    tekken3_wrap_symbol(func_800389C0)
-    tekken3_wrap_symbol(func_8002D264)
-    tekken3_wrap_symbol(func_8002D45C)
-    tekken3_wrap_symbol(func_8002E8D0)
-    tekken3_wrap_symbol(func_8002D8B4)
-    tekken3_wrap_symbol(func_8002E0BC)
-    tekken3_wrap_symbol(func_8002CC28)
-    tekken3_wrap_symbol(func_8002EE94)
-    tekken3_wrap_symbol(func_800449B4)
-    tekken3_wrap_symbol(func_800458C8)
-    tekken3_wrap_symbol(func_8002CD7C)
-    tekken3_wrap_symbol(func_80059890)
-    tekken3_wrap_symbol(func_80056764)
-    tekken3_wrap_symbol(func_8002C580)
-    tekken3_wrap_symbol(func_8002A914)
-    tekken3_wrap_symbol(func_8004F2DC)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_selector.c")
     # Natives on their TTT1 moves, chosen on the selector's MOVESET card
     # (src/tekken3_native_moves.c), drawn in the display list 8007E0B8 hands over.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_native_moves.c")
-    tekken3_wrap_symbol(func_8007E0B8)
-    tekken3_wrap_symbol(tekken3_outfits_input)
-    tekken3_wrap_symbol(host_osd_outfit_image)
-    tekken3_wrap_symbol(host_osd_draw_sdl)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_roster.c")
-    # Ogre's cutscene lifts the stage 9 boss, a guest too (F07).
-    tekken3_wrap_symbol(func_8006C618)
-    tekken3_wrap_symbol(func_8006C63C)
     # The cinematic engine's hooks (TTT Cinematics: the TTT endings and Embu),
     # and phase 20's reload (0x8002A40C, src/tekken3_native_moves.c).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_hooks.c")
-    tekken3_wrap_symbol(func_80063EEC)
-    tekken3_wrap_symbol(func_8004FF74)
-    tekken3_wrap_symbol(func_8004E000)
-    tekken3_wrap_symbol(func_8002A40C)
-    tekken3_wrap_symbol(func_8006D7CC)
-    tekken3_wrap_symbol(func_80052938)
-    tekken3_wrap_symbol(func_80052940)
-    tekken3_wrap_symbol(func_8004B790)
-    tekken3_wrap_symbol(func_8004B928)
-    # The cinematic engine: .cine files played on a frame loop of its own
-    # (docs/CINE-FORMAT.md).
+    # The cinematic engine: .cine files played on a frame loop of its own.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine.c")
     # Its close shots' floor: the PS1 floor's tiles near the camera, drawn in pieces.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_floor.c")
     # Its actors' polygons behind the camera, left out at the end of each part.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_near.c")
-    tekken3_wrap_symbol(func_800377F8)
+    # Its props (`prop`): objects held or set down, from the PS2 effects' props pack.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_props.c")
     # Its trigger table (mods/ttt-cinematics/triggers.txt): event -> .cine.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_trigger.c")
-    tekken3_wrap_symbol(func_80050450)
-    # ... and the way back to the title (0x8004F8F8, then state 2 at 0x8004FA60): the Embus' rotation, its own Embu in it.
-    tekken3_wrap_symbol(func_8004F8F8)
-    tekken3_wrap_symbol(func_8004FA60)
+    # ... whose movie= lines play a movie of Tekken 3's format in place of the ending movie.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_movie.c")
     # ... and loads its own scene: arena and fighters, from anywhere.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_scene.c")
     # ... and changes an actor's character in the middle of it (`swap`): files kept, served at once.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_swap.c")
-    tekken3_wrap_symbol(func_8006C23C)
-    # ... and hides an actor (`hide`): its draw skipped.
-    tekken3_wrap_symbol(func_8003B4F8)
-    # ... and an actor without its shadow (`shadow`: Devil flying off with Jun).
-    tekken3_wrap_symbol(func_80037B28)
-    # Shard 04 is HEADER_FILE_ONLY here; TTT1_PUSH_HOOKS compiles its copy.
+    # By hand, for DEFINED_IN alone (their wrappers are in src/): shard 04 is
+    # HEADER_FILE_ONLY here; TTT1_PUSH_HOOKS compiles its copy.
     tekken3_wrap_symbol(func_80031BFC DEFINED_IN "${TTT1_PUSH_HOOKS}")
     tekken3_wrap_symbol(func_8003172C DEFINED_IN "${TTT1_PUSH_HOOKS}")
-    tekken3_wrap_symbol(func_800707F4)
-    tekken3_wrap_symbol(func_80070E08)
-    tekken3_wrap_symbol(func_80071110)
-    tekken3_wrap_symbol(func_80052AD0)
-    tekken3_wrap_symbol(func_80052958)
-    tekken3_wrap_symbol(func_80052990)
-    tekken3_wrap_symbol(func_8006BF20)
-    tekken3_wrap_symbol(func_8003626C)
-    tekken3_wrap_symbol(func_80036294)
-    tekken3_wrap_symbol(func_800362C4)
-    tekken3_wrap_symbol(func_8003F044)
-    tekken3_wrap_symbol(func_8002D1DC)
-    tekken3_wrap_symbol(func_800293BC)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_records.c")
-    tekken3_wrap_symbol(func_800513C0)
-    tekken3_wrap_symbol(func_80051464)
-    tekken3_wrap_symbol(func_8005155C)
-    tekken3_wrap_symbol(func_80051660)
-    tekken3_wrap_symbol(func_8004439C)
-    tekken3_wrap_symbol(func_8004CD80)
-    tekken3_wrap_symbol(func_8004BEC0)
-    tekken3_wrap_symbol(func_8004C240)
-    tekken3_wrap_symbol(func_8005138C)
-    tekken3_wrap_symbol(func_8004CC08)
-    tekken3_wrap_symbol(func_8004F3B0)
-    tekken3_wrap_symbol(func_8004F0E4)
-    tekken3_wrap_symbol(func_8004CE54)
 else()
     # What the always-built code calls in the mod's sources (B88,
     # tools/test_ttt1_off_link.py).
+    # Its runtime hooks (spu_*: the fighter's name at the cabinet selector,
+    # mixed here as the mod's voices mix it) are read from it as the mod's
+    # are from its own sources: one of the two is built, never both.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_off.c")
 endif()
 
+# Every hook the sources added above define: functions of the game
+# (__wrap_func_800XXXXX) and of the runtime (__wrap_spu_render...) alike.
+tekken3_collect_wraps()
 tekken3_include_addons()
 tekken3_apply_wraps()
 
@@ -665,28 +672,13 @@ add_custom_command(TARGET psx-runtime POST_BUILD
     COMMENT "Staging Tekken 3 built-in mod catalog"
     VERBATIM
 )
-add_custom_command(TARGET psx-runtime POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/nina-white-satin"
-        "$<TARGET_FILE_DIR:psx-runtime>/mods/nina-white-satin"
-    COMMENT "Staging Nina White Satin textures"
-    VERBATIM
-)
-add_custom_command(TARGET psx-runtime POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/xiaoyu-cherry-blossom"
-        "$<TARGET_FILE_DIR:psx-runtime>/mods/xiaoyu-cherry-blossom"
-    COMMENT "Staging Xiaoyu Cherry Blossom Ribbon textures"
-    VERBATIM
-)
-add_custom_command(TARGET psx-runtime POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/anna-jessica-rabbit"
-        "$<TARGET_FILE_DIR:psx-runtime>/mods/anna-jessica-rabbit"
-    COMMENT "Staging Anna Jessica Rabbit textures"
-    VERBATIM
-)
-# Arcade CPU levels come from the user's own ROMs (tools/difficulty/import.py)
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/nina-white-satin" nina-white-satin
+    COMMENT "Staging Nina White Satin textures")
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/xiaoyu-cherry-blossom" xiaoyu-cherry-blossom
+    COMMENT "Staging Xiaoyu Cherry Blossom Ribbon textures")
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/anna-jessica-rabbit" anna-jessica-rabbit
+    COMMENT "Staging Anna Jessica Rabbit textures")
+# Arcade CPU levels come from the player's own ROMs (tools/difficulty/import.py)
 # and are never committed: staged only when the import has been run.
 set(TEKKEN3_DIFFICULTY_LEVELS "${CMAKE_CURRENT_SOURCE_DIR}/workspace/difficulty/levels.bin")
 if(EXISTS "${TEKKEN3_DIFFICULTY_LEVELS}")
@@ -704,32 +696,19 @@ file(GLOB TEKKEN3_KUMA_ASSETS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/kuma-polar-bear/*")
 set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS ${TEKKEN3_KUMA_ASSETS}
     "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded/packages/tekken3.skin.kuma-polar-bear/1.0.0/manifest.toml")
-add_custom_command(TARGET psx-runtime POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/kuma-polar-bear"
-        "$<TARGET_FILE_DIR:psx-runtime>/mods/kuma-polar-bear"
-    COMMENT "Staging Kuma Polar Bear textures"
-    VERBATIM)
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/kuma-polar-bear" kuma-polar-bear
+    COMMENT "Staging Kuma Polar Bear textures")
 # Eddy Monochrome, Julia Blue Turquoise, Heihachi Tiger Coat (upstream v0.1.3).
 foreach(_new_skin IN ITEMS eddy-monochrome julia-blue heihachi-tiger-coat)
     file(GLOB _new_skin_assets CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/${_new_skin}/*")
     set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS ${_new_skin_assets}
         "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded/packages/tekken3.skin.${_new_skin}/1.0.0/manifest.toml")
-    add_custom_command(TARGET psx-runtime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/${_new_skin}"
-            "$<TARGET_FILE_DIR:psx-runtime>/mods/${_new_skin}"
-        COMMENT "Staging ${_new_skin} textures"
-        VERBATIM)
+    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/${_new_skin}" ${_new_skin}
+        COMMENT "Staging ${_new_skin} textures")
 endforeach()
 set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS ${TEKKEN3_GALLERY_ASSETS})
-add_custom_command(TARGET psx-runtime POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/outfit-menu"
-        "$<TARGET_FILE_DIR:psx-runtime>/mods/outfit-menu"
-    COMMENT "Staging skin gallery artwork and catalog"
-    VERBATIM
-)
+tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/outfit-menu" outfit-menu
+    COMMENT "Staging skin gallery artwork and catalog")
 
 # The mod's package, and the TTT1 characters imported locally. The original ROM
 # dumps and intermediate files stay private under workspace/.
@@ -754,14 +733,8 @@ if(TEKKEN3_TTT1_CHARACTERS)
         COMMENT "Staging the TTT1 characters, TTT Cinematics and Tekken 5 DR Content packages"
         VERBATIM)
     # TTT1 guests gathered by tools/ttt1_stage_roster.py, switched at the selector.
-    set(TTT1_ROSTER "${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt1-import/roster")
-    if(EXISTS "${TTT1_ROSTER}/guests.txt")
-        set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${TTT1_ROSTER}/guests.txt")
-        add_custom_command(TARGET psx-runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${TTT1_ROSTER}" "$<TARGET_FILE_DIR:psx-runtime>/mods/ttt1"
-            COMMENT "Staging private TTT1 guests"
-            VERBATIM)
-    endif()
+    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt1-import/roster" ttt1
+        MARKER guests.txt COMMENT "Staging private TTT1 guests")
 endif()
 
 tekken3_stage_addons()
@@ -793,12 +766,3 @@ endif()
 endif()
 
 endif() # Full game enhancements need locally generated game code.
-
-# The recompiled executable above remains a behavioral oracle while the game is
-# migrated system-by-system.  The PC-port target below is deliberately separate:
-# it does not compile generated guest code, OpenBIOS, the PS1 GPU/GTE, or the
-# compatibility scheduler.
-option(TEKKEN3_BUILD_PC_PORT "Build the independent native Tekken 3 PC port" OFF)
-if(TEKKEN3_BUILD_PC_PORT)
-    add_subdirectory(native)
-endif()

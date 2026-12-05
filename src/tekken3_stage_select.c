@@ -1,19 +1,23 @@
 /* F18 (GH#148): the fight's stage picked at the selector, after Tekken Tag
  * Tournament's PS2 SCENE line (played on PCSX2, 2026-10-27): no screen of its
  * own, a line in the middle of VS BATTLE SELECT that both players change once
- * both have chosen (B127, the user's, 2026-10-29: TTT's lets the first one
+ * both have chosen (B127, design choice, 2026-10-29: TTT's lets the first one
  * done change it alone while the other chooses), the value kept for the next
  * fights, so that a rematch goes straight to the same stage.
  *
- * Two steps, the game then its stages (the user's, 2026-10-27): GAME is
+ * Two steps, the game then its stages (design choice, 2026-10-27): GAME is
  * DEFAULT (the game's rule and GAME OPTION's STAGES row, as without this line),
  * RANDOM (any stage of both games, drawn at each fight with the host's
  * generator), TEKKEN 3 or TEKKEN TAG TOURNAMENT; STAGE then lists that
- * game's, RANDOM (one of them) first.
+ * game's, RANDOM (one of them) first. A game comes in on its RANDOM
+ * (design choice, 2026-11-28, as TMST's TEKKEN 1 and TEKKEN 2 do: the first
+ * stage, Paul's, had been every fight of a player who never went down to
+ * STAGE), save from the other game's stage, which keeps its arena (Tekken 3's
+ * n <-> TTT's stage n).
  *
  * VS (mode 1): VS BATTLE SELECT (screen 10), player blocks at 0x800B8D70 +
  * 172 * player, +0 the state: 3 choosing, 4 the handicap's LIFE bar, 12 done
- * (grid_side_update, t3-ps1 src/chargement/800529C4.c: a face button takes
+ * (grid_side_update, the game's code at 0x800529C4: a face button takes
  * the handicap, 0xF0 of its pad). The last player's take, the other one in
  * state 12, is held: it opens the band on GAME for both pads (B127). Left and
  * right change the game; down goes to its STAGE, up back to GAME. Cross or
@@ -25,7 +29,7 @@
  * Practice (mode 5): the Arcade grid (screen 9), blocks at 0x8011864C +
  * 0x7C * player. Player 1's pad picks the dummy in block 2 (state 3); that
  * pick, once past the dummy's MOVESET card (a native with other moves: the
- * cards come first in the selector's chain, the user's, 2026-10-30, B128),
+ * cards come first in the selector's chain, design choice, 2026-10-30, B128),
  * opens the band under the clock on GAME and waits: left and right change
  * it, cross or start goes to its STAGE (DEFAULT and RANDOM: takes it), where
  * cross or start takes the stage (the pick goes to the game then, its
@@ -37,7 +41,7 @@
  * is the mod's own.
  *
  * The stages: Tekken 3's by fighter, the arena and the music of the
- * fighter's record (0x80097D40, bytes 10 and 11; the user's, 2026-10-27):
+ * fighter's record (0x80097D40, bytes 10 and 11; design choice, 2026-10-27):
  * GUN JACK is Nina's arena with Gun Jack's piece. Grouped by arena, its owner
  * first; Xiaoyu's and Jin's second costumes fight at the school (arena 7) to
  * their own piece. The arcade stage with Arcade Stages, else the PS1's (Gon's
@@ -47,16 +51,16 @@
  * line, each plays its own piece (src/tekken3_ttt_music.c) over the Tekken 3
  * piece of its owner, which plays when that piece does not (TTT's school:
  * Xiaoyu's, Unknown's: Ogre's). A stage and its music always go together,
- * RANDOM's draws too (the user's, 2026-10-27: TTT's school had played to
+ * RANDOM's draws too (design choice, 2026-10-27: TTT's school had played to
  * the deciding Paul's piece).
  *
  * The line shows only while it can be changed: in VS while the last take
  * waits, in Practice once the dummy is picked. Its first row
- * says STAGE SELECT (the user's, 2026-10-27), so that a player knows what it
+ * says STAGE SELECT (design choice, 2026-10-27), so that a player knows what it
  * is for.
  *
  * GAME OPTION's STAGE SELECT row (OFF, ON; ON the default) turns the line
- * off for those who want no press more (the user's, 2026-10-27): the fights
+ * off for those who want no press more (design choice, 2026-10-27): the fights
  * then load as without it. Kept in stage-select.txt ("select off").
  *
  * The arena is the game's at 0x800ADC84 (copy 0x800AFAA2), the music at
@@ -74,18 +78,19 @@
 #include "tekken3_game_options.h"
 #include "memcard.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
+#include "tekken3_ttt1_roster.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-enum { SCREEN = 0x800ae204, PHASE = 0x800ae224, MODE = 0x800afa88, FIGHT = 8, ARCADE_GRID = 9, VS_GRID = 10,
-       ARENA = 0x800adc84, ARENA_COPY = 0x800afaa2, MUSIC = 0x800add08, MUSIC_COPY = 0x800afaa3,
-       VS_BLOCKS = 0x800b8d70, VS_STRIDE = 172, VS_CHOOSING = 3, VS_HANDICAP = 4, VS_DONE = 12,
+enum { MUSIC = 0x800add08u, MUSIC_COPY = 0x800afaa3u, VS_BLOCKS = 0x800b8d70u };
+enum { VS_STRIDE = 172, VS_CHOOSING = 3, VS_HANDICAP = 4, VS_DONE = 12,
        QUICK_CPU = 7, QUICK_DONE = 11,
-       GRID_BLOCKS = 0x8011864c, GRID_STRIDE = 0x7c, CHOOSING = 1, CHOOSING_CPU = 3, ABSENT = 22,
-       VS = 1, PRACTICE = 5, OPTIONS = 5, OPTION_MODES = 1u << VS | 1u << PRACTICE };
+       CHOOSING = 1, CHOOSING_CPU = 3, ABSENT = 22,
+       OPTION_MODES = 1u << TEKKEN3_MODE_VS | 1u << TEKKEN3_MODE_PRACTICE };
 /* Pad bits, active low. */
 enum { PAD_SELECT = 0x0001, PAD_START = 0x0008, PAD_UP = 0x0010, PAD_RIGHT = 0x0020, PAD_DOWN = 0x0040,
        PAD_LEFT = 0x0080, PAD_TRIANGLE = 0x1000, PAD_CIRCLE = 0x2000, PAD_CROSS = 0x4000, PAD_SQUARE = 0x8000,
@@ -228,7 +233,7 @@ static void ready(void) {
             entries[chosen[LINE_PRACTICE]].word, enabled ? "ON" : "OFF", forced ? " (TEKKEN3_STAGE_SELECT)" : "");
 }
 
-static int line_of(unsigned mode) { return mode == VS ? LINE_VS : mode == PRACTICE ? LINE_PRACTICE : -1; }
+static int line_of(unsigned mode) { return mode == TEKKEN3_MODE_VS ? LINE_VS : mode == TEKKEN3_MODE_PRACTICE ? LINE_PRACTICE : -1; }
 
 void tekken3_stage_select_fight(unsigned mode) {
     fight_mode = -1; arena_pending = 0;
@@ -247,7 +252,7 @@ void tekken3_stage_select_fight(unsigned mode) {
     fight = entries[i]; fight_mode = (int)mode; arena_pending = 1;
     char music[24] = "the stage's music";
     if (fight.music >= 0) snprintf(music, sizeof music, "music 0x%02X", fight.music);
-    fprintf(stderr, "Stage select: %s fight on %s (arena %d, %s%s)\n", mode == VS ? "VS" : "Practice",
+    fprintf(stderr, "Stage select: %s fight on %s (arena %d, %s%s)\n", mode == TEKKEN3_MODE_VS ? "VS" : "Practice",
             fight.full, fight.arena, music, i != chosen[line] ? ", RANDOM" : "");
 }
 int tekken3_stage_select_choice(unsigned mode, int *source, int *ttt_stage, int *arena) {
@@ -262,7 +267,7 @@ int tekken3_stage_select_music(void) { return fight_mode >= 0 ? fight.music : -1
 
 static unsigned vs_state(unsigned p) { return psx_mod_read_word(VS_BLOCKS + p * VS_STRIDE); }
 static int vs_open(void) {
-    if (psx_mod_read_word(SCREEN) != VS_GRID || psx_mod_read_word(MODE) != VS) return 0;
+    if (tekken3_screen() != TEKKEN3_SCREEN_VS_GRID || tekken3_mode() != TEKKEN3_MODE_VS) return 0;
     unsigned s = vs_state(0);
     return s == VS_CHOOSING || s == VS_HANDICAP || s == VS_DONE;
 }
@@ -283,14 +288,14 @@ static int done_by_now(unsigned p) {
 static int vs_waits(void) {
     return waiting >= 0 && vs_open() && vs_state((unsigned)waiting) == VS_HANDICAP && done_by_now((unsigned)waiting ^ 1);
 }
-static unsigned grid_state(unsigned p) { return psx_mod_read_word(GRID_BLOCKS + p * GRID_STRIDE); }
+static unsigned grid_state(unsigned p) { return psx_mod_read_word(TEKKEN3_SELECTOR_BLOCKS + p * TEKKEN3_SELECTOR_BLOCK_SIZE); }
 /* The Practice grid while the player's pad picks the dummy, in the other
  * block (state 3): player 1's pad, or player 2's when player 2 started the
  * Practice (the dummy then in player 1's block, B170). The player's pad, -1
  * when no dummy waits. */
 static int practice_dummy(void) {
-    if (psx_mod_read_word(SCREEN) != ARCADE_GRID || psx_mod_read_word(MODE) != PRACTICE ||
-        psx_mod_read_word(0x8010ff4c) != 0x27bdffd0 || psx_mod_read_half(PHASE) > 1) return -1;
+    if (tekken3_screen() != TEKKEN3_SCREEN_SELECTOR || tekken3_mode() != TEKKEN3_MODE_PRACTICE ||
+        psx_mod_read_word(TEKKEN3_SELECTOR_OVERLAY) != TEKKEN3_SELECTOR_OVERLAY_CODE || tekken3_phase() > 1) return -1;
     for (unsigned d = 0; d < 2; d++)
         if (grid_state(d) == CHOOSING_CPU && grid_state(d ^ 1) != CHOOSING) return (int)(d ^ 1);
     return -1;
@@ -300,7 +305,7 @@ static int practice_dummy(void) {
  * dummy's 6 -> 7, where the player's pad picks it (13). The player's pad,
  * -1 when no dummy waits. */
 static int quick_dummy(void) {
-    if (psx_mod_read_word(SCREEN) != VS_GRID || psx_mod_read_word(MODE) != PRACTICE) return -1;
+    if (tekken3_screen() != TEKKEN3_SCREEN_VS_GRID || tekken3_mode() != TEKKEN3_MODE_PRACTICE) return -1;
     for (unsigned d = 0; d < 2; d++)
         if (vs_state(d) == QUICK_CPU && vs_state(d ^ 1) == QUICK_DONE) return (int)(d ^ 1);
     return -1;
@@ -309,9 +314,8 @@ static int quick_dummy(void) {
 static int dummy_pad(void) { int pad = practice_dummy(); return pad >= 0 ? pad : quick_dummy(); }
 /* The fighter under the dummy's cursor: the Arcade grid's block, else the VS
  * grid's cell (block +8 column, +12 row; its Tag page holds the guests). */
-extern unsigned tekken3_ttt1_grid_character(unsigned cell);
 static unsigned dummy_under(int pad) {
-    if (practice_dummy() >= 0) return psx_mod_read_word(GRID_BLOCKS + (unsigned)(pad ^ 1) * GRID_STRIDE + 0x1c);
+    if (practice_dummy() >= 0) return psx_mod_read_word(TEKKEN3_SELECTOR_BLOCKS + (unsigned)(pad ^ 1) * TEKKEN3_SELECTOR_BLOCK_SIZE + 0x1c);
     uint32_t block = VS_BLOCKS + (unsigned)(pad ^ 1) * VS_STRIDE;
     unsigned x = psx_mod_read_word(block + 8), y = psx_mod_read_word(block + 12);
     return x < 7 && y < 4 ? tekken3_ttt1_grid_character(y * 7 + x) : ABSENT;
@@ -322,22 +326,20 @@ static int on_stage[LINES];
 static int has_stages(int line) { return entries[chosen[line]].game >= GAME_T3; }
 
 /* GAME: the next game, on the same arena's stage (Tekken 3's n <-> TTT's
- * stage n, Eddy-A and Unknown to Eddy's and Ogre's), RANDOM to RANDOM, else
- * its first stage. STAGE: the next of the game's. */
+ * stage n, Eddy-A and Unknown to Eddy's and Ogre's), else its RANDOM (from
+ * DEFAULT, RANDOM, the other game's RANDOM, or an add-on's game passed on
+ * DEFAULT). STAGE: the next of the game's. */
 static void step(int line, int by, unsigned player) {
     const Entry *e = &entries[chosen[line]];
     int i = chosen[line], n = entry_count;
     if (!on_stage[line]) {
         int games = entries[n - 1].game + 1, game = (e->game + by + games) % games, first;
         for (first = 0; entries[first].game != game; first++) {}
-        i = first;
-        if (game >= GAME_T3) {
-            i = first + 1;
-            for (int j = first; e->game >= GAME_T3 && j < n && entries[j].game == game; j++)
-                if (e->arena < 0 ? entries[j].arena < 0
-                    : entries[j].arena == e->arena && (e->source == TEKKEN3_STAGE_TTT || entries[j].stage == e->arena))
+        i = first;                       /* DEFAULT, RANDOM, or the game's RANDOM */
+        if (game >= GAME_T3 && e->game >= GAME_T3 && e->arena >= 0)
+            for (int j = first + 1; j < n && entries[j].game == game; j++)
+                if (entries[j].arena == e->arena && (e->source == TEKKEN3_STAGE_TTT || entries[j].stage == e->arena))
                     { i = j; break; }
-        }
         fprintf(stderr, "Stage select: P%u sets the %s game to %s (%s)\n", player + 1, line ? "Practice" : "VS",
                 game_names[game], entries[i].full);
     } else {
@@ -373,7 +375,7 @@ uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
             else if (edges & PAD_UP) *stage = 0;
             else if (edges & (PAD_CROSS | PAD_START)) {
                 target = waiting; vs_inject = INJECT_POLLS; waiting = -1; vs_hold[0] = vs_hold[1] = BAND_KEYS;
-                fprintf(stderr, "Stage select: P%u takes %s for VS, P%d's handicap goes to the game\n", p + 1,
+                fprintf(stderr, "Stage select: P%u takes %s for VS, the handicap of P%d goes to the game\n", p + 1,
                         entries[chosen[LINE_VS]].full, target + 1);
             } else if ((edges & (PAD_CIRCLE | PAD_SELECT)) && *stage) *stage = 0;
             else if ((edges & (PAD_CIRCLE | PAD_SELECT)) && p == (unsigned)waiting) {
@@ -422,7 +424,7 @@ uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
                   (!(buttons & PAD_SQUARE) && !(buttons & PAD_TRIANGLE));
     uint16_t picks = edges & PICK;
     unsigned under = dummy_under(pad);
-    if (under < ABSENT && !(psx_mod_read_word(0x80097ef4) >> (under & 31) & 1)) picks &= (uint16_t)~PAD_START;
+    if (under < ABSENT && !(psx_mod_read_word(TEKKEN3_THIRD_COSTUMES) >> (under & 31) & 1)) picks &= (uint16_t)~PAD_START;
     if (picks && !leaving) {
         band = (uint16_t)(picks & -picks);
         hold = BAND_KEYS; on_stage[LINE_PRACTICE] = 0;
@@ -441,7 +443,7 @@ static void shown(int line, const char **label, const char **name) {
     else { *label = game_names[e->game]; *name = e->name; }
 }
 /* Only while the line can be changed: it keeps no room on the screen
- * otherwise (the user's, 2026-10-27). */
+ * otherwise (design choice, 2026-10-27). */
 int tekken3_stage_select_line(const char **label, const char **name, int *arrows) {
     if (!on || !psx_mod_game_started()) return 0;
     ready();
@@ -483,13 +485,13 @@ static void menu(void) {
 static void tick(void) {
     vblanks++;
     if (!psx_mod_game_started()) return;
-    unsigned screen = psx_mod_read_word(SCREEN);
-    if (on && screen == OPTIONS) menu();
+    unsigned screen = tekken3_screen();
+    if (on && screen == TEKKEN3_SCREEN_OPTIONS) menu();
     if (band && dummy_pad() < 0) band = 0;            /* the clock picked, the grid left */
     if (!arena_pending) return;
-    if (screen == FIGHT) { arena_pending = 0; return; }
-    if (psx_mod_read_half(ARENA) != (uint16_t)fight.arena) psx_mod_write_half(ARENA, (uint16_t)fight.arena);
-    if (psx_mod_read_byte(ARENA_COPY) != (uint8_t)fight.arena) psx_mod_write_byte(ARENA_COPY, (uint8_t)fight.arena);
+    if (screen == TEKKEN3_SCREEN_FIGHT) { arena_pending = 0; return; }
+    if (psx_mod_read_half(TEKKEN3_ARENA) != (uint16_t)fight.arena) psx_mod_write_half(TEKKEN3_ARENA, (uint16_t)fight.arena);
+    if (psx_mod_read_byte(TEKKEN3_ARENA_COPY) != (uint8_t)fight.arena) psx_mod_write_byte(TEKKEN3_ARENA_COPY, (uint8_t)fight.arena);
     if (fight.music < 0) return;
     if (psx_mod_read_half(MUSIC) != (uint16_t)fight.music) psx_mod_write_half(MUSIC, (uint16_t)fight.music);
     if (psx_mod_read_byte(MUSIC_COPY) != (uint8_t)fight.music) psx_mod_write_byte(MUSIC_COPY, (uint8_t)fight.music);

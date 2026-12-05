@@ -2,8 +2,8 @@
 """Balance sheet of a fighter, move by move: Dark Resurrection (PSP) against
 the native Tekken 3 moveset and the TTT1 moveset converted for Tekken 3.
 
-    python tools/t5/move_sheet.py paul [--out workspace/dr-a1] [--sdtekken file.tsv]
-    python tools/t5/move_sheet.py paul --measured workspace/dr-a1/measure/paul.json
+    python tools/t5/move_sheet.py jin [--out workspace/dr-a1] [--sdtekken file.tsv]
+    python tools/t5/move_sheet.py jin --measured workspace/dr-a1/measure/jin.json
 
 Sources, nothing captured: DR from the ISO (tools/psp/dr_iso.py, the moveset
 relocated as the game does, read by tools/t5/t5_moveset.py); Tekken 3 from the
@@ -20,7 +20,7 @@ counter hit, computed from the data:
 
 A fighter frees itself at the window start of its move's end entry (DR 0x8000,
 Tekken 3 0xC000: from there the default move's own cancels are tried,
-fighter_cancel_step of the T3 PS1 decompilation), else at the end of the move.
+fighter_cancel_step in the game's code), else at the end of the move.
 The reaction is the move the hit condition / HitEntry gives the victim:
 standing block (crouching block for a low), standing hit, counter hit. Tekken 3
 freezes the victim MoveRec.hitstun frames at the impact (hit_contact_check,
@@ -42,46 +42,28 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(HERE), str(HERE.parent / 'psp')]
+sys.path[:0] = [str(HERE), str(HERE.parent / 'psp'), str(HERE.parent)]
 import t5_moveset as T5
 import t3_moveset as T3
 
+# The tables keyed by moveset are empty here: each character's entries are in its profile,
+# dr/<key>/moveset/profile.py (section MOVE_SHEET), added below (tools/dr_profile.py fill()).
 # Character names: DR (dr_iso_characters.json), Tekken 3 key, TTT1 pack name.
-FIGHTERS = {'paul': ('Paul', 'paul', 'Paul'), 'jin': ('Jin', 'jin', 'Jin'), 'law': ('Marshall Law', 'law', 'Law'),
-            'lei': ('Lei', 'lei', 'Lei'), 'king': ('King', 'king', 'King'), 'nina': ('Nina', 'nina', 'Nina'),
-            'yoshimitsu': ('Yoshimitsu', 'yoshimitsu', 'Yoshimitsu'), 'hwoarang': ('Hwoarang', 'hwoarang', 'Hwoarang'),
-            'xiaoyu': ('Xiaoyu', 'xiaoyu', 'Xiaoyu'), 'eddy': ('Eddy', 'eddy', 'Eddy'), 'julia': ('Julia', 'julia', 'Julia'),
-            'bryan': ('Bryan', 'bryan', 'Bryan'), 'heihachi': ('Heihachi', 'heihachi', 'Heihachi'), 'anna': ('Anna', 'anna', 'Anna'),
-            # A DR character, no native: Tekken 3's Jin for the T3 column, the easter egg's pack (Jin TTT1 with
-            # Devil's moves grafted, tools/ttt1_devil_jin_moves.py) for the TTT1 one and as the DR pack's base.
-            'deviljin': ('Devil Jin', 'jin', 'DevilJin')}
-LEVELS = {0x10f: 'bas', 0x217: 'milieu', 0x412: 'haut', 0x512: 'haut', 0x41f: 'milieu spécial', 0x31f: 'milieu spécial', 0x607: 'imparable',
-          0x707: 'imparable'}
+FIGHTERS = {}
+LEVELS = {0x10f: 'low', 0x217: 'mid', 0x412: 'high', 0x512: 'high', 0x41f: 'special mid', 0x31f: 'special mid', 0x607: 'unblockable',
+          0x707: 'unblockable'}
 MAX_HITS, MAX_STEPS = 6, 3
-# DR keys written another way, per fighter: Jin's crouch dash (f, N, d, d/f in DR, the motion Tekken 3
-# has too) is reached by the paths only from Mental Alertness 2 (b+1) then d/f, its moves named
-# 'b+1, d/f, 1'... for what is f,N,d,d/f then 1.
-# Jin's Complicated Wire is stored N,d/f,N,d/f+2+4 from the walk back; DR takes d, d/b, b+1+3. His Evil Intent
-# (Jz_karate01, b, f+2, 1, 2 in the wiki's list, written N,b,N,f+2 in Tekken 3 and TTT1) reads 3+4,N,N+1+2.
-# Paul's Push Away (Thrmv_B2_00, f, f+1+2: DR's Command List demo 68) reads 1,N,N+2,N,N+4,N,N+3,N,N+1+2+3 (the
-# "chain throw" no pad brought out); Tekken 3 and TTT1 write it N,f,N,f+1+2.
-# Devil Jin's sequences read the same way: N,f,d,d/b+1 is the b, f+2 of his Laser Cannon (b, f+2, 1, 2, written
-# N,b,N,f+2 in Tekken 3 and TTT1, where Jin has it too); b,d,d/f,f+1+2 (Thrmv_B2_00) his Stonehead, f, f+1+2
-# (N,f,N,f+1+2 there: the DR take of f,f+1+2 played it); N,f,d+1 (Thrmv_B2_01) the half circle of the demo 91,
-# f, b, d/b, d, d/f, f+1+2 (not yet seen in DR: too long a motion for the bench's wall clock).
-RENAME = {'paul': (('1,N,N+2,N,N+4,N,N+3,N,N+1+2+3', 'N,f,N,f+1+2'),),
-          'jin': (('b+1, d/f, ', 'f,N,d,d/f, '), ('b, N,d/f,N,d/f+2+4', 'd,d/b,b+1+3'), ('3+4,N,N+1+2', 'N,b,N,f+2')),
-          'deviljin': (('N,f,d,d/b+1', 'N,b,N,f+2'), ('b,d,d/f,f+1+2', 'N,f,N,f+1+2'), ('N,f,d+1', 'f,b,d/b,d,d/f,f+1+2'),
-                       ('b, N,d/f,N,d/f+2+4', 'd,d/b,b+1+3'))}
+# DR keys written another way, per fighter: ((as DR's paths name it, as the sheet writes it), ...).
+RENAME = {}
 # DR moves entered only by a fighter played by a person (condition 151 parameter 0, dr_pack.DR_PLAYED), read
-# as unconditional: Jin's u/f+2 (Jz_yokerp) and u+2's jump (sJUMP_00H, then its punch Co_jprp03H), both
-# played in DR (2026-10-31). Not every 151 entry: his plain jumps are 151 too, and taking them remapped his
-# crouch-dash moves.
-PLAYED = {'Jin': ('Jz_yokerp', 'sJUMP_00H')}
+# as unconditional, per DR name. Not every 151 entry: plain jumps are 151 too.
+PLAYED = {}
 # Moveset the Tekken 3 / TTT1 reactions are numbered and read in. None: the attacker's own, which is
-# how the game's records are labelled in move_measure.py (the 9 first measures: same numbers as Paul's
-# table, the dummy being Jin; Jin's file maps some of them elsewhere, e.g. 2250 to his move 4).
+# how the game's records are labelled in move_measure.py (the dummy being Jin, whose file maps some of
+# them elsewhere than another native's, e.g. 2250 to his move 4).
 DEFENDER = None
+import dr_profile
+dr_profile.fill('move_sheet', globals())
 
 
 def level_name(v):
@@ -102,7 +84,7 @@ def expand(text):
 def paths(start, links, is_attack, steps=MAX_STEPS, hits=MAX_HITS):
     """{key: move}: every command path from the stance. links(move) -> [(text, move)] in list order.
     Level by level: a move reached by several keys of one level goes on under its simplest one
-    (Paul's jab is 1 and 1+2: its follow-ups are named 1, 4 and not 1+2, 4)."""
+    (a jab that is 1 and 1+2: its follow-ups are named 1, 4 and not 1+2, 4)."""
     seen, level, visited = {}, [(start, '', 0, 0)], {start}
     while level:
         best = {}
@@ -135,7 +117,7 @@ def length(step, mv, steps=4):
 
 def chain(step, mv, steps=4):
     """(frames until the fighter is free, True when that ends in a stance) from the start of `mv`,
-    following the moves its end entry chains to (a Tekken 3 move is often two records: Paul's f+4,
+    following the moves its end entry chains to (a Tekken 3 move is often two records: a native's f+4,
     12 frames, then 34 of recovery). step(mv) -> (free frame, length, next move or None, ends in a
     stance). Switching at the end of a move costs its length."""
     t = 0
@@ -158,7 +140,7 @@ CROUCH = 'crouch'          # a step's "ends in a stance" when that stance is the
 def back(step, mv, steps=4):
     """Frames until a move or reaction (and the records it chains to) is back in a stance, None when
     it does not end in one. Ending crouched, it leaves at its end window: the crouch's own cancels
-    (down released: stand up, move 65) are open at once (measured: Paul's d+2 leaves 354 at its
+    (down released: stand up, move 65) are open at once (measured: a native's d+2 leaves 354 at its
     frame 31, the window, not 39, its length). Measured exceptions: the dummy hit by a low (2352)
     plays the reaction to its end."""
     t = 0
@@ -282,7 +264,7 @@ class Native:
         # The reactions are the victim's moves, by number in its own table: the measured dummy's.
         s.dm = s.m if defender in (None, key) else T3.Moveset(*T3.disc_ram(defender))
         s.start = s.m.record(3)
-        # A record has several move numbers (Paul: 2 = 296, b+2 = 308): it is named by the smallest,
+        # A record has several move numbers (2 = 296, b+2 = 308 on one native): it is named by the smallest,
         # as tools/t5/move_measure.py names the records it sees in game.
         s.number, s.dnumber = {}, {}
         for n in range(0xfb7):
@@ -489,7 +471,7 @@ def adv(v):
 
 def cell(r, c):
     if r is None: return ''
-    if c == 'damage' and r.get('throw'): return 'prise'
+    if c == 'damage' and r.get('throw'): return 'throw'
     v = r.get(c)
     if c in ('block', 'hit', 'ch'):
         return adv(v) if v is not None else (('(' + r[c + '_rx'] + ')') if r.get(c + '_rx') else '')
@@ -551,14 +533,14 @@ def sheet(name, out, pack_dir, sdtekken=None, measured=None):
         alias = [r is not None and keyorder(r['keys'][0]) < keyorder(ks[0]) for r in rows]
         own = [r if r is not None and not a else None for r, a in zip(rows, alias)]
         ref = own[1] or own[2]
-        if own[0] and not ref: status = 'nouveau dans DR'
-        elif not own[0] and ref: status = 'absent de DR' if not dr else 'absent de DR (DR : = ' + dr['keys'][0] + ')'
+        if own[0] and not ref: status = 'new in DR'
+        elif not own[0] and ref: status = 'missing from DR' if not dr else 'missing from DR (DR: = ' + dr['keys'][0] + ')'
         elif not own[0]: continue
         else:
             diff = compare(ref, own[0])
             same_move = (ref['level'] == own[0]['level'] and abs(ref['first'] - own[0]['first']) <= 3
                          and abs(ref['total'] - own[0]['total']) <= 5)
-            status = 'identique' if not diff else ('modifié : ' if same_move else 'remplacé : ') + ', '.join(diff)
+            status = 'identical' if not diff else ('modified: ' if same_move else 'replaced: ') + ', '.join(diff)
         notes = [f"{g} = {r['keys'][0]}" for g, r, a in zip(('DR', 'T3', 'TTT1'), rows, alias) if r is not None and a]
         out_rows.append(dict(command=ks[0], other=ks[1:4], status=status, notes=notes, dr=dr, t3=t3, ttt1=tt,
                              alias=alias))
@@ -591,11 +573,11 @@ def last_buttons(r):
 def pair_changed_commands(rows):
     """A DR move that is new on its command, and a Tekken 3 / TTT1 move missing from DR on another
     command, with the same level, damage, first active frame and length: the same move, its
-    command written another way (Paul's while-standing moves: DR d, f, 3 ; Tekken 3 u, u+3). The
+    command written another way (while-standing moves: DR d, f, 3; Tekken 3 u, u+3). The
     last buttons stay the same: Jin's 1+2+3 (a jab DR also gives 1+2+3) is not f,f, 2, 1, 2's last
     2, nor 3+4,N,N+1+2 the N,b,N,f+2 of Tekken 3."""
-    new = [r for r in rows if r['status'] == 'nouveau dans DR']
-    missing = [r for r in rows if r['status'].startswith('absent de DR')]
+    new = [r for r in rows if r['status'] == 'new in DR']
+    missing = [r for r in rows if r['status'].startswith('missing from DR')]
     out, used = [], set()
     for r in new:
         sig = signature(r['dr'])
@@ -606,55 +588,55 @@ def pair_changed_commands(rows):
         used.add(id(match)); used.add(id(r))
         ref = match['t3'] or match['ttt1']
         diff = compare(ref, r['dr'])
-        r.update(status='commande changée' + (' : ' + ', '.join(diff) if diff else ''), t3=match['t3'],
-                 ttt1=match['ttt1'], notes=r['notes'] + [f"T3 / TTT1 : {match['command']}"])
-    return [r for r in rows if id(r) not in used or r['status'].startswith('commande changée')]
+        r.update(status='command changed' + (': ' + ', '.join(diff) if diff else ''), t3=match['t3'],
+                 ttt1=match['ttt1'], notes=r['notes'] + [f"T3 / TTT1: {match['command']}"])
+    return [r for r in rows if id(r) not in used or r['status'].startswith('command changed')]
 
 
-STATUS_ORDER = ('identique', 'modifié', 'commande changée', 'remplacé', 'nouveau dans DR', 'absent de DR')
+STATUS_ORDER = ('identical', 'modified', 'command changed', 'replaced', 'new in DR', 'missing from DR')
 
 
 def write_sheet(rows, tsv, md, name):
     fields = ('level', 'damage', 'first', 'last', 'total', 'free', 'freeze', 'block', 'hit', 'ch')
-    head = ['commande', 'autres commandes', 'statut', 'notes']
+    head = ['command', 'other commands', 'status', 'notes']
     for g in ('DR', 'T3', 'TTT1'):
-        head += [f'{g} coup'] + [f'{g} {c}' for c in ('niveau', 'dégâts', '1re active', 'dernière active', 'durée', 'libre',
-                                                     'gel', 'garde', 'touche', 'contre', 'réaction garde', 'réaction touche',
-                                                     'réaction contre')]
+        head += [f'{g} move'] + [f'{g} {c}' for c in ('level', 'damage', 'first active', 'last active', 'length', 'free',
+                                                     'freeze', 'block', 'hit', 'counter', 'block reaction', 'hit reaction',
+                                                     'counter reaction')]
     with tsv.open('w', encoding='utf-8', newline='') as f:
         w = csv.writer(f, delimiter='\t', lineterminator='\n')
         w.writerow(head)
         for r in rows:
-            line = [r['command'], ' / '.join(r['other']), r['status'], ' ; '.join(r['notes'])]
+            line = [r['command'], ' / '.join(r['other']), r['status'], '; '.join(r['notes'])]
             for g in ('dr', 't3', 'ttt1'):
                 x = r[g]
                 line += [x['name'] if x else ''] + [cell(x, c) for c in fields] + [x.get(c + '_rx', '') if x else '' for c in ('block', 'hit', 'ch')]
             w.writerow(line)
     counts = defaultdict(int)
-    for r in rows: counts[r['status'].split(' :')[0].split(' (')[0]] += 1
-    md_lines = [f"# Fiche d'équilibrage : {name}", '',
-                'Statuts : ' + ', '.join(f'{k} {counts[k]}' for k in STATUS_ORDER if counts[k]), '',
-                'Images à 60 par seconde. i = première image active ; garde / touche / contre = avantage calculé '
-                "(> 0 : l'attaquant a la main) ; entre"
-                ' parenthèses, la réaction quand elle ne rend pas la garde '
-                '(mise à terre, envol, effondrement) ; « prise » : projection. Une commande notée « = x » dans un jeu '
-                'y fait le même coup que la commande x.', '']
+    for r in rows: counts[r['status'].split(':')[0].split(' (')[0]] += 1
+    md_lines = [f"# Balance sheet: {name}", '',
+                'Statuses: ' + ', '.join(f'{k} {counts[k]}' for k in STATUS_ORDER if counts[k]), '',
+                'Frames at 60 per second. i = first active frame; block / hit / counter = computed advantage '
+                "(> 0: the attacker acts first); in"
+                ' brackets, the reaction when it does not give the guard back '
+                '(knockdown, launch, crumple); "throw": a throw. A command written "= x" in a game '
+                'plays the same move there as command x.', '']
     gaps = []
     for r in rows:
         d, t = r['dr'], r['t3']
         if r.get('alias') and (r['alias'][0] or r['alias'][1]): continue      # T3 plays another command's move there
-        if not d or not t or d.get('throw') or t.get('throw') or not r['status'].startswith(('modifié', 'commande changée')): continue
+        if not d or not t or d.get('throw') or t.get('throw') or not r['status'].startswith(('modified', 'command changed')): continue
         delta = {c: d[c] - t[c] for c in ('damage', 'first', 'block') if d.get(c) is not None and t.get(c) is not None}
         gaps.append((sum(abs(v) for v in delta.values()), r['command'], delta))
     gaps.sort(key=lambda g: -g[0])
-    md_lines += ['## Plus gros écarts DR face à T3', '',
-                 'Coups communs (statut modifié ou commande changée), écart DR − T3 : dégâts, 1re image active, '
-                 'avantage en garde.', '', '| commande | dégâts | 1re active | garde |', '|---|---|---|---|']
+    md_lines += ['## Largest gaps, DR against T3', '',
+                 'Moves in common (status modified or command changed), gap DR - T3: damage, first active frame, '
+                 'advantage on block.', '', '| command | damage | first active | block |', '|---|---|---|---|']
     for _, c, delta in gaps[:12]:
         md_lines.append(f"| `{c}` | " + ' | '.join(f"{delta[k]:+d}" if k in delta else '' for k in ('damage', 'first', 'block')) + ' |')
     md_lines.append('')
-    hdr = ('| commande | statut | DR niv. | DR dég. | DR i | DR garde | DR touche | DR contre | T3 niv. | T3 dég. | T3 i | '
-           'T3 garde | T3 touche | T3 contre | TTT1 dég. | TTT1 i | TTT1 garde | TTT1 touche | TTT1 contre | notes |')
+    hdr = ('| command | status | DR lvl | DR dmg | DR i | DR block | DR hit | DR counter | T3 lvl | T3 dmg | T3 i | '
+           'T3 block | T3 hit | T3 counter | TTT1 dmg | TTT1 i | TTT1 block | TTT1 hit | TTT1 counter | notes |')
     for status in STATUS_ORDER:
         part = [r for r in rows if r['status'].startswith(status)]
         if not part: continue
@@ -665,7 +647,7 @@ def write_sheet(rows, tsv, md, name):
                                                cell(d, 'level'), cell(d, 'damage'), cell(d, 'first'), cell(d, 'block'), cell(d, 'hit'), cell(d, 'ch'),
                                                cell(t, 'level'), cell(t, 'damage'), cell(t, 'first'), cell(t, 'block'), cell(t, 'hit'), cell(t, 'ch'),
                                                cell(x, 'damage'), cell(x, 'first'), cell(x, 'block'), cell(x, 'hit'), cell(x, 'ch'),
-                                               ' ; '.join(r['notes'])]) + ' |')
+                                               '; '.join(r['notes'])]) + ' |')
         md_lines.append('')
     md.write_text('\n'.join(md_lines), encoding='utf-8')
 
@@ -681,7 +663,7 @@ def check_sdtekken(rows, path, out):
     table = {}
     for r in csv.DictReader(path.open(encoding='utf-8'), delimiter='\t'):
         table.setdefault(r['input'].replace(' ', ''), r)
-    lines, agree, total = ['commande\tchamp\tcalculé\tsdtekken'], defaultdict(int), defaultdict(int)
+    lines, agree, total = ['command\tfield\tcomputed\tsdtekken'], defaultdict(int), defaultdict(int)
     for r in rows:
         d = r['dr']
         if not d: continue
@@ -694,7 +676,7 @@ def check_sdtekken(rows, path, out):
             if ours != theirs: lines.append(f"{r['command']}\t{c}\t{ours}\t{s[sc]}")
     summary = ', '.join(f'{c} {agree[c]}/{total[c]}' for c in total)
     out.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    print(f'sdtekken : égaux {summary} -> {out}', file=sys.stderr)
+    print(f'sdtekken: equal {summary} -> {out}', file=sys.stderr)
 
 
 def timeline(raw, labels, stances, expected, first, last, extra=()):
@@ -724,7 +706,7 @@ def timeline(raw, labels, stances, expected, first, last, extra=()):
 def check_measured(rows, paths, out, rise=None):
     """Tekken 3 / TTT1 computed against the game (tools/t5/move_measure.py): first active frame,
     the reaction the dummy gets, the freeze, and the advantage once both are back in a stance."""
-    lines, agree, total = ['jeu\tcommande\tmode\tchamp\tcalculé\tmesuré'], defaultdict(int), defaultdict(int)
+    lines, agree, total = ['game\tcommand\tmode\tfield\tcomputed\tmeasured'], defaultdict(int), defaultdict(int)
     for path in paths:
         data = json.loads(Path(path).read_text())
         g = 'ttt1' if data.get('ttt1') else 't3'
@@ -740,22 +722,22 @@ def check_measured(rows, paths, out, rise=None):
                 # Only when the game played the move of the sheet (an input can come out as another
                 # move: a string's last press out of its window, a conditional entry at that distance).
                 if got is None:
-                    total[(g, 'autre coup sorti')] += 1
-                    lines.append(f"{g}\t{r['command']}\t{mode}\tcoup sorti\t{expected}\t-"); continue
+                    total[(g, 'another move came out')] += 1
+                    lines.append(f"{g}\t{r['command']}\t{mode}\tmove played\t{expected}\t-"); continue
                 if got.get('startup') is None:
-                    total[(g, 'sans contact')] += 1; continue
-                pairs = [('first', x['first'], got['startup']), ('réaction', x.get(mode + '_rx'), got.get('reaction')),
-                         ('gel', x['freeze'], got.get('freeze')), ('retour au neutre', x.get(mode + '_n'), got.get('neutral'))]
+                    total[(g, 'no contact')] += 1; continue
+                pairs = [('first', x['first'], got['startup']), ('reaction', x.get(mode + '_rx'), got.get('reaction')),
+                         ('freeze', x['freeze'], got.get('freeze')), ('back to neutral', x.get(mode + '_n'), got.get('neutral'))]
                 x['measured'][mode] = got.get('neutral')
                 for field, ours, theirs in pairs:
                     if ours is None or theirs is None: continue
-                    if field == 'réaction' and not re.fullmatch(r'p?\d+', str(theirs)): continue   # an unlabelled address
+                    if field == 'reaction' and not re.fullmatch(r'p?\d+', str(theirs)): continue   # an unlabelled address
                     key = (g, field); total[key] += 1
                     same = str(ours) == str(theirs)
                     agree[key] += same
                     if not same: lines.append(f"{g}\t{r['command']}\t{mode}\t{field}\t{ours}\t{theirs}")
     out.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    print('mesures : ' + ', '.join(f'{g} {c} {agree[(g, c)]}/{total[(g, c)]}' for g, c in sorted(total)), file=sys.stderr)
+    print('measures: ' + ', '.join(f'{g} {c} {agree[(g, c)]}/{total[(g, c)]}' for g, c in sorted(total)), file=sys.stderr)
 
 
 def main_pack_dir():
@@ -763,16 +745,16 @@ def main_pack_dir():
     for base in (ROOT, (ROOT / common).resolve().parent):
         d = base / 'workspace/ttt1-import/roster'
         if d.is_dir(): return d
-    raise SystemExit('workspace/ttt1-import/roster introuvable (import TTT1)')
+    raise SystemExit('workspace/ttt1-import/roster not found (TTT1 import)')
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('fighter', choices=sorted(FIGHTERS))
     ap.add_argument('--out', type=Path, default=ROOT / 'workspace/dr-a1')
-    ap.add_argument('--packs', type=Path, help='dossier des packs TTT1 (par défaut workspace/ttt1-import/roster)')
-    ap.add_argument('--sdtekken', type=Path, help='table sdtekken.com du personnage (.tsv) pour vérifier DR')
-    ap.add_argument('--measured', type=Path, nargs='*', help='mesures en jeu (tools/t5/move_measure.py) pour vérifier T3 / TTT1')
+    ap.add_argument('--packs', type=Path, help='folder of the TTT1 packs (default workspace/ttt1-import/roster)')
+    ap.add_argument('--sdtekken', type=Path, help="the character's sdtekken.com table (.tsv), to check DR")
+    ap.add_argument('--measured', type=Path, nargs='*', help='measures in game (tools/t5/move_measure.py), to check T3 / TTT1')
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     sheet(a.fighter, a.out, a.packs or main_pack_dir(), a.sdtekken, a.measured)

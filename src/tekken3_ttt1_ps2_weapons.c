@@ -1,4 +1,4 @@
-/* Unknown's PS2 weapons, step 4 (TIPS.md sections 226 to 228): the pack the
+/* Unknown's PS2 weapons, step 4: the pack the
  * setup makes from the TTT PS2 disc (mods/ttt-ps2-laser/unknown-weapons.bin,
  * tools/ps2/ttt_weapons.py) and its images in the upper VRAM half.
  *
@@ -8,14 +8,17 @@
  * T3 bone, u16 points, u16 polygons; the points (s16 x, y, z of the bone's
  * frame); the polygons, 16 bytes: u8 corners (3 or 4), u8 image, u8 flags
  * (1 additive), u8 0, 4 x u8 point, 4 x (u8 u, v), in the GPU's corner order.
- * Read at activation, with the PS2 lasers' version.txt (PACK_VERSION).
+ * Read at activation, only when the pack's version.txt is the one this build
+ * reads (TEKKEN3_PS2_EFFECTS_PACK_VERSION), as the lasers: an older pack kept
+ * by an update without the PS2 disc is refused (B205). PS2 EFFECTS does not
+ * show such a pack anyway, and the setup says Unknown keeps her energy blade.
  *
  * The images of both costumes and their palettes are placed together in the
  * upper half, each inside one texture page, outside the loaded stage, TTT
- * Hitspark's cells, the wolf's pages (Unknown is the one fighting) and the
- * PS2 lasers' cells; chosen again with each stage pack and when the wolf
- * comes or goes, and uploaded whenever Unknown fights and the half does not
- * hold them. Not enough room: the arcade's blade, said in the log. */
+ * Hitspark's cells, the wolf's pages (Unknown is the one fighting), the
+ * PS2 lasers' cells, the arcade HUD's art and a cinematic's props; chosen
+ * again with each stage pack and when the wolf comes or goes, and uploaded
+ * whenever Unknown fights and the half does not hold them. Not enough room: the arcade's blade, said in the log. */
 #include "tekken3_ttt1_ps2_weapons.h"
 #include "tekken3_ttt1_ps2_laser.h"
 #include "gpu.h"
@@ -55,6 +58,8 @@ extern unsigned tekken3_stage_high_vram_generation(void);
 extern int tekken3_hit_effect_high_vram_used(int x, int y, int w, int h);
 extern int tekken3_ttt1_wolf_high_vram_used(int x, int y, int w, int h);
 extern int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h);
+extern int tekken3_arcade_hud_high_vram_used(int x, int y, int w, int h);
+extern int tekken3_cine_props_high_vram_used(int x, int y, int w, int h);
 extern unsigned tekken3_ttt1_hilt_costume(unsigned player);
 
 static unsigned u16(const unsigned char *p) { return p[0] | p[1] << 8; }
@@ -115,6 +120,15 @@ static void ps2_weapons_activate(void) {
     char path[4096];
     const char *dir = tekken3_ps2_effects_dir();
     if (snprintf(path, sizeof path, "%s/unknown-weapons.bin", dir) >= (int)sizeof path) return;
+    int v = tekken3_ps2_effects_pack_version();
+    if (v != TEKKEN3_PS2_EFFECTS_PACK_VERSION) {
+        if (!v)
+            fprintf(stderr, "PS2 weapons: no pack in %s (the setup makes it from the TTT PS2 disc), Unknown's energy blade\n", dir);
+        else
+            fprintf(stderr, "PS2 weapons: pack version %d, this build reads %d (run the setup again), Unknown's energy blade\n",
+                    v, TEKKEN3_PS2_EFFECTS_PACK_VERSION);
+        return;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) {
         fprintf(stderr, "PS2 weapons: no %s (the setup makes it from the TTT PS2 disc), Unknown's energy blade\n", path);
@@ -147,7 +161,8 @@ static int overlaps_placed(int x, int y, int w, int h, unsigned upto_c, unsigned
 }
 static int free_for(int x, int y, int w, int h) {
     return !tekken3_stage_high_vram_used(x, y, w, h) && !tekken3_hit_effect_high_vram_used(x, y, w, h) &&
-           !tekken3_ttt1_wolf_high_vram_used(x, y, w, h) && !tekken3_ps2_laser_high_vram_used(x, y, w, h);
+           !tekken3_ttt1_wolf_high_vram_used(x, y, w, h) && !tekken3_ps2_laser_high_vram_used(x, y, w, h) &&
+           !tekken3_arcade_hud_high_vram_used(x, y, w, h) && !tekken3_cine_props_high_vram_used(x, y, w, h);
 }
 /* Each image inside one texture page (64 halfwords, 256 rows), from the top
  * left of the upper half; the palettes in a row block of 16 after them. */

@@ -22,7 +22,7 @@
  *
  * The stage is the fight's (tekken3_stage_ttt_stage, the STAGES row decided
  * per fight): only a fight given a TTT stage plays its piece. In such a
- * fight, TEKKEN3_TTT_MUSIC_STAGE=n plays stage n's piece instead (benches).
+ * fight, TEKKEN3_TTT_MUSIC_STAGE=n plays the piece of stage n instead (benches).
  * Without the file, without a TTT stage, the game is untouched.
  *
  * GAME OPTION's BGM SELECT picks the version as it does for Tekken 3's own
@@ -40,9 +40,11 @@
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "psx_sdl.h"
+#include "tekken3_files.h"
 #include "spu.h"
 #include "tekken3_stage_source.h"
 #include "tekken3_bgm_select.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +62,34 @@ static const uint8_t STAGE_PIECES[15] = { 0x11, 0x1E, 0x16, 0x10, 0x19, 0x13, 0x
 static const uint8_t STAGE_PS2_PIECES[15] = { 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12,
                                               0x13, 0x14, 0x15, 0x13, 0x16 };
 enum { PS2_FORMAT = 1, PS2_MAX = 16, SECTOR = 2048, SECTOR_SAMPLES = 1792 };
+
+/* The round levels (F42, tekken3_round_music.c): TTT1's driver has no parts per round, so
+ * each piece is given two (tekken3_ttt_music_parts.inc, a 2026-11-20 design choice): level 0
+ * is the piece as it is; at the round asking for level 1 or 2 the piece goes on, at its next
+ * bar, from that level's first bar, and from then on goes back there from the turn's last bar
+ * line instead of to the turn's start (the same crossfade as the turn's: the C352 state at the
+ * part's start, taken by a second chip running ahead from the piece's start; a PS2 piece's
+ * decoder primed on the frames before).
+ * Off since 2026-11-21 unless TEKKEN3_TTT_ROUND_MUSIC=1: TTT's own board plays a piece the
+ * same whatever the round (its sound driver ignores the round level Tekken 3's follows,
+ * measured in MAME), and the parts below do not all begin on a phrase of the piece (0x1C's
+ * second is inside its theme) while level 0 plays the whole turn, so a round can jump to a
+ * section just heard. To be cut again on the pieces' phrases, each part with its own loop,
+ * before it is on again. */
+typedef struct { uint8_t ps2, number; double x0, step; uint16_t part1, part2, back; } Parts;
+static const Parts parts_table[] = {
+#include "tekken3_ttt_music_parts.inc"
+};
+enum { PS2_FADE = 1764, SHADOW_SPEED = 8 };   /* 40 ms; the second chip's steps per real one */
+int tekken3_round_music_level(int32_t *rounds);
+
+static const Parts *parts_of(int is_ps2, unsigned number) {
+    for (size_t i = 0; i < sizeof parts_table / sizeof *parts_table; i++)
+        if (parts_table[i].ps2 == is_ps2 && parts_table[i].number == number) return &parts_table[i];
+    return NULL;
+}
+static int64_t bar_at(const Parts *q, int bar) { return (int64_t)(q->x0 + bar * q->step + .5); }
+static int part_bar(const Parts *q, int level) { return level == 1 ? q->part1 : q->part2; }
 
 typedef struct { uint32_t n; uint16_t reg, value, mask, pad; } Write;
 typedef struct {
@@ -99,11 +129,26 @@ typedef struct {
     uint32_t ps2_pos;         /* next sample from the piece's start */
     int32_t ps2_hist[2][2];   /* PS-ADPCM decoder, left and right */
     int16_t ps2_frame[2][28]; /* the frame ps2_pos is in */
+    /* From here on, the round levels (F42). */
+    int32_t level;            /* the part playing: 0 the piece as it is, 1, 2 */
+    int32_t want;             /* the level asked for, not reached yet; -1: none */
+    int32_t last_rounds;      /* the round last seen, from the piece's first; -1: none yet */
+    int32_t splice_to;        /* the level the splice planned goes to; -1: none (the turn's own) */
+    int64_t splice_at;        /* where (chip sample, or PS2 sample) it lands; -1: none */
+    int64_t fade_end;         /* arcade: chip A's time it hands over to chip B at */
+    int32_t shadow_done;      /* 1, 2: snap_part[0], [1] taken; 4: no more to take */
+    int32_t ps2_fade_left;    /* PS2: samples of the fade still to mix, 0: none */
+    Chip shadow;              /* runs ahead from the piece's start */
+    Chip snap_part[2];        /* the chip at levels 1 and 2's first bar, less the fade */
+    uint32_t psb_pos;         /* PS2: the decoder faded in */
+    int32_t psb_hist[2][2];
+    int16_t psb_frame[2][28];
 } Player;
 #define PLAYER_MAGIC 0x314D5454u   /* "TTM1" */
 #define PLAYER_S5_SIZE ((uint32_t)offsetof(Player, ps2))
+#define PLAYER_PS2_SIZE ((uint32_t)offsetof(Player, level))
 _Static_assert(offsetof(Player, ps2) == 4064, "the S5 player's save state is 4 064 bytes");
-static Player pl = { .piece = -1, .ps2 = -1 };
+static Player pl = { .piece = -1, .ps2 = -1, .want = -1, .last_rounds = -1, .splice_to = -1, .splice_at = -1 };
 static int stage_seen = -1;       /* for the log */
 
 static int16_t MU[256], LIN[256];
@@ -132,9 +177,7 @@ static const char *music_dir(void) {
     else {
         const char *base = SDL_GetBasePath();
         snprintf(s_dir, sizeof s_dir, "%smods/ttt-music", base ? base : "");
-#if !defined(PSX_SDL3)
-        SDL_free((void *)base);
-#endif
+        tekken3_base_path_free(base);
     }
     return s_dir;
 }
@@ -225,9 +268,7 @@ static int ps2_load(void) {
     else {
         const char *base = SDL_GetBasePath();
         snprintf(ps2.path, sizeof ps2.path, "%smods/ttt-ps2-music/ps2-music.ttp", base ? base : "");
-#if !defined(PSX_SDL3)
-        SDL_free((void *)base);
-#endif
+        tekken3_base_path_free(base);
     }
     FILE *f = fopen(ps2.path, "rb");
     if (!f) return 0;
@@ -301,18 +342,67 @@ static void ps2_decode(const uint8_t *fr, int32_t h[2], int16_t out[28]) {
     }
 }
 
-/* The next 44 100 Hz sample of the PS2 piece; at its end, on from its loop
- * sector as the driver reads the disc again (the SPU2 voice decodes on). */
-static void ps2_sample(int16_t out[2]) {
-    const uint8_t *d = ps2.data;
-    uint32_t pos = pl.ps2_pos, k = pos % 28;
+/* The frame (left at fr, right at fr + 1024) of the piece's sample pos. */
+static const uint8_t *ps2_frame_at(uint32_t pos) {
+    return ps2.data + (size_t)(pos / SECTOR_SAMPLES) * SECTOR + (pos % SECTOR_SAMPLES) / 28 * 16;
+}
+
+/* One decoder's next sample (frame decoded at its first). */
+static void ps2_dec_sample(uint32_t pos, int32_t hist[2][2], int16_t frame[2][28], int16_t out[2]) {
+    uint32_t k = pos % 28;
     if (!k) {
-        const uint8_t *fr = d + (size_t)(pos / SECTOR_SAMPLES) * SECTOR + (pos % SECTOR_SAMPLES) / 28 * 16;
-        ps2_decode(fr, pl.ps2_hist[0], pl.ps2_frame[0]);
-        ps2_decode(fr + 1024, pl.ps2_hist[1], pl.ps2_frame[1]);
+        const uint8_t *fr = ps2_frame_at(pos);
+        ps2_decode(fr, hist[0], frame[0]);
+        ps2_decode(fr + 1024, hist[1], frame[1]);
     }
-    out[0] = pl.ps2_frame[0][k];
-    out[1] = pl.ps2_frame[1][k];
+    out[0] = frame[0][k];
+    out[1] = frame[1][k];
+}
+
+/* The second decoder from sample pos, its history from the 32 frames before (the filters'
+ * two samples settle well within them). */
+static void ps2_dec_prime(uint32_t pos) {
+    uint32_t f = pos / 28, f0 = f > 32 ? f - 32 : 0;
+    memset(pl.psb_hist, 0, sizeof pl.psb_hist);
+    for (uint32_t i = f0; i < f; i++) {
+        const uint8_t *fr = ps2_frame_at(i * 28);
+        ps2_decode(fr, pl.psb_hist[0], pl.psb_frame[0]);
+        ps2_decode(fr + 1024, pl.psb_hist[1], pl.psb_frame[1]);
+    }
+    if (pos % 28) {
+        const uint8_t *fr = ps2_frame_at(pos);
+        ps2_decode(fr, pl.psb_hist[0], pl.psb_frame[0]);
+        ps2_decode(fr + 1024, pl.psb_hist[1], pl.psb_frame[1]);
+    }
+    pl.psb_pos = pos;
+}
+
+static void level_reached(unsigned number, const Parts *q);
+
+/* The next 44 100 Hz sample of the PS2 piece; at its end, on from its loop
+ * sector as the driver reads the disc again (the SPU2 voice decodes on). A
+ * splice planned (a round level) fades the part's start in over PS2_FADE. */
+static void ps2_sample(int16_t out[2]) {
+    uint32_t pos = pl.ps2_pos;
+    const Parts *q = pl.splice_at >= 0 ? parts_of(1, ps2.p[pl.ps2].number) : NULL;
+    if (q && !pl.ps2_fade_left && (int64_t)pos + PS2_FADE == pl.splice_at) {
+        ps2_dec_prime((uint32_t)(bar_at(q, part_bar(q, pl.splice_to)) - PS2_FADE));
+        pl.ps2_fade_left = PS2_FADE;
+    }
+    ps2_dec_sample(pos, pl.ps2_hist, pl.ps2_frame, out);
+    if (pl.ps2_fade_left) {
+        int16_t b[2];
+        ps2_dec_sample(pl.psb_pos++, pl.psb_hist, pl.psb_frame, b);
+        int32_t i = PS2_FADE - pl.ps2_fade_left + 1;
+        for (int ch = 0; ch < 2; ch++) out[ch] = (int16_t)((out[ch] * (PS2_FADE - i) + b[ch] * i) / PS2_FADE);
+        if (!--pl.ps2_fade_left) {
+            pl.ps2_pos = pl.psb_pos;
+            memcpy(pl.ps2_hist, pl.psb_hist, sizeof pl.ps2_hist);
+            memcpy(pl.ps2_frame, pl.psb_frame, sizeof pl.ps2_frame);
+            level_reached(ps2.p[pl.ps2].number, parts_of(1, ps2.p[pl.ps2].number));
+            return;
+        }
+    }
     if (++pos == ps2.p[pl.ps2].sectors * SECTOR_SAMPLES) {
         pos = ps2.p[pl.ps2].loop * SECTOR_SAMPLES;
         fprintf(stderr, "TTT music: PS2 piece 0x%02X loops back to %.2f s\n", ps2.p[pl.ps2].number, pos / 44100.0);
@@ -418,15 +508,20 @@ static void produce(void) {
     const Piece *p = &lib.pieces[pl.piece];
     int16_t a[2], b[2];
     if (!pl.snapshot_ok && pl.a.t == p->loop - p->fade) { pl.snap = pl.a; pl.snapshot_ok = 1; }
-    if (!pl.fading && pl.snapshot_ok && pl.a.t == p->seam - p->fade) { pl.b = pl.snap; pl.fading = 1; }
+    /* a round level's splice (the second chip from the part's start, less the fade) */
+    if (!pl.fading && pl.splice_at >= 0 && (int64_t)pl.a.t + p->fade == pl.splice_at) {
+        pl.b = pl.snap_part[pl.splice_to - 1]; pl.fading = 1; pl.fade_end = pl.splice_at;
+    }
+    if (!pl.fading && pl.snapshot_ok && pl.a.t == p->seam - p->fade) { pl.b = pl.snap; pl.fading = 1; pl.fade_end = p->seam; }
     chip_step(&pl.a, p, a);
     if (pl.fading) {
-        int32_t i = (int32_t)(pl.a.t - 1 - (p->seam - p->fade)), n = (int32_t)p->fade;
+        int32_t i = (int32_t)(pl.a.t - 1 - (pl.fade_end - p->fade)), n = (int32_t)p->fade;
         chip_step(&pl.b, p, b);
         for (int ch = 0; ch < 2; ch++) a[ch] = (int16_t)((a[ch] * (n - i) + b[ch] * i) / n);
-        if (pl.a.t == p->seam) {
+        if ((int64_t)pl.a.t == pl.fade_end) {
             pl.a = pl.b; pl.fading = 0;
-            fprintf(stderr, "TTT music: piece 0x%02X loops back to %.2f s\n", p->number, p->loop / 88200.0);
+            if (pl.fade_end == pl.splice_at) level_reached(p->number, parts_of(0, p->number));
+            else fprintf(stderr, "TTT music: piece 0x%02X loops back to %.2f s\n", p->number, p->loop / 88200.0);
         }
     } else if (pl.a.t >= p->seam) {
         /* no turn kept (cannot happen with a stream started at 0): from the top */
@@ -436,6 +531,87 @@ static void produce(void) {
     pl.ring[pl.produced % RING] = a[0];
     pl.ring_r[pl.produced % RING] = a[1];
     pl.produced++;
+}
+
+/* A splice done: the part playing is the one it went to. */
+static void level_reached(unsigned number, const Parts *q) {
+    fprintf(stderr, "TTT music: %s 0x%02X spliced at bar %d to bar %d (level %d to %d)\n", pl.ps2 >= 0 ? "PS2 piece" : "piece",
+            number, q ? (int)((pl.splice_at - q->x0) / q->step + .5) : -1, q ? part_bar(q, pl.splice_to) : -1, pl.level,
+            pl.splice_to);
+    pl.level = pl.splice_to;
+    if (pl.want == pl.level) pl.want = -1;
+    pl.splice_to = -1;
+    pl.splice_at = -1;
+}
+
+/* The second chip, from the piece's start, SHADOW_SPEED times as fast as the piece plays,
+ * until it has the chip's state at levels 1 and 2's first bar less the fade. */
+static void shadow_run(const Piece *p, const Parts *q, int steps) {
+    if (pl.shadow_done & 4) return;
+    const int64_t t1 = bar_at(q, q->part1) - p->fade, t2 = bar_at(q, q->part2) - p->fade;
+    int16_t o[2];
+    for (; steps > 0; steps--) {
+        if ((int64_t)pl.shadow.t == t1) { pl.snap_part[0] = pl.shadow; pl.shadow_done |= 1; }
+        if ((int64_t)pl.shadow.t == t2) { pl.snap_part[1] = pl.shadow; pl.shadow_done |= 2; }
+        if ((pl.shadow_done & 3) == 3) { pl.shadow_done |= 4; return; }
+        chip_step(&pl.shadow, p, o);
+    }
+}
+
+/* Every mix call: the level the round asks for (tekken3_round_music.c), and the next splice:
+ * to the start of that level's part at the next bar, or a level past 0 back to its start
+ * from the turn's last bar line. */
+static void levels_update(int frames) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("TEKKEN3_TTT_ROUND_MUSIC"); on = e && !strcmp(e, "1"); }
+    if (!on) return;
+    const int is_ps2 = pl.ps2 >= 0;
+    const unsigned number = is_ps2 ? ps2.p[pl.ps2].number : lib.pieces[pl.piece].number;
+    const Parts *q = parts_of(is_ps2, number);
+    if (!q) return;
+    const Piece *p = is_ps2 ? NULL : &lib.pieces[pl.piece];
+    if (p) shadow_run(p, q, frames * 2 * SHADOW_SPEED);
+    int32_t rounds = 0;
+    int want = tekken3_round_music_level(&rounds);
+    if (want >= 0) {
+        if (want > 2) want = 2;
+        int again = 0;
+        if (rounds != pl.last_rounds) {
+            /* the board's counter back from 3 to 2: level 2's part starts over */
+            again = pl.last_rounds >= 0 && rounds == pl.last_rounds + 1 && rounds >= 4 && !(rounds & 1) && want == 2;
+            pl.last_rounds = rounds;
+        }
+        if (want > pl.level || again) {
+            if (pl.want != want || again)
+                fprintf(stderr, "TTT music: %s 0x%02X, round %d of the piece: level %d to %d at the next bar\n",
+                        is_ps2 ? "PS2 piece" : "piece", number, (int)rounds + 1, pl.level, want);
+            pl.want = want;
+        }
+    }
+    /* a splice back to the part playing, planned, gives way to the level asked for */
+    if (pl.want >= 0 && pl.splice_at >= 0 && pl.splice_to == pl.level && !(is_ps2 ? pl.ps2_fade_left : pl.fading)
+        && (is_ps2 || (pl.shadow_done & (pl.want == 1 ? 1 : 2))))
+        pl.splice_at = -1;
+    if (pl.splice_at >= 0) return;
+    const int64_t fade = is_ps2 ? PS2_FADE : (int64_t)p->fade;
+    const int64_t now = is_ps2 ? (int64_t)pl.ps2_pos : (int64_t)pl.a.t;
+    const int64_t last = is_ps2 ? (int64_t)ps2.p[pl.ps2].sectors * SECTOR_SAMPLES - fade : (int64_t)p->seam - fade;
+    if (!is_ps2 && pl.fading) return;
+    if (is_ps2 && pl.ps2_fade_left) return;
+    int to = -1;
+    int64_t at = -1;
+    if (pl.want >= 0 && (is_ps2 || (pl.shadow_done & (pl.want == 1 ? 1 : 2)))) {
+        int m = (int)ceil((double)(now + fade + 1 - q->x0) / q->step);
+        if (m > q->back) m = q->back;
+        at = bar_at(q, m);
+        to = pl.want;
+    } else if (pl.level > 0) {
+        at = bar_at(q, q->back);
+        to = pl.level;
+    }
+    if (to < 0 || at - fade <= now || at > last) return;
+    pl.splice_at = at;
+    pl.splice_to = to;
 }
 
 static float stream(int64_t s, int ch) {
@@ -486,9 +662,12 @@ static void start(int piece, int ps2_piece) {
     pl.piece = piece;
     pl.ps2 = ps2_piece;
     pl.waiting = 1;
+    pl.want = pl.last_rounds = pl.splice_to = -1;
+    pl.splice_at = -1;
     if (piece >= 0) {
         pl.d = lib.out_start;
         chip_reset(&pl.a, &lib.pieces[piece]);
+        chip_reset(&pl.shadow, &lib.pieces[piece]);
     }
 }
 
@@ -593,6 +772,7 @@ int tekken3_ttt_music_mix(int16_t *out, int frames, int audible, const int16_t m
     int cd_on = spu_read(0x1f801daa) & 1, boost = gain_percent();
     /* A PS2 piece at its driver's volume (0x3FFF = full): about T3's XA level. */
     int32_t scale = pl.ps2 >= 0 ? (int32_t)ps2.p[pl.ps2].volume : boost, unit = pl.ps2 >= 0 ? 0x3fff : 100;
+    levels_update(frames);
     for (int f = 0; f < frames; f++) {
         int16_t s[2];
         if (pl.ps2 >= 0) ps2_sample(s);
@@ -626,9 +806,16 @@ static int state_read(const uint8_t *p, uint32_t len) {
     Player in;
     memset(&in, 0, sizeof in);
     in.ps2 = -1;
-    if (len != sizeof in && len != PLAYER_S5_SIZE) return 0;
+    if (len != sizeof in && len != PLAYER_S5_SIZE && len != PLAYER_PS2_SIZE) return 0;
     memcpy(&in, p, len);
     if (in.magic != PLAYER_MAGIC || in.size != len) return 0;
+    if (len != sizeof in) {
+        /* a state from before the round levels: level 0, the second chip from the start */
+        in.want = in.last_rounds = in.splice_to = -1;
+        in.splice_at = -1;
+        if (in.fading && in.piece >= 0 && in.piece < lib.count) in.fade_end = lib.pieces[in.piece].seam;
+        if (in.piece >= 0 && load() && in.piece < lib.count) chip_reset(&in.shadow, &lib.pieces[in.piece]);
+    }
     in.size = sizeof in;
     if (in.ps2 >= 0) {
         if (in.piece >= 0 || !ps2_load() || in.ps2 >= ps2.count || in.ps2_pos >= ps2.p[in.ps2].sectors * SECTOR_SAMPLES

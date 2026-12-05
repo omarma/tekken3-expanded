@@ -22,7 +22,7 @@ the game builds at boot and at the select screen:
 
 Everything else the import reads is static in the program: model, motion,
 moves and costumes come out byte-identical from these and from the 57 MAME
-captures (TIPS.md § 61).
+captures.
 
 Also from the ROM: the strong-hit effect as player 1's fight VRAM holds it
 (effect_vram) and the loading portrait (portrait).

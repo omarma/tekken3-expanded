@@ -4,7 +4,7 @@
 The PS1 game picks its CPU's behaviour from a table in SLUS_004.02 at
 0x800231AC: 3 difficulties x 10 stages of 110-byte blocks (reaction delays,
 action probabilities out of 4096...), read by 0x80061488. The arcade boards
-keep the same blocks in RAM, from the user's own ROMs:
+keep the same blocks in RAM, from the player's own ROMs:
 
   Tekken 3 (tekken3, TET2/VER.E1)  0x801FFE04: 2 modes x 5 levels x 10 stages x 120 bytes
   Tekken Tag (tektagt, TEG2/VER.C1) 0x8019602C: 2 modes x 9 levels x 8 stages x 128 bytes
@@ -78,7 +78,7 @@ def choose(prompt, pattern):
         p = tkinter.filedialog.askopenfilename(title=prompt, filetypes=[(pattern, pattern)])
     except Exception:
         p = input(f'{prompt} : ').strip()
-    if not p: raise SystemExit('annule')
+    if not p: raise SystemExit('cancelled')
     return Path(p)
 
 
@@ -88,30 +88,30 @@ def program(game, zip_path):
     regions = [r for r in json.loads(probe.MANIFEST.read_text())['sets'][name]['regions']
                if r['name'] == 'maincpu:rom']
     try: main = probe.reconstruct(zip_path, dict(regions=regions))[0]['maincpu:rom']
-    except probe.ProbeError as e: raise SystemExit(f'{zip_path.name} : {e}')
+    except probe.ProbeError as e: raise SystemExit(f'{zip_path.name}: {e}')
     if game == 'tektagt': return E.unpack_game(main)
     # Boot stub at ROM+0x20270: zero fills at 0x20210, copies at 0x20220,
     # then LZ unpacks at 0x20238 (source, destination), one entry.
     src, dst = struct.unpack_from('<2I', main, 0x20238)
-    if dst != 0x80010000: raise SystemExit(f'{zip_path.name} : chargeur inattendu')
+    if dst != 0x80010000: raise SystemExit(f'{zip_path.name}: unexpected loader')
     return E.lz(main, src - 0x1FC00000)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--tekken3', type=Path, help='tekken3.zip (Tekken 3 arcade, non fusionne)')
+    ap.add_argument('--tekken3', type=Path, help='tekken3.zip (Tekken 3 arcade, non-merged)')
     ap.add_argument('--tektagt', type=Path, help='tektagt.zip (Tekken Tag Tournament arcade)')
     args = ap.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     exe = (ROOT / 'disc/SLUS_004.02').read_bytes()
     if hashlib.sha256(exe).hexdigest() != NATIVE_EXE_SHA:
-        raise SystemExit('disc/SLUS_004.02 n est pas l executable Tekken 3 USA attendu')
+        raise SystemExit('disc/SLUS_004.02 is not the expected Tekken 3 USA executable')
     known = json.loads(SOURCE.read_text()) if SOURCE.exists() else {}
     ttt1 = ROOT / 'workspace/ttt1-import/source.json'
     ttt1 = json.loads(ttt1.read_text()) if ttt1.exists() else {}
     zips = {}
-    for game, arg, label in (('tekken3', args.tekken3, 'Ton tekken3.zip (Tekken 3 arcade)'),
-                             ('tektagt', args.tektagt, 'Ton tektagt.zip (Tekken Tag arcade)')):
+    for game, arg, label in (('tekken3', args.tekken3, 'Your tekken3.zip (Tekken 3 arcade)'),
+                             ('tektagt', args.tektagt, 'Your tektagt.zip (Tekken Tag arcade)')):
         z = arg or (Path(known[game]) if known.get(game) else None)
         if game == 'tektagt' and not z and ttt1.get('ttt1'): z = Path(ttt1['ttt1'])
         if not z or not z.is_file(): z = choose(label, '*.zip')
@@ -123,7 +123,7 @@ def main():
     arcade = {}
     for game, t in ARCADE.items():
         size = t['modes'] * t['levels'] * t['stages'] * t['block']
-        print(f'{game} : table IA lue dans la ROM...', flush=True)
+        print(f'{game}: reading the AI table from the ROM...', flush=True)
         raw = program(game, zips[game])[t['addr'] - 0x80010000:][:size]
         for m in range(t['modes']):
             for d in range(t['levels']):
@@ -134,11 +134,11 @@ def main():
     # one where the two are known to agree.
     for s in range(STAGES):
         if arcade['tekken3', 0, 1, s] != ps1[1, s] or arcade['tekken3', 0, 4, s] != ps1[2, s]:
-            raise SystemExit(f'table arcade T3 inattendue au stage {s + 1} : ROM ou version differente')
+            raise SystemExit(f'unexpected T3 arcade table at stage {s + 1}: different ROM or version')
     for key, (m, d, s) in {'tektagt': (0, 0, 0)}.items():
         h = struct.unpack_from('<4B', arcade[key, m, d, s])
         if not all(1 <= x <= 10 for x in h):
-            raise SystemExit('table arcade TTT inattendue : ROM ou version differente')
+            raise SystemExit('unexpected TTT arcade table: different ROM or version')
 
     out = bytearray(b'T3DF' + struct.pack('<III', 1, len(LEVELS), PS1_BLOCK))
     report = []
@@ -155,7 +155,7 @@ def main():
                            reaction_first=react[0], reaction_last=react[-1]))
     (WORK / 'levels.bin').write_bytes(bytes(out))
     (WORK / 'report.json').write_text(json.dumps(report, indent=1) + '\n')
-    print(f'{len(LEVELS)} niveaux -> {(WORK / "levels.bin").relative_to(ROOT)}')
+    print(f'{len(LEVELS)} levels -> {(WORK / "levels.bin").relative_to(ROOT)}')
     for r in report: print(f'  {r["key"]:14} {r["label"]}')
 
 

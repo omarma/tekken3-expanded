@@ -4,11 +4,12 @@
 #include "tekken3_main_menu.h"
 #include "cpu_state.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "tekken3_game_options.h"
 #include "tekken3_bgm_select.h"
+#include "tekken3_select_name.h"
+#include "tekken3_arcade_hud.h"
 
-#define SCREEN 0x800ae204u
-#define PHASE 0x800ae224u
 #define SELECTION 0x80097f40u
 #define STOCK_STATE 0x800ebfb8u
 #define MENU_ENTRY 0x800db5b4u
@@ -88,22 +89,25 @@ static void finish_pending(void) {
 }
 
 static int menu_drawing_choice(void) {
-    unsigned phase = psx_mod_read_half(PHASE);
-    return psx_mod_read_half(SCREEN) == 4 && (phase == 2 || phase == 3);
+    unsigned phase = tekken3_phase();
+    return psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_MENU && (phase == 2 || phase == 3);
 }
 
 static void note_choice(void) {
-    if (psx_mod_read_half(SCREEN) == 4 && psx_mod_read_half(PHASE) == 2)
+    if (psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_MENU && tekken3_phase() == 2)
         turbo_hold = CHOICE_SOUND_FRAMES;
 }
 
 int tekken3_main_menu_hold_turbo(void) { return turbo_hold > 0; }
+/* A sound that must play to its end before a load may speed up: frames of it. */
+void tekken3_main_menu_hold_sound(int frames) { if (turbo_hold < frames) turbo_hold = frames; }
 
 /* 0x800753BC(p, code, flags) plays every sound of the game. */
 void __wrap_func_800753BC(CPUState *cpu) {
     if (cpu->gpr[5] == EXIT_SOUND && turbo_hold < EXIT_SOUND_FRAMES)
         turbo_hold = EXIT_SOUND_FRAMES;
     tekken3_game_options_cursor(cpu);     /* GAME OPTION's rows past the screen */
+    tekken3_select_name_pick(cpu);        /* the cabinet selector's pick: the name (GH#79) */
     __real_func_800753BC(cpu);
 }
 
@@ -111,6 +115,7 @@ void tekken3_main_menu_vblank(void) {
     if (turbo_hold > 0) --turbo_hold;
     tekken3_bgm_select_tick();            /* BGM SELECT's row before the rows are copied */
     tekken3_game_options_tick();
+    tekken3_arcade_hud_tick();            /* the fight HUD with the board's art (F41 trial) */
     if (psx_mod_game_started()) note_choice();
     if (pending >= 0 && psx_mod_game_started() && !menu_drawing_choice())
         finish_pending();
@@ -118,12 +123,12 @@ void tekken3_main_menu_vblank(void) {
 
 int tekken3_main_menu_enter(void) {
     if (quit_requested) return 1;
-    if (!psx_mod_game_started() || psx_mod_read_half(SCREEN) != 4)
+    if (!psx_mod_game_started() || psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_MENU)
         return 0;
     note_choice();
     if (!prepare()) return 0;
     if (pending >= 0 && !menu_drawing_choice()) finish_pending();
-    unsigned phase = psx_mod_read_half(PHASE);
+    unsigned phase = tekken3_phase();
     unsigned count = psx_mod_read_word(state + 4);
     if (count < 1 || count > 11) return 0;
     int index = quit_index(count);

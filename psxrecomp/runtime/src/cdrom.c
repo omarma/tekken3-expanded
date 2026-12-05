@@ -1247,6 +1247,79 @@ static void xa_zero_scan(const int16_t *stereo, int frames, int lba,
     }
 }
 
+/* XA splice (cdrom.h): a jump of the read head inside an XA stream with no
+ * seek and no gap. The audio sector of the stream at or after at_lba (less
+ * than one interleave of 8 sectors after it) plays its first at_frame frames;
+ * the sector `delta` later on the disc plays from its frame to_frame, the old
+ * one going on under it for XA_SPLICE_TAIL frames, fading out; the head then
+ * reads on after the new sector. The new sector is decoded after the
+ * stream's sector before it (not heard), for the decoder's history. */
+#define XA_SPLICE_TAIL 1512          /* 40 ms at 37800 Hz */
+static struct { int on, at_lba, at_frame, delta, to_frame; } s_xa_splice;
+static int s_xa_splice_jump = -1;    /* LBA the head goes on after, set by the splice */
+static unsigned s_xa_splice_count;
+
+void cdrom_xa_splice_set(int at_lba, int at_frame, int delta, int to_frame) {
+    s_xa_splice.at_lba = at_lba;
+    s_xa_splice.at_frame = at_frame;
+    s_xa_splice.delta = delta;
+    s_xa_splice.to_frame = to_frame;
+    s_xa_splice.on = 1;
+}
+
+void cdrom_xa_splice_clear(void) { s_xa_splice.on = 0; }
+
+int cdrom_xa_splice_armed(void) { return s_xa_splice.on; }
+
+unsigned cdrom_xa_splice_count(void) { return s_xa_splice_count; }
+
+int cdrom_xa_read_lba(void) {
+    if (!reading || !(mode_reg & 0x40u)) return -1;
+    return msf_to_lba(read_min, read_sec, read_sect);
+}
+
+static int xa_decode_raw(const uint8_t *raw, int stereo, int16_t *out) {
+    return stereo ? xa_decode_sector_4bit_stereo(raw + XA_DATA_OFFSET, out)
+                  : xa_decode_sector_4bit_mono(raw + XA_DATA_OFFSET, out);
+}
+
+/* native: the frames of the sector at the splice, decoded; replaced by the
+ * spliced frames (at most two sectors' worth). Returns their count. */
+static int xa_splice_apply(int lba, int stereo, int16_t *native, int frames) {
+    static uint8_t raw[RAW_SECTOR_SIZE];
+    static int16_t tail[XA_NATIVE_FRAMES * 2], next[XA_NATIVE_FRAMES * 2];
+    const int target = lba + s_xa_splice.delta;
+    int tail_frames = 0, next_frames;
+    s_xa_splice.on = 0;
+    if (!iso_handle) return frames;
+    /* the old stream's next sector, for the tail */
+    if (iso_read_raw_sector(iso_handle, (uint32_t)(lba + 8), raw, RAW_SECTOR_SIZE))
+        tail_frames = xa_decode_raw(raw, stereo, tail);
+    /* the new sector, after the one before it for the decoder's history */
+    if (iso_read_raw_sector(iso_handle, (uint32_t)(target - 8), raw, RAW_SECTOR_SIZE))
+        xa_decode_raw(raw, stereo, next);
+    if (!iso_read_raw_sector(iso_handle, (uint32_t)target, raw, RAW_SECTOR_SIZE)) return frames;
+    next_frames = xa_decode_raw(raw, stereo, next);
+    int a = s_xa_splice.at_frame, b = s_xa_splice.to_frame;
+    if (a < 0) a = 0;
+    if (a > frames) a = frames;
+    if (b < 0) b = 0;
+    if (b > next_frames) b = next_frames;
+    for (int i = 0; i < XA_SPLICE_TAIL && b + i < next_frames; i++) {
+        int j = a + i;      /* the old stream under it: this sector, then the next */
+        const int16_t *o = j < frames ? &native[j * 2]
+                         : (j - frames < tail_frames ? &tail[(j - frames) * 2] : NULL);
+        if (!o) break;
+        int32_t g = XA_SPLICE_TAIL - i;
+        next[(b + i) * 2] = clamp16_cd(next[(b + i) * 2] + (o[0] * g) / XA_SPLICE_TAIL);
+        next[(b + i) * 2 + 1] = clamp16_cd(next[(b + i) * 2 + 1] + (o[1] * g) / XA_SPLICE_TAIL);
+    }
+    memmove(&native[a * 2], &next[b * 2], (size_t)(next_frames - b) * 2 * sizeof(int16_t));
+    s_xa_splice_jump = target;
+    s_xa_splice_count++;
+    return a + next_frames - b;
+}
+
 static int maybe_deliver_xa_audio(const uint8_t* raw_data, int lba,
                                   const CDROMSectorDelivery *delivery) {
     if (!(mode_reg & 0x40u) || !raw_data || !delivery || cd_muted) return 0;
@@ -1282,14 +1355,21 @@ static int maybe_deliver_xa_audio(const uint8_t* raw_data, int lba,
         xa_stream_active = 1;
     }
 
-    int16_t native[XA_NATIVE_FRAMES * 2];
-    int16_t pcm_44100[XA_MAX_44100_FRAMES * 2];
-    int native_frames = stereo
-        ? xa_decode_sector_4bit_stereo(raw_data + XA_DATA_OFFSET, native)
-        : xa_decode_sector_4bit_mono(raw_data + XA_DATA_OFFSET, native);
+    /* static: room for a splice (two sectors' worth) off the stack */
+    static int16_t native[XA_NATIVE_FRAMES * 2 * 2];
+    static int16_t pcm_44100[XA_MAX_44100_FRAMES * 2 * 2];
+    int native_frames = xa_decode_raw(raw_data, stereo, native);
+    if (s_xa_splice.on) {
+        if (lba >= s_xa_splice.at_lba && lba < s_xa_splice.at_lba + 8)
+            native_frames = xa_splice_apply(lba, stereo, native, native_frames);
+        else if (lba >= s_xa_splice.at_lba + 8) {
+            s_xa_splice.on = 0;    /* armed too late: the head is past it */
+            fprintf(stderr, "cdrom: XA splice at %d missed (sector %d)\n", s_xa_splice.at_lba, lba);
+        }
+    }
     xa_zero_scan(native, native_frames, lba, 0);
     int out_frames = xa_resample_to_44100(native, native_frames, sample_rate,
-                                          pcm_44100, XA_MAX_44100_FRAMES);
+                                          pcm_44100, XA_MAX_44100_FRAMES * 2);
     /* Volume is applied after resampling, per PS1 hardware tests (Beetle
      * cdc.cpp GetCDAudio comment). */
     cd_apply_decode_volume(pcm_44100, out_frames);
@@ -1325,6 +1405,11 @@ static int read_sector_at(int min, int sec, int sect) {
     delivery = classify_raw_sector(raw_data, have_raw);
     delivery.xa_audio_delivered =
         (uint8_t)maybe_deliver_xa_audio(raw_data, lba, &delivery);
+    if (s_xa_splice_jump >= 0) {
+        /* the head goes on after the spliced sector (the caller advances it) */
+        lba_to_msf(s_xa_splice_jump, 150, &read_min, &read_sec, &read_sect);
+        s_xa_splice_jump = -1;
+    }
     delivery.data_delivered = 1;
     if (delivery.xa_audio_delivered ||
         ((mode_reg & 0x08u) && xa_is_audio_realtime(&delivery))) {

@@ -1,11 +1,11 @@
 {
- "about": "Kazuya's Tekken Tag Tournament (PS2) ending (scene 28): Kazuya stands over Jin, Jin's Devil side wakes (891) and lightning runs over his body (cmd 10, 910-1002). Converted by tools/ps2/ttt_to_cine.py (docs/CINE-CONVERT.md) from the capture, in place of the old hand-made way (TTT Cinematics' ENDINGS).",
+ "about": "Kazuya's Tekken Tag Tournament (PS2) ending (scene 28): Kazuya stands over Jin, Jin's Devil side wakes (891) and lightning runs over his body (cmd 10, 910-1002). Converted by tools/ps2/ttt_to_cine.py from the capture, in place of the old hand-made way (TTT Cinematics' ENDINGS).",
  "scene": "kazuya",
  "arena": 6,
  "dark": 0,
  "trigger": "arcade-end p1=kazuya",
  "ttt_stage": {"stage": 6,
-               "why": "the PS2 script's stage 6 (scene table 0x51B388), TTT arcade's stage 6: Ogre's temple, lit (the user, 2026-10-21: not True Ogre's dark one); every TTT cinematic on its TTT stage; without TTT Stages, the T3 arena 6 above, lit"},
+               "why": "the PS2 script's stage 6 (scene table 0x51B388), TTT arcade's stage 6: Ogre's temple, lit (2026-10-21: not True Ogre's dark one); every TTT cinematic on its TTT stage; without TTT Stages, the T3 arena 6 above, lit"},
  "actors": [
   {"cast": "kazuya", "costume": 0, "skeleton": "kazuya",
    "retarget": ["--basis", "canonical", "--twists", "--collars", "--upper-arms", "--world"],

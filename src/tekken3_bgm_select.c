@@ -1,7 +1,7 @@
 /* GAME OPTION's BGM SELECT with a fourth value, RANDOM (F11, GH#116, GH#96).
  *
- * The game's row (0x800B908C + 7 * 20 in the options overlay, TIPS.md
- * section 109) shows REMIXED (0, the console version), ARCADE (1) and SILENT
+ * The game's row (0x800B908C + 7 * 20 in the options overlay) shows
+ * REMIXED (0, the console version), ARCADE (1) and SILENT
  * (2) of the byte music_option, 0x80097F05, which the memory card keeps.
  * music_play (0x8006AE14) reads it at each call: column 0 or 1 of the
  * fight's piece in 0x80024FD0; 2 and over, no music in game states 8..17
@@ -22,8 +22,8 @@
  * The draw: from 0x8004F3B0, which picks each fight's arena and music (TTT1
  * Characters' wrapper, src/tekken3_ttt1_roster.c), one draw per fight
  * between REMIXED and ARCADE with the host's generator, as the CPU draws its
- * moveset. A Continue (a human side handed to the CPU in the fight, TIPS.md
- * section 74) fights the same fight again and keeps it. The draw lives in
+ * moveset. A Continue (a human side handed to the CPU in the fight)
+ * fights the same fight again and keeps it. The draw lives in
  * mod memory, which save states keep: a state loaded plays the version it
  * was saved with. Without that wrapper the draw is made at the fight's
  * first music. While music_play runs in a fight (state 8: the selector,
@@ -36,17 +36,19 @@
 #include "cpu_state.h"
 #include "memcard.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "tekken3_moveset_draw.h"
+#include "tekken3_round_music.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-enum { SCREEN = 0x800ae204, OPTIONS = 5, FIGHT = 8, SELECTOR = 9, LOADING = 11,
-       MUSIC_OPTION = 0x80097f05, ROWS = 0x800b908c, GAME_ROWS = 9, ROW_SIZE = 20,
-       FIRST_VALUE = 0x80097f06, LAST_VALUE = 0x80097f04,
-       HUMAN = 0x800ae1f8, ENTRIES = 0x80024fd0, MUSIC_PLAY = 0x8006ae14 };
+enum { MUSIC_OPTION = 0x80097f05u, ROWS = 0x800b908cu,
+       FIRST_VALUE = 0x80097f06u, LAST_VALUE = 0x80097f04u,
+       ENTRIES = 0x80024fd0u, MUSIC_PLAY = 0x8006ae14u };
+enum { GAME_ROWS = 9, ROW_SIZE = 20 };
 enum { REMIXED = TEKKEN3_BGM_REMIXED, ARCADE = TEKKEN3_BGM_ARCADE, SILENT = TEKKEN3_BGM_SILENT, RANDOM, VALUES };
 static const char *const labels[VALUES] = { "REMIXED", "ARCADE", "SILENT", "RANDOM" };
 
@@ -95,7 +97,7 @@ static unsigned card_value(void) {
 }
 /* The fight itself: the game's states 8..17 also hold the selector, the
  * Continue and the results, whose music keeps the card's version. */
-static int in_fight(void) { return psx_mod_read_half(SCREEN) == FIGHT; }
+static int in_fight(void) { return psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_FIGHT; }
 
 /* ---- The row ---- */
 
@@ -109,7 +111,7 @@ static int name_is(uint32_t a, const char *s) {
  * last rows the difficulty and the speaker (as tekken3_game_options.c), the
  * row's value the game's byte or ours. */
 static uint32_t bgm_row(void) {
-    if (psx_mod_read_half(SCREEN) != OPTIONS || psx_mod_read_word(ROWS) != FIRST_VALUE ||
+    if (psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_OPTIONS || psx_mod_read_word(ROWS) != FIRST_VALUE ||
         psx_mod_read_word(ROWS + (GAME_ROWS - 1) * ROW_SIZE) != LAST_VALUE)
         return 0;
     for (unsigned i = 0; i < GAME_ROWS; i++) {
@@ -187,8 +189,10 @@ int tekken3_bgm_select_version(void) {
  * elsewhere (the selector, the results). */
 static int started_version(void) { return in_fight() ? tekken3_bgm_select_version() : psx_mod_read_byte(MUSIC_OPTION); }
 
+/* The fight's music follows its rounds (src/tekken3_round_music.c, F42). */
 void tekken3_bgm_select_tick(void) {
     if (!psx_mod_game_started()) return;
+    tekken3_round_music_tick();
     /* Allocated at the first frame of the game, always in the same order
      * with the other mods' first allocations: save states find it again. */
     if (!mem) {
@@ -201,13 +205,14 @@ void tekken3_bgm_select_tick(void) {
      * src/tekken3_stage_source.c). Any screen but the fight, the loading
      * screen, the selector or screen 1 ends the match. */
     static uint16_t was_human[2];
-    unsigned screen = psx_mod_read_half(SCREEN);
-    if (screen != FIGHT && screen != LOADING && screen != SELECTOR && screen != 1) {
+    unsigned screen = psx_mod_read_half(TEKKEN3_SCREEN);
+    if (screen != TEKKEN3_SCREEN_FIGHT && screen != TEKKEN3_SCREEN_LOADING && screen != TEKKEN3_SCREEN_SELECTOR &&
+        screen != 1) {
         continuing = 0; was_human[0] = was_human[1] = 0;
     }
-    if (screen == FIGHT)
+    if (screen == TEKKEN3_SCREEN_FIGHT)
         for (unsigned p = 0; p < 2; p++) {
-            uint16_t human = psx_mod_read_half(HUMAN + p * 2);
+            uint16_t human = psx_mod_read_half(TEKKEN3_HUMAN + p * 2);
             if (was_human[p] && !human) continuing = 1;
             was_human[p] = human;
         }
@@ -216,7 +221,9 @@ void tekken3_bgm_select_tick(void) {
 /* music_play(n, loop): with RANDOM, in a fight, the fight's version in
  * 0x80097F05 while it reads it. */
 extern void __real_func_8006AE14(CPUState *cpu);
+/* The round a piece was started at (src/tekken3_round_music.c, F42). */
 void __wrap_func_8006AE14(CPUState *cpu) {
+    tekken3_round_music_call(cpu);
     unsigned own = psx_mod_read_byte(MUSIC_OPTION);
     read_setting();
     if (random_on && mem && in_fight() && !psx_mod_read_byte(mem + 1)) draw(" (at its music)");

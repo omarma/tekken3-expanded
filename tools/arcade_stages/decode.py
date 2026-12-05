@@ -5,7 +5,7 @@
 
 Library of the E2 tools (validate.py, render.py, pack.py) and a summary of
 every stage. Reads tekken3.zip through recon.Arcade; nothing extracted is
-written in git. Routines read in the arcade program (TIPS section 91):
+written in git. Routines read in the arcade program:
 
 Geometry (file 0 of the stage archive, loaded at 0x802A1154 by 0x801D711C):
 - u32 0x41, u32 tile size t (a tile is 10 t world units wide), u32 row count
@@ -219,7 +219,9 @@ class Arcade(recon.Arcade):
 
 def default_zip() -> Path:
     src = ROOT / 'workspace/difficulty/source.json'
-    return Path(json.loads(src.read_text())['tekken3']) if src.exists() else Path('C:/TekkenProject/discs/tekken3.zip')
+    if not src.exists():
+        raise SystemExit('no tekken3.zip: name it (--tekken3), or run the setup once with it')
+    return Path(json.loads(src.read_text())['tekken3'])
 
 
 LZ_STAGE = 7

@@ -70,12 +70,12 @@ def default_zip() -> Path:
         p = json.loads(src.read_text(encoding='utf-8')).get('ttt1')
         if p:
             return Path(p)
-    return Path('C:/TekkenProject/discs/tektagt.zip')
+    raise SystemExit('no tektagt.zip: name it on the command line, or run the TTT1 import once with it')
 
 
 class Ttt:
     """TTT's program and archive files (LZ-unpacked where the game unpacks
-    them), from the user's tektagt.zip. cache=True (development) keeps them
+    them), from the player's tektagt.zip. cache=True (development) keeps them
     in workspace/ttt-stages/cache/ttt.pkl (never committed); cache=False (the
     setup) reads the zip as it is."""
     game = 'ttt'
@@ -1316,7 +1316,7 @@ def stage11_light_cluts(v, src):
 # live, hidden: flag 0x40 clear, +0x3DD 0, a Xiaoyu team fighting).
 #
 # Drawing (0x80155D34 / 0x80154B34, measured on S2's stage 2 dumps: 236
-# particles drawn, 236 packets = particle_ttt): the centre is the camera
+# particles drawn, 236 packets): the centre is the camera
 # rotation (RotMatrix of the camera's angles, row 1 x 10 >> 4 in low
 # resolution) of the position minus the camera's (s16), of the previous
 # frame's camera (the effects are drawn before the camera moves); the quad's
@@ -1394,22 +1394,6 @@ class TttParticles:
             p[1] += p[4]
             p[2] += p[5]
         self.live = [p for p in self.live if p[1] <= 0]
-
-
-def particle_ttt(cam_rot, rel, quad, ofx, ofy, h, hires=False):
-    """0x80155D34's FT4 of one particle in TTT: cam_rot = RotMatrix of the
-    camera's angles (rows as RotMatrix gives them), rel = position minus the
-    camera's (s16 each). Returns ([(x, y)] x 4, SZ of the 4 corners)."""
-    import numpy as np
-    import gte
-    import anim
-    s16 = anim.s16
-    r = [list(row) for row in cam_rot]
-    r[1] = [s16((v * 10 << int(hires)) >> 4) for v in r[1]]
-    t = anim.apply_matrix(r, [s16(v) for v in rel])
-    ident = np.array([[0x1000, 0, 0], [0, s16((0x1000 * 10 << int(hires)) >> 4), 0], [0, 0, 0x1000]], np.int64)
-    sx, sy, sz = gte.rtps(gte.Camera(ident, np.array(t, np.int64), ofx, ofy, h), np.array(quad))
-    return [(int(sx[k]), int(sy[k])) for k in range(4)], [int(v) for v in sz]
 
 
 def row_norms(rot):

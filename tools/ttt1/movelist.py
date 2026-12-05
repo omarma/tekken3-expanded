@@ -1,39 +1,39 @@
 #!/usr/bin/env python3
-"""Liste des coups (COMMAND LIST de Practice) des invites TTT1.
+"""Move list (Practice COMMAND LIST) of the TTT1 guests.
 
-TTT1 arcade n'a pas de liste des coups : on la reprend du wiki Tekken
-(Fandom, pages « <Nom>/Tekken Tag Tournament Movelist ») et on l'ecrit au
-format de la liste de Tekken 3, que le runtime pose dans le tampon du joueur.
+Arcade TTT1 has no move list: it is taken from the Tekken wiki (Fandom,
+pages "<Name>/Tekken Tag Tournament Movelist") and written in the format of
+the Tekken 3 list, which the runtime puts in the player's buffer.
 
-  python3 tools/ttt1/movelist.py [--fetch] [<cle> ...]
+  python3 tools/ttt1/movelist.py [--fetch] [<key> ...]
 
-Le texte wiki des pages est dans le depot, tools/data/wiki/<cle>.wiki (voir
-son README : source et licence). --fetch le telecharge de nouveau (API
-MediaWiki, par curl), pour le mettre a jour ; le setup ne s'en sert pas. Sortie :
-workspace/ttt1-import/<cle>/guest/<Nom>-TTT1-movelist.bin, puis
-tools/ttt1_stage_roster.py la recopie avec l'invite.
+The wiki text of the pages is in the repository, tools/data/wiki/<key>.wiki
+(see its README: source and licence). --fetch downloads it again (MediaWiki
+API, through curl) to update it; the setup does not use it. Output:
+workspace/ttt1-import/<key>/guest/<Name>-TTT1-movelist.bin, then
+tools/ttt1_stage_roster.py copies it with the guest.
 
-Format T3 (tampon de 0x1A0 octets par joueur, J1 en 0x800A3628) : un octet
-= nombre d'entrees, puis pour chaque entree « nom\\0 commande\\0 ». Le nom
-est en ASCII (au-dela de ~29 caracteres il passe sur deux lignes). Dans la
-commande : 0x80..0x87 directions bas-arriere, bas, bas-avant, arriere, avant,
-haut-arriere, haut, haut-avant ; +8 = direction maintenue ; 0x90 = neutre ;
-0x91 + masque = boutons (1 = bit 0, 2 = bit 1, 3 = bit 2, 4 = bit 3) ; du
-texte ASCII s'affiche tel quel avant les icones.
+T3 format (buffer of 0x1A0 bytes per player, P1 at 0x800A3628): one byte
+= number of entries, then for each entry "name\\0 command\\0". The name
+is ASCII (beyond ~29 characters it wraps onto two lines). In the command:
+0x80..0x87 directions down-back, down, down-forward, back, forward, up-back,
+up, up-forward; +8 = held direction; 0x90 = neutral; 0x91 + mask = buttons
+(1 = bit 0, 2 = bit 1, 3 = bit 2, 4 = bit 3); ASCII text is shown as is
+before the icons.
 """
 import json, re, subprocess, sys, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'workspace/ttt1-import'
-SRC = ROOT / 'tools/data/wiki'                 # texte des pages du wiki, dans le depot
-BUFFER = 0x1A0                       # octets par joueur, compte compris
-NAME_MAX = 29                        # une ligne
-ICONS_MAX = 9                        # largeur d'une ligne de commande
+SRC = ROOT / 'tools/data/wiki'                 # text of the wiki pages, in the repository
+BUFFER = 0x1A0                       # bytes per player, count included
+NAME_MAX = 29                        # one line
+ICONS_MAX = 9                        # width of a command line
 TEXT_MAX = 14
 
-# Page du wiki par invite. Dans TTT1, Angel a les coups de Devil et Alex ceux
-# de Roger ; Tetsujin copie un personnage au hasard et n'a pas de liste.
+# Wiki page per guest. In TTT1, Angel has Devil's moves and Alex Roger's;
+# Tetsujin copies a random character and has no list.
 PAGES = {'kazuya': 'Kazuya Mishima', 'kunimitsu': 'Kunimitsu', 'michelle': 'Michelle Chang',
          'baek': 'Baek Doo San', 'armorking': 'Armor King', 'bruce': 'Bruce Irvin',
          'jack2': 'Jack-2', 'lee': 'Lee Chaolan', 'ganryu': 'Ganryu', 'pjack': 'Prototype Jack',
@@ -68,10 +68,10 @@ def fetch(key):
 
 
 def rows(text):
-    """(section, nom, commande) des tableaux wiki, dans l'ordre de la page."""
+    """(section, name, command) of the wiki tables, in page order."""
     section = ''
     for block in re.split(r'^\|-\s*$', text, flags=re.M):
-        # Les lignes d'un bloc precedent le titre de section qui le termine.
+        # A block's rows come before the section title that ends it.
         cells = [c.strip() for c in re.findall(r'^[!|](?![}\-+])(?!\s*style)(.*)$', block, re.M)]
         name = re.sub(r'\[\[(?:[^|\]]*\|)?([^\]]*)\]\]', r'\1', cells[0]).strip() if cells else ''
         if len(cells) >= 2 and name and cells[1]: yield section, name, cells[1]
@@ -87,7 +87,7 @@ def buttons(spec):
 
 
 def command(raw):
-    """Octets T3 de la commande, ou None si la notation n'est pas comprise."""
+    """T3 bytes of the command, or None if the notation is not understood."""
     c = re.sub(r'\([^)]*\)', ' ', raw).replace('[', ' ').replace(']', ' ')
     c = c.replace('~', ',').replace('...', '').strip().rstrip(',')
     c = re.sub(r'\s*\+\s*', '+', c)
@@ -126,14 +126,14 @@ def build(key, text=None):
         cmd = command(raw)
         if cmd is None: skipped.append((name, raw)); continue
         throw = 'hrow' in section
-        if not throw and len(cmd) == 1 and 0x91 <= cmd[0] < 0xA0: continue   # bouton seul
+        if not throw and len(cmd) == 1 and 0x91 <= cmd[0] < 0xA0: continue   # button alone
         name = re.sub(r'\s*\(.*?\)', '', name)
         if len(name) > NAME_MAX: name = name[:NAME_MAX].rstrip()
         entry = name.encode('ascii', 'replace') + b'\0' + cmd + b'\0'
         (throws if throw else attacks).append(entry)
-    # Comme la liste d'origine : les coups marquants (direction, commande
-    # speciale) d'abord, puis les enchainements de boutons, et au plus trois
-    # projections a la fin ; chaque groupe garde l'ordre du wiki.
+    # Like the original list: the notable moves (direction, special command)
+    # first, then the button strings, and at most three throws at the end;
+    # each group keeps the wiki's order.
     def special(e):
         cmd = e[e.index(0) + 1:-1]
         return any(c < 0x91 for c in cmd)
@@ -158,19 +158,19 @@ def main():
                 if '--fetch' in sys.argv: fetch(donor)
                 data, total, skipped = build(donor)
             except (KeyError, ValueError) as e:
-                print(f'{key}@{donor} : pas de liste ({e!r})'); continue
+                print(f'{key}@{donor}: no list ({e!r})'); continue
             guest = WORK / key / 'guest'
             if guest.is_dir():
                 (guest / f'{key.capitalize()}@{donor.capitalize()}-TTT1-movelist.bin').write_bytes(data)
-                print(f'{key}@{donor:10s} {data[0]:2d} entrees sur {total} lisibles')
+                print(f'{key}@{donor:10s} {data[0]:2d} entries of {total} readable')
         if key not in PAGES: continue
         if '--fetch' in sys.argv: fetch(key)
         data, total, skipped = build(key)
         guest = WORK / 'natives' / key if key in NATIVES else WORK / key / 'guest'
-        if not guest.is_dir(): print(f'{key} : pas importe, ignore'); continue
+        if not guest.is_dir(): print(f'{key}: not imported, skipped'); continue
         (guest / f'{key.capitalize()}-TTT1-movelist.bin').write_bytes(data)
-        print(f'{key:10s} {data[0]:2d} entrees sur {total} lisibles, {len(data)} octets,'
-              f' {len(skipped)} notations ignorees')
+        print(f'{key:10s} {data[0]:2d} entries of {total} readable, {len(data)} bytes,'
+              f' {len(skipped)} notations skipped')
 
 
 if __name__ == '__main__':

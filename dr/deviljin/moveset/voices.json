@@ -1,0 +1,53 @@
+{
+ "dr": "Devil Jin",
+ "pitch": 1857,
+ "laser": {
+  "sample": 0,
+  "rate": 16000,
+  "gain": 0.065,
+  "with": {
+   "common": 30,
+   "rate": 16000,
+   "gain": 0.042,
+   "at": 0.07
+  }
+ },
+ "announcer": 1,
+ "voices": {
+  "attack": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "damage": [
+   10,
+   11,
+   12,
+   13,
+   14
+  ],
+  "ko": [
+   16,
+   17
+  ],
+  "victory": [
+   8
+  ]
+ },
+ "_left_out": "9 (unclassified), 15 (not clearly a hit taken), 18 (the announcer saying his name, at the wrong pitch in this bank: the name comes from TKPDATA1 1); by ear, 2026-10-27",
+ "line_gains": [
+  0.1,
+  0.2,
+  0.2
+ ],
+ "common": {
+  "34": {
+   "rate": 16000,
+   "gain": 0.07
+  }
+ }
+}

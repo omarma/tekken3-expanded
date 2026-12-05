@@ -28,10 +28,10 @@ def parse_b(b):
 def prim_verts(k,rec):
     w=struct.unpack_from('<I',rec,0)[0]
     f=lambda s:(w>>s)&0x1fc
-    return [f(0)//4,f(7)//4,f(14)//4] if k in (0,2) else [f(0)//4,f(7)//4,f(14)//4,f(23)//4]  # ordre des coins du paquet GPU
+    return [f(0)//4,f(7)//4,f(14)//4] if k in (0,2) else [f(0)//4,f(7)//4,f(14)//4,f(23)//4]  # corner order of the GPU packet
 def parse_d(b):
-    """Bloc de positions : en-tete, emprunts (8 bits), sommets, puis 3 groupes a
-    champs de 9 bits (indice & 0xff, drapeau 0x100) et 1 groupe a champs de 2 bits."""
+    """Position block: header, borrows (8 bits), vertices, then 3 groups of
+    9-bit fields (index & 0xff, flag 0x100) and 1 group of 2-bit fields."""
     a=parse_a(b); p=a['used']; tails=[]
     for bits in (9,9,9,2):
         if p+4>len(b): tails.append([]); continue
@@ -45,8 +45,8 @@ def parse_d(b):
         p+=4*words; tails.append(vals)
     a['tails']=tails; a['end']=p; return a
 def parse_c_ps1(c):
-    """Bloc c PS1 : u16 decalage table UV, materiaux u16, table UV (u16 = u | v<<8),
-    puis par famille : compte (octet), et par polygone : materiau (octet), indices UV."""
+    """PS1 block c: u16 UV table offset, u16 materials, UV table (u16 = u | v<<8),
+    then per family: count (byte), and per polygon: material (byte), UV indices."""
     uvoff=struct.unpack_from('<H',c,0)[0]
     mats=[struct.unpack_from('<H',c,o)[0] for o in range(2,uvoff,2)]
     uvt=c[uvoff:]; srcoff=struct.unpack_from('<H',uvt,0)[0]
@@ -59,8 +59,8 @@ def parse_c_ps1(c):
             prims.append((k,mats[mat] if mat<len(mats) else None,[(uvs[j]&255,uvs[j]>>8) if j<len(uvs) else None for j in idx]))
     return prims
 def parse_c_ttt1(c):
-    """Bloc c TTT1 : u32 decalage table UV, materiaux u32 (page<<16 | palette),
-    table UV (u16 decalage puis u16 = u | v<<8), puis comme PS1."""
+    """TTT1 block c: u32 UV table offset, u32 materials (page<<16 | palette),
+    UV table (u16 offset then u16 = u | v<<8), then as PS1."""
     uvoff=struct.unpack_from('<I',c,0)[0]
     mats=[struct.unpack_from('<I',c,o)[0] for o in range(4,uvoff,4)]
     uvt=c[uvoff:]; srcoff=struct.unpack_from('<H',uvt,0)[0]

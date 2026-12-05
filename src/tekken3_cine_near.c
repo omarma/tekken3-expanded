@@ -20,15 +20,14 @@
  * when no vertex is that near. TEKKEN3_CINE_NEAR_LOG=1: a line a frame with
  * the packets left out. */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_runtime.h"
+#include "tekken3_cine.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 
 enum { XY=0x1F800000u, SZ=0x1F8001B8u, VERTS=0x6E, OT_SLOTS=1024 };
-
-extern int tekken3_cine_engine_active(void);
-extern int tekken3_cine_engine_frame(void);
 
 static uint32_t start;              /* a1 at the part's call: its first packet */
 static unsigned dropped, frame_of;
@@ -91,7 +90,6 @@ static void part_end(CPUState *cpu) {
  * TEKKEN3_CINE_NEAR_LOG=1: its nearest bone every 30
  * frames. The bones' world
  * matrices: actor +0x8F4, 68 bytes each, position at +0x14. */
-extern int tekken3_cine_camera(int16_t eye[3],int16_t target[3]);
 int tekken3_cine_actor_near(uint32_t actor) {
     enum { BONES=22, NEAR_UNITS=200 };
     int16_t eye[3],target[3];
@@ -102,7 +100,7 @@ int tekken3_cine_actor_near(uint32_t actor) {
     len=sqrt(len);
     double nearest=1e9;
     for(unsigned b=0;b<BONES;b++) {
-        uint32_t m=actor+0x8f4+b*68;
+        uint32_t m=actor+TEKKEN3_ACTOR_BONES+b*TEKKEN3_BONE_SIZE;
         double z=0;
         for(int k=0;k<3;k++) z+=((int32_t)psx_mod_read_word(m+0x14+4*k)-eye[k])*d[k]/len;
         if(z<nearest) nearest=z;

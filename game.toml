@@ -18,12 +18,17 @@ out_dir = "disc"
 bin_name = "Tekken 3 (USA) (Track 1).bin"
 cue_name = "Tekken 3 (USA).cue"
 boot_exe = "SLUS_004.02"
-known_sizes = [632532768]
+# Second entry: the Japanese disc (SLPS-01300) as the setup converts it
+# (launcher/disc_regions.py): the USA track with the Japanese opening, Xiaoyu
+# ending and longer Anna ending. The European disc converts to the first one.
+known_sizes = [632532768, 646945824]
 known_md5 = [
   "42c63a4674f569de7b1be95d7332cde2",
+  "0bdbdd5644ae2a45cd4454b4c719e2fb",
 ]
 known_sha1 = [
   "68f32a8657376cb4d4504c160fd5e8ae4a4f18d6",
+  "0ea43c68664c7ac9d3ed4e745b332e9badc19f87",
 ]
 
 [recompiler]
@@ -33,14 +38,14 @@ strict = true
 # Body renderer func_80036CAC (emitted as 11 C functions, hence the range):
 # it welds joint vertices from packed SXY words and copies the 4th vertex of
 # its quads with LW/SW, so geometry_correction needs value propagation there
-# (PGXP J2, TIPS § 122, psxrecomp/ENHANCEMENTS.md G1.12). The fighters'
+# (PGXP J2, psxrecomp/ENHANCEMENTS.md G1.12). The fighters'
 # shadows (0x80037B28), the PS1 floor (0x80048E58, emitted as 3 functions)
 # and stage scenery (0x8006CC48, 6 functions) copy SXY words projected by
-# 0x8004A364 from a table into their packets with LW/SW (PGXP J2b, TIPS § 123).
+# 0x8004A364 from a table into their packets with LW/SW (PGXP J2b).
 # The attract-mode showcase draws its courtyard floor with an overlay copy of
 # the PS1 floor routine (0x800D4ADC-0x800D55B8, LW from the scratchpad SXY
 # table, SW into the packet); overlays run interpreted, and the interpreters
-# apply the hooks over these ranges at run time (PGXP J3, TIPS § 125, G1.15).
+# apply the hooks over these ranges at run time (PGXP J3, G1.15).
 # Visual-only, inert while both [video] precision options are off.
 precision_funcs = ["0x80036CAC-0x80037B24", "0x80037B28", "0x80048E58-0x80049848",
                    "0x8006CC48-0x8006D00C", "0x800D4ADC-0x800D55B8"]
@@ -92,7 +97,7 @@ camera_zoom_den = 1
 # The body renderer (0x80036CAC) welds two vertices with packed SXY arithmetic;
 # across X = 0 the X half becomes 0x7FFx/0x80xx, drawn in place by the GPU
 # (11 bits) but culled by the 16-bit NCLIP: holes in a fighter past the left
-# edge of the 4:3 frame (B71, TIPS 127). Native-wide only.
+# edge of the 4:3 frame (B71). Native-wide only.
 nclip_gpu_coords = true
 # The background is revealed by the visibility-cone and clip sites below.
 # Keep the final rectangle/sprite layer untouched so menus and the HUD retain

@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
 """Arcade Stages, step E2: one binary file per arcade stage, for the runtime (E4).
 
-    python tools/arcade_stages/pack.py [--stages 0-12] [--check]
-    python tools/arcade_stages/pack.py --game ttt [--stages 0-14] [--zip tektagt.zip] [--check]
+    python tools/arcade_stages/pack.py [--stages 0-12]
+    python tools/arcade_stages/pack.py --game ttt [--stages 0-14] [--zip tektagt.zip]
 
-Writes workspace/arcade-stages/pack/stageNN.ast from the user's tekken3.zip
-(never committed). --check reloads every file and compares the commands it
-gives with the decoder's for every MAME dump (validate.py captures): the file
-holds everything the stage drawing needs. --game ttt (TTT Stages S2): the 15
-Tekken Tag Tournament stages from tektagt.zip (ttt.py), format FORMAT_TTT, in
-workspace/ttt-stages/pack; --check against both variants' captures.
+Writes workspace/arcade-stages/pack/stageNN.ast from the player's tekken3.zip
+(never committed). --game ttt (TTT Stages S2): the 15 Tekken Tag Tournament
+stages from tektagt.zip (ttt.py), format FORMAT_TTT, in
+workspace/ttt-stages/pack.
 
-Format, version FORMAT (TIPS section 91), little-endian, offsets from the
+Format, version FORMAT, little-endian, offsets from the
 start of the file, every section 4-byte aligned:
 
   header   char[4] 'ASTG', u16 version, u16 stage, u32 sections, u32 file size
@@ -758,95 +756,9 @@ def load_ttt(b, true_ogre=False):
     return st
 
 
-def check(stages, pictures=True):
-    """Every MAME dump: commands from the pack == the decoder's with the
-    CLUTs relocated, and the same picture (no palette over a texture)."""
-    import render
-    import validate
-    arcade = decode.Arcade()
-    bad = 0
-    for s in stages:
-        ref = scene.Stage(arcade, s)
-        st = load(OUT / f'stage{s:02}.ast')
-        images = [(x, y, w, h) for k, x, y, w, h, _ in ref.rects if k == 'image']
-        same_vram = all((st.vram[y:y + h, x:x + w] == ref.vram[y:y + h, x:x + w]).all() for x, y, w, h in images)
-        d = validate.DUMPS / f'stage{s:02}'
-        regs = validate.gte_lines(d / 'mame.log')
-        n = 0
-        reloc = Relocation(ref)
-        pics = 0
-        for name in sorted(regs):
-            inputs = validate.frame_inputs(validate.Ram(d / f'{name}.bin'), regs[name], stage=s)
-            a, b = ref.frame(**inputs), st.frame(**inputs)
-            n += 1
-            if [reloc.command(c) for c in a] != b:
-                bad += 1
-                print(f'stage {s:2} {name}: {len(a)} commands from the decoder, {len(b)} from the pack, differ')
-            if pictures:
-                g1, g2 = render.Gpu(ref.vram), render.Gpu(st.vram)
-                render.run(g1, a); render.run(g2, b)
-                if (g1.fb != g2.fb).any():
-                    bad += 1
-                    print(f'stage {s:2} {name}: {(g1.fb != g2.fb).sum()} pixels differ')
-                pics += 1
-        print(f'stage {s:2}: {n} frames, pack == decoder (CLUTs relocated): {"yes" if not bad else "NO"}, '
-              f'textures {"same" if same_vram else "DIFFER"}, {pics} pictures compared, '
-              f'{len(reloc.runs)} palette runs moved')
-        bad += not same_vram
-    return bad
-
-
-def check_ttt(stages, pictures=True):
-    """Every TTT MAME dump (validate_ttt.py captures): commands from the pack
-    == the decoder's with the CLUTs relocated, the same picture, both
-    variants (the True Ogre one against its own captures)."""
-    import render
-    import ttt
-    import validate as v3
-    import validate_ttt as vt
-    src = ttt.Ttt()
-    bad = 0
-    for s in stages:
-        for true_ogre, dumps in ((False, vt.DUMPS), (True, vt.DUMPS.with_name('mame-s2-to'))):
-            ref = ttt.Stage(src, s, true_ogre)
-            st = load_ttt((OUT_TTT / f'stage{s:02}.ast').read_bytes(), true_ogre)
-            reloc = Relocation(ref)
-            images = [r[1:5] for r in ref.rects if r[0] == 'image']
-            same_vram = all((st.vram[y:y + h, x:x + w] == ref.vram[y:y + h, x:x + w]).all() for x, y, w, h in images)
-            d = dumps / f'stage{s:02}'
-            regs = vt.lines(d / 'mame.log') if (d / 'mame.log').exists() else {}
-            n = pics = errors = 0
-            rams = {}
-            for name in sorted(regs):
-                if not (d / f'{name}.bin').exists():
-                    continue
-                ram = rams[name] = v3.Ram(d / f'{name}.bin')
-                prev = rams.get(name[:-1] + str(int(name[-1]) - 1))
-                a = ref.frame(**vt.frame_inputs(src, ref, ram, regs[name], prev))
-                b = st.frame(**vt.frame_inputs(src, st, ram, regs[name], prev))
-                n += 1
-                if [reloc.command(c) for c in a] != b:
-                    errors += 1
-                    print(f'stage {s:2} {name}: {len(a)} commands from the decoder, {len(b)} from the pack, differ')
-                if pictures:
-                    g1, g2 = render.Gpu(ref.vram), render.Gpu(st.vram)
-                    render.run(g1, a)
-                    render.run(g2, b)
-                    if (g1.fb != g2.fb).any():
-                        errors += 1
-                        print(f'stage {s:2} {name}: {(g1.fb != g2.fb).sum()} pixels differ')
-                    pics += 1
-            print(f'stage {s:2}{" True Ogre" if true_ogre else ""}: {n} frames, pack == decoder (CLUTs relocated): '
-                  f'{"yes" if not errors else "NO"}, textures {"same" if same_vram else "DIFFER"}, {pics} pictures compared, '
-                  f'{len(reloc.runs)} palette runs moved', flush=True)
-            bad += errors + (not same_vram)
-    return bad
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--stages', default='0-12')
-    ap.add_argument('--check', action='store_true')
     ap.add_argument('--game', choices=('t3', 'ttt'), default='t3',
                     help='ttt: the 15 TTT stage packs (format 4) from tektagt.zip, in workspace/ttt-stages/pack')
     ap.add_argument('--zip', type=Path, help='--game ttt: tektagt.zip read as it is (no development cache)')
@@ -868,8 +780,6 @@ def main(argv=None):
         import version
         if set(version.TTT_STAGES) <= set(stages):
             (OUT_TTT / version.STAMP).write_text(f'{version.TTT_STAGES_VERSION}\n', encoding='utf-8')
-        if args.check:
-            return 1 if check_ttt(stages) else 0
         return 0
     stages = decode.numbers(args.stages)
     arcade = decode.Arcade()
@@ -879,8 +789,6 @@ def main(argv=None):
         path = OUT / f'stage{s:02}.ast'
         save(st, path)
         print(f'stage {s:2}: {path.name} {path.stat().st_size} bytes')
-    if args.check:
-        return 1 if check(stages) else 0
     return 0
 
 

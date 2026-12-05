@@ -1,0 +1,61 @@
+{
+ "about": "Ganryu's Tekken Tag Tournament (PS2) ending (scene 19): on his knees, Ganryu offers Michelle a bouquet; she pushes it away and leaves; he cries (a close-up on a black background, 585-675), then stays slumped on the ground, the bouquet set down beside him, an iris closing on him (from 870). Converted by tools/ps2/ttt_to_cine.py.",
+ "scene": "ganryu",
+ "arena": 3,
+ "dark": 0,
+ "trigger": "arcade-end p1=ganryu",
+ "ttt_stage": {
+  "stage": 3,
+  "why": "the PS2 script's stage 3 (scene table 0x51B388), TTT arcade's stage 3 (Xiaoyu's, the amusement park at night): every TTT cinematic on its TTT stage (2026-10-21); without TTT Stages, the T3 arena 3 above (tools/ps2/ttt_endings.json)"
+ },
+ "prop": {
+  "name": "bouquet",
+  "hand_basis": [
+   [
+    -0.2568,
+    -0.9659,
+    -0.0316
+   ],
+   [
+    0.9393,
+    -0.2572,
+    0.2273
+   ],
+   [
+    -0.2277,
+    0.0287,
+    0.9733
+   ]
+  ],
+  "why": "cmd 25: object 19 of stage 3, Ganryu's bouquet (tools/ps2/ttt_bouquet.py, in the PS2 effects' props pack), in his hand (node 38) until 675, then set down. hand_basis: the PS2 hand node 38 -> T3 bone 6 basis (T3 bone = C . node . basis), measured in the engine on frames 100, 250, 400 and 550 (the bones' matrices read where the scene was held, turned into the cinematic's frame): the four within 1.2 degrees of one another, their mean here"
+ },
+ "actors": [
+  {
+   "cast": "ganryu",
+   "costume": 2,
+   "skeleton": "ganryu",
+   "retarget": [
+    "--basis",
+    "canonical:270",
+    "--twists",
+    "--collars",
+    "--world"
+   ],
+   "retarget_why": "canonical:270: the TTT stage turned as the PS2's around the actors (compared frame by frame with the PS2: the carousel behind Ganryu at 79, the long lit shop front at 879; 0, 90 and 180 put other walls there)",
+   "why": "TTT costume 4 (his black kimono and striped hakama, the ending's only costume: every button of the Theater plays it): his TTT1 third costume (P3, T3 costume 2), the same kimono with its crest"
+  },
+  {
+   "cast": "michelle",
+   "costume": 0,
+   "skeleton": "michelle",
+   "retarget": [
+    "--calib",
+    "{actor0}",
+    "--twists",
+    "--collars"
+   ],
+   "why": "TTT costume 0: T3 costume 0"
+  }
+ ],
+ "ignore": []
+}

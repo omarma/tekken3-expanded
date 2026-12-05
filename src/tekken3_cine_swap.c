@@ -1,4 +1,4 @@
-/* A character change in the middle of a cinematic (`swap`, docs/CINE-FORMAT.md):
+/* A character change in the middle of a cinematic (a .cine's `swap`):
  * the files of every character a cinematic changes to, kept on the host, so
  * that the game's own loader puts one in place within a single frame.
  *
@@ -33,11 +33,12 @@
 #include "psx_runtime.h"
 #include "cdrom.h"
 #include "tekken3_host_clock.h"
+#include "tekken3_disc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { FILES_MAX=64, PENDING_MAX=8, FILE_ENTRY=0x80098574, FILE_TABLE=0x80024400, FILE_SIZE_MAX=1<<20 };
+enum { FILES_MAX=64, PENDING_MAX=8 };
 static struct { unsigned file; uint32_t size; uint8_t *bytes; } kept[FILES_MAX];
 static int kept_count, loading, served, from_disc, read;
 static double began;                /* ms, the wall time a load takes (the journal) */
@@ -52,7 +53,8 @@ static double now_ms(void) { return tekken3_host_ns()/1e6; }
  * back once the new model's packets are built (0x80035CE8 reads it too), but
  * for this side's packet areas, which that has just filled; meanwhile the
  * loader holds the drawing (0x80029638(1)). */
-enum { STAGING=0x8009bd48, DISPLAY_BUFFERS=0x800ae040, DISPLAY_BUFFER_SIZE=28 };
+enum { STAGING=0x8009bd48u, DISPLAY_BUFFERS=0x800ae040u };
+enum { DISPLAY_BUFFER_SIZE=28 };
 static uint8_t *under; static uint32_t under_at, under_size;
 static struct { unsigned file; uint32_t destination; } pending[PENDING_MAX];
 static int pending_count;
@@ -64,8 +66,8 @@ static int kept_index(unsigned file) {
 /* A file's size in bytes: its entry (0x80098574 + 2 * file) in the disc's
  * table 0x80024400 (8 bytes: first sector, size), as 0x8006BF20 reads it. */
 static uint32_t file_size(unsigned file) {
-    unsigned entry=psx_mod_read_half(FILE_ENTRY+2*file);
-    return psx_mod_read_word(FILE_TABLE+8*entry+4);
+    unsigned entry=psx_mod_read_half(TEKKEN3_DISC_FILE_ENTRY+2*file);
+    return psx_mod_read_word(TEKKEN3_DISC_FILE_TABLE+8*entry+4);
 }
 
 /* Inside one of this side's packet areas, which the new model has just filled. */
@@ -92,7 +94,7 @@ void tekken3_cine_swap_loading(int on,unsigned side) {
 }
 /* What a file about to land in the staging buffer covers, kept to be put back. */
 static void keep_under(uint32_t to,uint32_t n) {
-    if(under || to!=psx_mod_read_word(STAGING) || !n || n>FILE_SIZE_MAX || !(under=malloc(n))) return;
+    if(under || to!=psx_mod_read_word(STAGING) || !n || n>TEKKEN3_DISC_FILE_SIZE_MAX || !(under=malloc(n))) return;
     under_at=to; under_size=n;
     for(uint32_t i=0;i<n;i++) under[i]=psx_mod_read_byte(to+i);
 }
@@ -102,22 +104,6 @@ void tekken3_cine_swap_forget(void) {
     kept_count=0;
 }
 
-/* A file's bytes from the disc image: its entry (first sector, size), the
- * sector counted from TEKKEN3.BNS, whose position the game keeps at
- * 0x800A05E0 (minute, second, sector in BCD, DsSearchFile's), as 0x8006BE80
- * adds them; the sectors read on the host. NULL if it cannot be read. */
-enum { BNS_POSITION=0x800a05e0 };
-static unsigned bcd(uint8_t b) { return (b>>4)*10+(b&15); }
-static uint8_t *disc_file(unsigned file,uint32_t *size) {
-    unsigned entry=psx_mod_read_half(FILE_ENTRY+2*file);
-    uint32_t bns=(bcd(psx_mod_read_byte(BNS_POSITION))*60+bcd(psx_mod_read_byte(BNS_POSITION+1)))*75+bcd(psx_mod_read_byte(BNS_POSITION+2));
-    if(bns<150) return NULL;
-    uint32_t lba=bns-150+psx_mod_read_word(FILE_TABLE+8*entry),n=psx_mod_read_word(FILE_TABLE+8*entry+4);
-    uint8_t *b=n && n<=FILE_SIZE_MAX?malloc((n+2047)&~2047u):NULL;
-    for(uint32_t s=0;b && s*2048<n;s++) if(!cdrom_host_read_sector(lba+s,b+s*2048)) { free(b); b=NULL; }
-    if(b) *size=n;
-    return b;
-}
 /* TEKKEN3_CINE_SWAP_CHECK=1: the drive reads every file as before, each one
  * compared with the disc image's bytes when it arrives. */
 static int checking(void) {
@@ -134,7 +120,7 @@ int tekken3_cine_swap_read(CPUState *cpu) {
     unsigned file=cpu->gpr[4]&0xffff; uint32_t to=cpu->gpr[5];
     int k=kept_index(file),fresh=0;
     if(k<0 && !checking() && kept_count<FILES_MAX) {
-        uint32_t n; uint8_t *b=disc_file(file,&n);
+        uint32_t n; uint8_t *b=tekken3_disc_file(file,&n);
         if(b) { kept[kept_count].file=file; kept[kept_count].size=n; kept[k=kept_count++].bytes=b; fresh=1; }
     }
     keep_under(to,k>=0?kept[k].size:file_size(file));
@@ -156,7 +142,7 @@ void tekken3_cine_swap_arrived(void) {
     for(int i=0;i<pending_count;i++) {
         unsigned file=pending[i].file; uint32_t n=file_size(file),from=pending[i].destination;
         if(kept_index(file)>=0) continue;
-        if(!n || n>FILE_SIZE_MAX || kept_count==FILES_MAX) {
+        if(!n || n>TEKKEN3_DISC_FILE_SIZE_MAX || kept_count==FILES_MAX) {
             fprintf(stderr,"Cine swap: file %u (%u bytes) not kept\n",file,n);
             continue;
         }
@@ -166,7 +152,7 @@ void tekken3_cine_swap_arrived(void) {
         kept[kept_count].file=file; kept[kept_count].size=n; kept[kept_count++].bytes=b;
         fprintf(stderr,"Cine swap: file %u kept (%u bytes)\n",file,n);
         if(checking()) {
-            uint32_t m=0,at=0; uint8_t *d=disc_file(file,&m);
+            uint32_t m=0,at=0; uint8_t *d=tekken3_disc_file(file,&m);
             while(d && m==n && at<n && d[at]==b[at]) at++;
             if(!d) fprintf(stderr,"Cine swap: check, file %u not read from the disc image\n",file);
             else if(m!=n || at<n) fprintf(stderr,"Cine swap: check, file %u differs from the disc image at byte %u of %u\n",file,at,n);

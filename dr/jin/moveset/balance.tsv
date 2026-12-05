@@ -1,0 +1,39 @@
+command	dr_move	field	dr	retained	reference	rule	note	validated
+3	Jz_lk00	free	40	54	-14	R144	same move as TTT1 3; guard advantage 0 -> -14 (reference -14)	2026-11-29
+4	Jz_round_RK	damage	21	30	30	R144	same move as TTT1 4	2026-11-29
+4	Jz_round_RK	free	50	60	-10	R144	same move as TTT1 4; guard advantage +6 -> -4 (reference -10); capped at the end of the move	2026-11-29
+1+3	ThrmvLB2_00	throw damage	35	30	30	R146	same move as TTT1 1+3	2026-11-29
+2+4	ThrmvRB2_00	throw damage	35	30	30	R146	same move as TTT1 2+4	2026-11-29
+b+3	Jz_uchi_LK	damage	15	18	25	R144	same role as TTT1 b+3	2026-11-29
+d+4	Jz_t_srk00	damage	15	11	7	R144	same role as TTT1 d+4	2026-11-29
+d+4	Jz_t_srk00	free	50	48	-8	R144	same role as TTT1 d+4; guard advantage -15 -> -13 (reference -8)	2026-11-29
+f+2	Jz_rp00F	damage	12	13	18	R144	same role as TTT1 f+2	2026-11-29
+f+3	Jz_lk00F	free	36	40	-14	R144	same role as TTT1 f+3; guard advantage -5 -> -9 (reference -14)	2026-11-29
+f+4	Jz_hiza_up	damage	21	16	12	R144	same role as TTT1 f+4	2026-11-29
+u+4	Jz_jprk00	damage	15	18	25	R144	same role as TTT1 u+4	2026-11-29
+d/b+2	Jz_new_com1	free	50	42	-2	R144	same role as TTT1 d/b+2; guard advantage -15 -> -7 (reference -2)	2026-11-29
+d/b+3	Jz_yoke_hlk	damage	28	16	12	R144	same role as TTT1 d/b+3	2026-11-29
+d/b+4	Jz_t_srk02	damage	15	11	7	R144	same role as TTT1 d/b+4	2026-11-29
+d/b+4	Jz_t_srk02	free	53	52	-8	R144	same role as TTT1 d/b+4; guard advantage -14 -> -13 (reference -8)	2026-11-29
+d/f+3	Jz_t_slkF	damage	10	17	17	R144	same move as TTT1 d/f+3	2026-11-29
+d/f+3	Jz_t_slkF	free	49	42	-9	R144	same move as TTT1 d/f+3; guard advantage -16 -> -9 (reference -9)	2026-11-29
+d/f+4	kaz_k00	damage	33	14	10	R144	same role as TTT1 d/f+4	2026-11-29
+d/f+4	kaz_k00	free	55	52	-9	R144	same role as TTT1 d/f+4; guard advantage -17 -> -14 (reference -9)	2026-11-29
+u/b+4	Co_jprk00B	free	53	46	-12	R144	same move as TTT1 u/b+4; guard advantage -19 -> -12 (reference -12)	2026-11-29
+f+1+3	ThrmvLB2_00F	throw damage	35	30	30	R146	same role as TTT1 1+3	2026-11-29
+f+2+4	ThrmvRB2_00F	throw damage	35	30	30	R146	same role as TTT1 1+3	2026-11-29
+1, 2	Jz_lprpF	damage	12	6	6	R144	same move as TTT1 1, 2	2026-11-29
+b, d/b+4	Co_t_srk00	damage	15	11	7	R144	same role as TTT1 b, d/b+4	2026-11-29
+b, d/b+4	Co_t_srk00	free	53	52	-8	R144	same role as TTT1 b, d/b+4; guard advantage -14 -> -13 (reference -8)	2026-11-29
+d+3+4, -	jz_c20E	free	70	55	-12	R144	same move as TTT1 d+3+4, -; guard advantage -27 -> -12 (reference -12)	2026-11-29
+f,f, 2	Jz_rp00F	damage	12	11	7	R144	same role as TTT1 f,f, 2	2026-11-29
+f,f, 3	kz_kakat	free	47	56	-12	R144	same move as TTT1 f,f, 3; guard advantage +2 -> -7 (reference -12); capped at the end of the move	2026-11-29
+f,f, f+2	Jz_gyakurp	damage	24	23	18	R144	same role as TTT1 f,f, f+2	2026-11-29
+f,f, f+2	Jz_gyakurp	free	45	38	1	R144	same role as TTT1 f,f, f+2; guard advantage -11 -> -4 (reference +1)	2026-11-29
+f,f, f+4	Jz_migikakato	damage	19	21	30	R144	same role as TTT1 f,f, f+4	2026-11-29
+f,f, f+4	Jz_migikakato	free	52	54	-10	R144	same role as TTT1 f,f, f+4; guard advantage +3 -> +1 (reference -10); capped at the end of the move	2026-11-29
+f,N,d,d/f, 3	Co_s_tlk01	free	47	62	-16	R144	same move as TTT1 f,N,d,d/f, 3; guard advantage -1 -> -16 (reference -16)	2026-11-29
+d+3+4, -	jz_c20E	launch	1990/53	1589/47	1589/47	R173	same move as TTT1 d+3+4, -; highest point / frames in the air of the standing reaction sDw_UP_11_	2026-11-29
+f,N,d,d/f, 1	Jz_dslp	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-11-29
+f,N,d,d/f+1	Jz_dslpS	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-11-29
+d/b+3	Jz_yoke_hlk	push	1804	573	TTT1 80046070	R164	TTT1 reference d/b+3: travel on hit 1804 against 573, its push curves on hit and on counter hit	2026-11-30

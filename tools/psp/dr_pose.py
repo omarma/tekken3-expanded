@@ -1,39 +1,39 @@
 #!/usr/bin/env python3
-"""Pose de combat de Tekken : Dark Resurrection PSP (ULUS10139) : transcription du jeu, au bit pres.
+"""Fighting pose of Tekken: Dark Resurrection PSP (ULUS10139): a bit-exact transcription of the game.
 
-Releve le 2026-10-24 (session B1, details et equations : workspace/dr-b1/code/POSE.md). Transcrit :
-- `anim_pose` : tampon de quaternions d'une image (0x0896B1F4 en virgule flottante VFPU, z des os 0, 1
-  nie par 0x0896C464, `racine_lacet` = 0x0896C560) ; les entiers des canaux viennent de dr_anim ;
-- `pose_locales` = 0x089AE50C : quaternions -> matrices locales des 23 premiers os du jeu (0x90 o par
-  os, matrice 4 x 4 par colonnes a +0), puis colonne vertebrale (os 1, 2 = articulations 2, 3)
-  recalculee depuis des points fixes (0x08B36370..0x08B363A0) ; orteils (os 17, 21) remis au repos ;
-- `hand_table`, `hand_select`, `doigts` = 0x0896ECBC, 0x0896EF88 / 0x0896EDB8 / 0x0896DAB8,
-  0x0896F24C : poses des mains (paquet de mains du moveset, moveset + 0x248) -> os 51..80
-  (articulations 55..84) ;
-- `garde` : la chaine complete depuis l'ISO (animation, squelette, moveset), sans emulateur ;
-- `apres_pose` (suite de 0x089AF40C) : regard vers l'adversaire `regard` = 0x08926EF0 (tronc
-  0x0892773C, cou 0x08927D08 / 0x089269FC, tete 0x089282C4 / 0x08926AC4), mondes, sol et IK des
-  jambes `monde` = 0x089B10B4 (0x089B2AF4, 0x089B0C18, 0x089B0840, 0x089B0754, 0x089B2590,
-  bras 0x089B0E6C) ; `monde_final` = 0x089AE260 (apres la mise a jour de l'autre joueur).
-  Chemins de code non parcourus par la garde : NotImplementedError avec l'adresse.
-Appelants : 0x089AF660 -> 0x089AF994 (animation) puis 0x089AF40C.
+Read on 2026-10-24. Transcribed:
+- `anim_pose`: quaternion buffer of a frame (0x0896B1F4 in VFPU floating point, z of bones 0, 1
+  negated by 0x0896C464, `root_root_yaw` = 0x0896C560); the channels' integers come from dr_anim;
+- `pose_locales` = 0x089AE50C: quaternions -> local matrices of the game's first 23 bones (0x90 bytes
+  per bone, 4 x 4 column-major matrix at +0), then the spine (bones 1, 2 = joints 2, 3)
+  recomputed from fixed points (0x08B36370..0x08B363A0); toes (bones 17, 21) reset to rest;
+- `hand_table`, `hand_select`, `fingers` = 0x0896ECBC, 0x0896EF88 / 0x0896EDB8 / 0x0896DAB8,
+  0x0896F24C: hand poses (the moveset's hand pack, moveset + 0x248) -> bones 51..80
+  (joints 55..84);
+- `stance`: the full chain from the ISO (animation, skeleton, moveset), without an emulator;
+- `after_pose` (rest of 0x089AF40C): gaze toward the opponent `gaze` = 0x08926EF0 (torso
+  0x0892773C, neck 0x08927D08 / 0x089269FC, head 0x089282C4 / 0x08926AC4), world matrices, ground
+  and leg IK `world_ik` = 0x089B10B4 (0x089B2AF4, 0x089B0C18, 0x089B0840, 0x089B0754, 0x089B2590,
+  arm 0x089B0E6C); `world_ik_final` = 0x089AE260 (after the other player's update).
+  Code paths the guard stance does not take: NotImplementedError with the address.
+Callers: 0x089AF660 -> 0x089AF994 (animation) then 0x089AF40C.
 
-Semantique : celle de PPSSPP 1.20.4 avec le JIT x86 (CPUCore = 1 dans le ppsspp.ini de la machine),
-qui a produit les instantanes : la VFPU y est du float32 IEEE ordinaire (vdot.t / vtfm / vmmul dans
-l'ordre des termes, vdot.q par paires (DPPS), vrsq = 1 / sqrtf, vrcp = 1 / x), sauf vsin / vcos / vrot
-qui appellent vfpu_sin / vfpu_cos (module vfpu.py, emulation au bit pres de PPSSPP sans ses tables).
-Flottants Python arrondis a float32 apres
-chaque operation (pour +, -, x, /, racine, le double arrondi double -> float32 est exact).
+Semantics: those of PPSSPP 1.20.4 with the x86 JIT (CPUCore = 1 in ppsspp.ini), which produced
+the snapshots: its VFPU is plain IEEE float32 (vdot.t / vtfm / vmmul in term order, vdot.q by
+pairs (DPPS), vrsq = 1 / sqrtf, vrcp = 1 / x), except vsin / vcos / vrot, which call vfpu_sin /
+vfpu_cos (module vfpu.py: PPSSPP's functions approximated without its tables).
+Python floats rounded to float32 after
+each operation (for +, -, x, /, square root, the double rounding double -> float32 is exact).
 
-Usage : dr_pose.py [--snaps dossier] [--iso image]   verification chiffree (au bit, degres, mm) contre les instantanes de
-        workspace/dr-b1/code/snaps (0x089AE50C, doigts), puis la chaine complete depuis l'ISO.
+Usage: dr_pose.py [--snaps dir] [--iso image]   numeric check (bit-exact, degrees, mm) against the
+       snapshots (0x089AE50C, fingers), then the full chain from the ISO.
 """
 import argparse, json, math, os, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SNAPS = ROOT / 'workspace/dr-b1/code/snaps'
+SNAPS = Path(os.environ.get('DR_SNAPS', ROOT / 'workspace/dr-snaps'))
 RAM0 = 0x08800000
 
 # ---------------------------------------------------------------- float32
@@ -41,7 +41,7 @@ _pk, _up = struct.Struct('<f').pack, struct.Struct('<f').unpack
 
 
 def f32(x):
-    """Arrondi a float32 (debordement -> infini comme le materiel)."""
+    """Rounds to float32 (overflow -> infinity, as the hardware does)."""
     try: return _up(_pk(x))[0]
     except OverflowError: return math.copysign(math.inf, x)
 
@@ -67,12 +67,12 @@ def sqrtf(a):
 
 ONE = 1.0
 MAXFLOAT = fbits(0x7F7FFFFF)      # vcst MaxFloat
-TWO_PI_INV = f32(2 / math.pi)     # vcst 2/PI (PPSSPP : (float)M_2_PI)
+TWO_PI_INV = f32(2 / math.pi)     # vcst 2/PI (PPSSPP: (float)M_2_PI)
 PI_2 = f32(math.pi / 2)           # vcst PI/2
 
 
 # ---------------------------------------------------------------- vfpu_sin / vfpu_cos / vfpu_asin
-# Emulation au bit pres de PPSSPP (MIPSVFPUUtils.cpp) sans les tables assets/vfpu : module vfpu.py.
+# PPSSPP's functions (MIPSVFPUUtils.cpp) without the assets/vfpu tables: module vfpu.py.
 sys.path.insert(0, str(HERE))
 import vfpu as _vfpu
 
@@ -82,15 +82,15 @@ def vfpu_cos(x): return float(_vfpu.vfpu_cos(x))
 def vfpu_asin(x): return float(_vfpu.vfpu_asin(x))
 
 
-# ---------------------------------------------------------------- vecteurs et matrices (VFPU, JIT x86)
-# Vecteur : liste de 4 flottants. Matrice : liste de 4 colonnes (comme en memoire, lv.q Cx00..Cx30).
+# ---------------------------------------------------------------- vectors and matrices (VFPU, x86 JIT)
+# Vector: list of 4 floats. Matrix: list of 4 columns (as in memory, lv.q Cx00..Cx30).
 def dot3(a, b):
-    """vdot.t : ((a0 b0 + a1 b1) + a2 b2) (JIT : DPPS 0x71 ou MULSS/ADDSS, meme ordre)."""
+    """vdot.t: ((a0 b0 + a1 b1) + a2 b2) (JIT: DPPS 0x71 or MULSS/ADDSS, same order)."""
     return add(add(mul(a[0], b[0]), mul(a[1], b[1])), mul(a[2], b[2]))
 
 
 def cross(s, t, w=0.0):
-    """vcrsp.t : (s1 t2 - s2 t1, s2 t0 - s0 t2, s0 t1 - s1 t0) ; w : voie 4 inchangee."""
+    """vcrsp.t: (s1 t2 - s2 t1, s2 t0 - s0 t2, s0 t1 - s1 t0); w: lane 4 unchanged."""
     return [sub(mul(s[1], t[2]), mul(s[2], t[1])), sub(mul(s[2], t[0]), mul(s[0], t[2])),
             sub(mul(s[0], t[1]), mul(s[1], t[0])), w]
 
@@ -101,7 +101,7 @@ def vsub(a, b, n=4): return [sub(a[i], b[i]) if i < n else a[i] for i in range(4
 
 
 def tfm(M, v, n=4):
-    """vtfm4.q / vtfm3.t Cd, E(M), v : somme des colonnes de M ponderees, dans l'ordre des colonnes."""
+    """vtfm4.q / vtfm3.t Cd, E(M), v: sum of the columns of M weighted by v, in column order."""
     out = [mul(M[0][r], v[0]) for r in range(n)]
     for j in range(1, n):
         out = [add(out[r], mul(M[j][r], v[j])) for r in range(n)]
@@ -109,17 +109,17 @@ def tfm(M, v, n=4):
 
 
 def mmul(A, B):
-    """vmmul.q Md, A, B tel qu'ecrit par le jeu (A charge en E) : D = A . B, colonne par colonne."""
+    """vmmul.q Md, A, B as the game writes it (A loaded in E): D = A . B, column by column."""
     return [tfm(A, B[i]) for i in range(4)]
 
 
 def rsq(x):
-    """vrsq.s (JIT) : 1 / sqrtf(x)."""
+    """vrsq.s (JIT): 1 / sqrtf(x)."""
     return div(ONE, sqrtf(x))
 
 
 def normalize(v):
-    """0x0882E42C (et sa copie en ligne 0x089AE94C) : xyz / |xyz|, w = 0 ; vrsq NaN ou infini ->
+    """0x0882E42C (and its inlined copy 0x089AE94C): xyz / |xyz|, w = 0; vrsq NaN or infinite ->
     MaxFloat (vcmp ES + vcmovt)."""
     r = rsq(dot3(v, v))
     if r != r or math.isinf(r): r = MAXFLOAT
@@ -127,8 +127,8 @@ def normalize(v):
 
 
 def quat_matrix(q, M=None):
-    """0x0896D0A0 : quaternion (x, y, z, w) -> colonnes 0..2 (w = 0) et +0x3C = 1 ; translation
-    gardee. C'est la transposee de la matrice usuelle (rotation du conjugue)."""
+    """0x0896D0A0: quaternion (x, y, z, w) -> columns 0..2 (w = 0) and +0x3C = 1; translation
+    kept. It is the transpose of the usual matrix (rotation by the conjugate)."""
     x, y, z, w = q
     x2, y2, z2 = add(x, x), add(y, y), add(z, z)
     s00, s01, s02, s03 = mul(x, x2), mul(y, x2), mul(z, x2), mul(w, x2)
@@ -143,8 +143,8 @@ def quat_matrix(q, M=None):
 
 
 def euler_matrix(e, M=None, axes=3):
-    """0x0896C984 : Rz . Ry . Rx (angles en radians, sinus / cosinus de la VFPU), colonnes 0..2,
-    translation gardee. axes = 2 : Ry . Rx seulement (0x0896DAB8)."""
+    """0x0896C984: Rz . Ry . Rx (angles in radians, VFPU sine / cosine), columns 0..2,
+    translation kept. axes = 2: Ry . Rx only (0x0896DAB8)."""
     def sc(a):
         a = mul(a, TWO_PI_INV); return vfpu_sin(a), vfpu_cos(a)
     s, c = sc(e[0])
@@ -159,8 +159,8 @@ def euler_matrix(e, M=None, axes=3):
 
 
 def inverse(M):
-    """0x0882E5F8 -> 0x08A0B978 : inverse d'une matrice affine (rotation 3 x 3 par les cofacteurs,
-    divisee par le determinant ; translation = -R^-1 t). Voies w des colonnes gardees."""
+    """0x0882E5F8 -> 0x08A0B978: inverse of an affine matrix (3 x 3 rotation by cofactors,
+    divided by the determinant; translation = -R^-1 t). The columns' w lanes kept."""
     c0, c1, c2, c3 = M
     k2 = cross(c0, c1); det = dot3(k2, c2)
     k0 = cross(c1, c2); k1 = cross(c2, c0)
@@ -174,32 +174,32 @@ def inverse(M):
 
 # ---------------------------------------------------------------- 0x089AE50C
 ORDER = (0, 0, 0, 0, 1, 13, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 18, 19, 20)   # 0x08B36438
-P_GENOU_G = (-130.0, 400.0, 0.0, 1.0)     # 0x08B36370 (dans le repere de l'os 13)
-P_GENOU_D = (130.0, -400.0, 0.0, 1.0)     # 0x08B36380 (dans le repere de l'os 1 d'origine)
-P_AVANT = (400.0, 0.0, 0.0, 1.0)          # 0x08B36390 (repere de l'os 1 d'origine)
-P_COLONNE = (130.0, 0.0, 0.0, 1.0)        # 0x08B363A0 (repere de l'os 1 recalcule)
-W_UN = 1.0                                # 0x08B362B4
+P_KNEE_G = (-130.0, 400.0, 0.0, 1.0)     # 0x08B36370 (in bone 13's frame)
+P_KNEE_D = (130.0, -400.0, 0.0, 1.0)     # 0x08B36380 (in the original bone 1's frame)
+P_BEFORE = (400.0, 0.0, 0.0, 1.0)          # 0x08B36390 (original bone 1's frame)
+P_COLUMN = (130.0, 0.0, 0.0, 1.0)        # 0x08B363A0 (recomputed bone 1's frame)
+W_ONE = 1.0                                # 0x08B362B4
 
 
 def _gram(a, b):
-    """(normalise(b - a (b . a)))."""
+    """(normalize(b - a (b . a)))."""
     d = dot3(b, a)
     return normalize(vsub(b, scl(a, d)))
 
 
 def pose_locales(quats, os_, euler):
-    """0x089AE50C(joueur, quaternions, os). quats : 23 vecteurs (dr_anim.pose, os 0, 1, 6 = positions,
-    z des os 0, 1 nie par le jeu) ; os_ : 23 matrices (colonnes), modifiees en place et rendues ;
-    euler : 23 triplets d'angles, table *(*(joueur + 0x8A4) + 0x18) (repos des os 2, 17, 21 ici)."""
+    """0x089AE50C(player, quaternions, bones). quats: 23 vectors (dr_anim.pose, bones 0, 1, 6 = positions,
+    z of bones 0, 1 negated by the game); os_: 23 matrices (columns), modified in place and returned;
+    euler: 23 angle triplets, table *(*(player + 0x8A4) + 0x18) (rest of bones 2, 17, 21 here)."""
     for k in range(22, 2, -1):
         o = ORDER[k]; os_[o] = quat_matrix(quats[k], os_[o])
-    v20 = [quats[6][0], 0.0, 0.0, W_UN]           # (os 6 : position, -400 pour la garde de Jin)
-    v10, v30, v40, v50 = list(P_GENOU_G), list(P_GENOU_D), list(P_AVANT), list(P_COLONNE)
+    v20 = [quats[6][0], 0.0, 0.0, W_ONE]           # (bone 6: position, -400 in Jin's guard stance)
+    v10, v30, v40, v50 = list(P_KNEE_G), list(P_KNEE_D), list(P_BEFORE), list(P_COLUMN)
     m1 = [list(c) for c in os_[1]]
     os_[2] = euler_matrix(euler[2], os_[2])
     v10 = tfm(os_[13], v10); v20 = tfm(os_[13], v20)
     v30 = tfm(m1, v30); v40 = tfm(m1, v40)
-    # os 1 : x vers le milieu des deux points, y vers l'avant, z = x ^ y ; puis x vers v20 + v40
+    # bone 1: x toward the middle of the two points, y forward, z = x ^ y; then x toward v20 + v40
     a = normalize(vadd(v30, v10, 3))
     b = _gram(a, v40)
     c = cross(a, b, a[3])
@@ -207,7 +207,7 @@ def pose_locales(quats, os_, euler):
     c = _gram(a, c)
     b = cross(c, a, c[3])
     os_[1] = [a, b, c, os_[1][3]]
-    # os 2 : a partir du point P_COLONNE de l'os 1 recalcule
+    # bone 2: from point P_COLUMN of the recomputed bone 1
     v50 = tfm(os_[1], v50)
     a = normalize(vsub(v30, v50))
     b = _gram(a, vsub(v40, v50))
@@ -228,9 +228,9 @@ def pose_locales(quats, os_, euler):
     return os_
 
 
-# ---------------------------------------------------------------- animation : quaternions exacts
+# ---------------------------------------------------------------- animation: exact quaternions
 PI_F = f32(math.pi)                       # vcst PI
-DOT4_PAIRS = True                         # vdot.q du JIT : (p0 + p1) + (p2 + p3) (DPPS 0xF1) ; sinon a la suite
+DOT4_PAIRS = True                         # the JIT's vdot.q: (p0 + p1) + (p2 + p3) (DPPS 0xF1); otherwise in sequence
 
 
 def dot4(a, b):
@@ -240,10 +240,10 @@ def dot4(a, b):
 
 
 def anim_quat(base, ch, rot_scale):
-    """0x0896B1F4 (os en rotation) : angles a_k = base_k 2^-15 PI + ch_k echelle, puis
-    axe d = (cos a0 sin a1, -sin a0, cos a0 cos a1) (vrot sur a0, a1 x 2/PI), q = (d sin(a2/2), cos(a2/2))
-    (vrot sur a2 x 1/PI). base : 3 s16 de la pose de base, ch : 3 entiers des canaux (dr_anim.channels),
-    rot_scale : echelle des rotations de l'animation (dr_anim.scales, deja float32)."""
+    """0x0896B1F4 (rotation bones): angles a_k = base_k 2^-15 PI + ch_k scale, then
+    axis d = (cos a0 sin a1, -sin a0, cos a0 cos a1) (vrot on a0, a1 x 2/PI), q = (d sin(a2/2), cos(a2/2))
+    (vrot on a2 x 1/PI). base: 3 s16 of the base pose, ch: the channels' 3 integers (dr_anim.channels),
+    rot_scale: the animation's rotation scale (dr_anim.scales, already float32)."""
     a = [add(mul(f32(base[k] * 2.0 ** -15), PI_F), mul(float(ch[k]), rot_scale)) for k in range(3)]
     a0, a1, a2 = mul(a[0], TWO_PI_INV), mul(a[1], TWO_PI_INV), mul(a[2], INV_PI)
     c0, s0 = vfpu_cos(a0), vfpu_sin(a0)
@@ -254,9 +254,9 @@ def anim_quat(base, ch, rot_scale):
 
 
 def matrix_quat(M):
-    """0x0896D298 : matrice (colonnes) -> quaternion de la convention de 0x0896D0A0 (le conjugue de
-    l'usuel) : |x|, |y|, |z|, |w| par les racines des quatre combinaisons de la diagonale, signes
-    pris sur la plus grande des trois premieres."""
+    """0x0896D298: matrix (columns) -> quaternion in 0x0896D0A0's convention (the conjugate of the
+    usual one): |x|, |y|, |z|, |w| from the square roots of the four combinations of the diagonal, signs
+    taken from the largest of the first three."""
     d0, d1, d2 = M[0][0], M[1][1], M[2][2]
     q4 = 0.25
     sx = dot4([d0, -d1, -d2, ONE], [q4] * 4)
@@ -267,15 +267,15 @@ def matrix_quat(M):
     x, y, z, w = r
     f15 = sub(M[1][0], M[0][1]); f12 = sub(M[0][2], M[2][0]); f13 = sub(M[2][1], M[1][2])
     f4 = add(M[0][1], M[1][0]); f3 = add(M[1][2], M[2][1]); f1 = add(M[2][0], M[0][2])
-    if sy < sx and sz < sx:                     # x le plus grand
+    if sy < sx and sz < sx:                     # x largest
         if f4 < 0: y = -y
         if f1 < 0: z = -z
         if f13 < 0: w = -w
-    elif sy < sx or not sz < sy:               # z le plus grand
+    elif sy < sx or not sz < sy:               # z largest
         if f1 < 0: x = -x
         if f3 < 0: y = -y
         if f15 < 0: w = -w
-    else:                                       # y le plus grand
+    else:                                       # y largest
         if f3 < 0: z = -z
         if f4 < 0: x = -x
         if f12 < 0: w = -w
@@ -283,13 +283,13 @@ def matrix_quat(M):
 
 
 IDENT = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
-LACET_SEUIL = fbits(0x3F3504F2)           # 0x08B30558
-LACET_AXE = (0.0, -1.0, 0.0, 0.0)         # 0x08B30554 : (0, -1, 0)
+ROOT_YAW_THRESHOLD = fbits(0x3F3504F2)           # 0x08B30558
+ROOT_YAW_AXIS = (0.0, -1.0, 0.0, 0.0)         # 0x08B30554 : (0, -1, 0)
 
 
 def atan2f(y, x):
-    """0x08A0B834 (atan2f du jeu, VFPU) : a = asin(y / |(y, x)|) (vrsq, vsat1, vasin x pi/2 ; norme
-    nulle ou infinie -> asin(1)), puis si x est negatif (bit de signe) : (y negatif ? -pi : pi) - a."""
+    """0x08A0B834 (the game's atan2f, VFPU): a = asin(y / |(y, x)|) (vrsq, vsat1, vasin x pi/2; zero
+    or infinite norm -> asin(1)), then if x is negative (sign bit): (y negative ? -pi : pi) - a."""
     d = add(mul(y, y), mul(x, x))
     r = div(ONE, sqrtf(d))
     sv = mul(y, r)
@@ -301,18 +301,18 @@ def atan2f(y, x):
     return a
 
 
-def racine_lacet(quats):
-    """0x0896C560 (si le coup n'a pas le bit 31 de son mot +0x3C) : remplace l'os 3 (racine) par le
-    seul lacet de l'os 2 (0x0896AFF8 : atan2f(-m20, m00) de sa matrice, rotation autour de -y,
-    0x0896D078) et reporte la difference dans les os 4 et 5 : M_k <- (R3')^-1 . R3 . M_k (k = 4, 5),
-    reconvertis en quaternions (0x0896D298). Rien si |m11| de l'os 3 < 0,7071. Modifie quats."""
+def apply_root_yaw(quats):
+    """0x0896C560 (if the move does not have bit 31 of its word +0x3C): replaces bone 3 (root) by
+    bone 2's yaw alone (0x0896AFF8: atan2f(-m20, m00) of its matrix, rotation about -y,
+    0x0896D078) and carries the difference into bones 4 and 5: M_k <- (R3')^-1 . R3 . M_k (k = 4, 5),
+    converted back to quaternions (0x0896D298). Nothing if bone 3's |m11| < 0.7071. Modifies quats."""
     R3 = quat_matrix(quats[3], IDENT)
-    if abs(R3[1][1]) < LACET_SEUIL: return quats
+    if abs(R3[1][1]) < ROOT_YAW_THRESHOLD: return quats
     M4 = mmul(R3, quat_matrix(quats[4], IDENT)); M5 = mmul(R3, quat_matrix(quats[5], IDENT))
     Ry = quat_matrix(quats[2])
     yaw = atan2f(-Ry[0][2], Ry[0][0])
     k = mul(yaw, INV_PI); s, c = vfpu_sin(k), vfpu_cos(k)
-    quats[3] = [mul(LACET_AXE[0], s), mul(LACET_AXE[1], s), mul(LACET_AXE[2], s), mul(ONE, c)]
+    quats[3] = [mul(ROOT_YAW_AXIS[0], s), mul(ROOT_YAW_AXIS[1], s), mul(ROOT_YAW_AXIS[2], s), mul(ONE, c)]
     inv = inverse(quat_matrix(quats[3], R3))
     for b, M in ((4, M4), (5, M5)):
         t = M[3]; M = mmul(inv, M); M[3] = t
@@ -320,13 +320,13 @@ def racine_lacet(quats):
     return quats
 
 
-def anim_pose(anim, frame, lacet=True, echelle=(1.0, 1.0, 0.0)):
-    """Tampon de quaternions que lit 0x089AE50C (joueur : 0x09B78630), image entiere `frame` :
-    0x0896B1F4 (rotations : anim_quat ; positions des os 0, 1, 6 : base + canal x echelle, w = 0),
-    z des os 0 et 1 nie (0x0896C464), puis racine_lacet (0x0896C560, sauf drapeau du coup).
-    Les canaux et la pose de base viennent de dr_anim (decodage entier, deja exact).
-    echelle = (joueur + 0x6D4, + 0x6D8, + 0x11C) : 0x089AE4DC multiplie les positions des os 0 et 1
-    par (a + c, b, c + a) (Jin : 1, 1, 0 -> sans effet ; Paul : 1,04, 1,04, 0)."""
+def anim_pose(anim, frame, root_yaw=True, scale=(1.0, 1.0, 0.0)):
+    """Quaternion buffer 0x089AE50C reads (player: 0x09B78630), integer frame `frame`:
+    0x0896B1F4 (rotations: anim_quat; positions of bones 0, 1, 6: base + channel x scale, w = 0),
+    z of bones 0 and 1 negated (0x0896C464), then root_root_yaw (0x0896C560, unless the move's flag).
+    The channels and the base pose come from dr_anim (integer decoding, already exact).
+    scale = (player + 0x6D4, + 0x6D8, + 0x11C): 0x089AE4DC multiplies the positions of bones 0 and 1
+    by (a + c, b, c + a) (Jin: 1, 1, 0 -> no effect; Paul: 1.04, 1.04, 0)."""
     import dr_anim as A
     rot, pos = A.scales(anim)
     ch = A.channels(anim, frame) if frame > 0 else [[0, 0, 0]] * A.BONES
@@ -339,16 +339,16 @@ def anim_pose(anim, frame, lacet=True, echelle=(1.0, 1.0, 0.0)):
             bs = struct.unpack_from('<3h', anim, p); p += 6
             out.append(anim_quat(bs, ch[b], rot))
     for b in (0, 1): out[b][2] = -out[b][2]
-    if lacet: racine_lacet(out)
-    a, b_, c = echelle
+    if root_yaw: apply_root_yaw(out)
+    a, b_, c = scale
     k = [add(a, c), add(b_, 0.0), add(c, a)]
     for b in (0, 1): out[b] = [mul(out[b][i], k[i]) for i in range(3)] + [out[b][3]]
     return out
 
 
-# ---------------------------------------------------------------- mains : 0x0896DAB8 / 0x0896D7AC
-H_OFF = (0, -84, -20, -4, 1, 5, 21, 4)    # 0x08B30600 (s8) : decalage de chaque code
-H_BITS = (0, 6, 4, 2, 2, 4, 6, 12)        # 0x08B30608 (s8) : bits de chaque code (7 = valeur absolue)
+# ---------------------------------------------------------------- hands: 0x0896DAB8 / 0x0896D7AC
+H_OFF = (0, -84, -20, -4, 1, 5, 21, 4)    # 0x08B30600 (s8): offset of each code
+H_BITS = (0, 6, 4, 2, 2, 4, 6, 12)        # 0x08B30608 (s8): bits of each code (7 = absolute value)
 H_W = 1.0                                 # 0x08B30610
 H_EPS = fbits(0x3727C5AC)                 # 0x08B30614, 0x08B305E4, 0x08B3072C, 0x08B30738 : 1e-5
 H_ANGLE = fbits(0x38C90FDB)               # 0x08B30618 : pi / 32768
@@ -366,10 +366,10 @@ def _s16(v):
 
 
 def hand_channels(anim, types, frame, nb):
-    """0x0896D7AC(sortie, anim, types, image, os) : 3 x nb valeurs entieres (s16) d'une image.
-    anim : octets de l'animation (u16 nombre d'images, puis deux poses de base de 3 nb s16, puis la
-    table des blocs de 16 images en demi-mots, puis les canaux) ; types : type de chaque os (5..8 =
-    rotation, decalage 4 ; sinon decalage 2)."""
+    """0x0896D7AC(out, anim, types, frame, bones): 3 x nb integer values (s16) of a frame.
+    anim: the animation's bytes (u16 frame count, then two base poses of 3 nb s16, then the
+    table of 16-frame blocks in halfwords, then the channels); types: type of each bone (5..8 =
+    rotation, shift 4; otherwise shift 2)."""
     U = lambda o: struct.unpack_from('<H', anim, o)[0]
     n = U(0)
     base = 2
@@ -408,7 +408,7 @@ def hand_channels(anim, types, frame, nb):
 
 
 def hand_quat(a):
-    """Angles entiers (x, y, z) -> quaternion, comme 0x0896DAB8 : axe = Ry . Rx . ez, angle z."""
+    """Integer angles (x, y, z) -> quaternion, as 0x0896DAB8: axis = Ry . Rx . ez, angle z."""
     ang = [mul(float(v), H_ANGLE) for v in a]
     R = euler_matrix((ang[0], ang[1]), axes=2)
     d = R[2]
@@ -418,7 +418,7 @@ def hand_quat(a):
 
 
 def hand_pose_frame(pack, index, frame):
-    """Pose entiere (image) d'une animation de main : 15 quaternions (ou positions)."""
+    """Pose at an integer frame of a hand animation: 15 quaternions (or positions)."""
     U = lambda o: struct.unpack_from('<H', pack, o)[0]
     nanim, nb = U(2), U(4)
     if index >= nanim or index < 0: index = 0
@@ -434,8 +434,8 @@ def hand_pose_frame(pack, index, frame):
 
 
 def nlerp(q0, q1, t):
-    """0x0896D0FC : q0 (+-) (1 - t) + q1 t, signe choisi par q0 . q1 >= 0, puis x rendu positif ;
-    pas de renormalisation. t <= 1e-5 : q0."""
+    """0x0896D0FC: q0 (+-) (1 - t) + q1 t, sign chosen by q0 . q1 >= 0, then x made positive;
+    no renormalization. t <= 1e-5: q0."""
     if not t > H_EPS: return list(q0)
     d = add(add(mul(q0[0], q1[0]), mul(q0[1], q1[1])), add(mul(q0[2], q1[2]), mul(q0[3], q1[3])))
     sg = 1.0 if d >= 0 else -1.0
@@ -446,9 +446,9 @@ def nlerp(q0, q1, t):
 
 
 def hand_pose(pack, index, time):
-    """0x0896DAB8(sortie, paquet, index, temps) : pose d'une animation de main au temps flottant
-    `time` (image entiere + fraction) ; fraction >= 1e-5 : rotations interpolees (nlerp) et
-    positions lineaires entre les images n et n + 1."""
+    """0x0896DAB8(out, pack, index, time): pose of a hand animation at the float time
+    `time` (integer frame + fraction); fraction >= 1e-5: rotations interpolated (nlerp) and
+    positions linear between frames n and n + 1."""
     n = math.trunc(time); frac = sub(time, float(n))
     if frac < H_EPS: return hand_pose_frame(pack, index, n)
     U = lambda o: struct.unpack_from('<H', pack, o)[0]
@@ -462,23 +462,23 @@ def hand_pose(pack, index, time):
     return out
 
 
-HAND_TABLE = 0x30        # 48 poses au plus dans la table par defaut (*(*(joueur + 0x8A4) + 0x38))
+HAND_TABLE = 0x30        # at most 48 poses in the default table (*(*(player + 0x8A4) + 0x38))
 
 
 def hand_table(pack, count=None):
-    """0x0896ECBC : table des poses de main par defaut, construite au chargement du personnage :
-    pose k = image k de l'animation 0 du paquet de mains du moveset (moveset + 0x248), k < nombre
-    d'images (0x0880BCCC) et k < 48."""
+    """0x0896ECBC: default hand pose table, built when the character loads:
+    pose k = frame k of animation 0 of the moveset's hand pack (moveset + 0x248), k < frame
+    count (0x0880BCCC) and k < 48."""
     off = struct.unpack_from('<I', pack, 8)[0] & ~1
     count = struct.unpack_from('<H', pack, off)[0] if count is None else count
     return [hand_pose(pack, 0, float(k)) for k in range(min(count, HAND_TABLE))]
 
 
 def hand_select(table, pack, anims, time, ident=0, flags=0):
-    """0x0896EF88 (une main), hors cache et hors fondu : pose de 15 quaternions.
-    time : flottant joueur + 0x844 (main 0) / + 0x858 (main 1) ; ident : demi-mot + 0x848 / + 0x85C
-    (bits 0..13 numero d'animation, bit 14 : paquet `anims` (anims_1 du personnage, joueur + 0x840)
-    au lieu du paquet du moveset). ident = 0 et time < 48 : table par defaut (0x0896EDB8)."""
+    """0x0896EF88 (one hand), without the cache and the blend: pose of 15 quaternions.
+    time: float player + 0x844 (hand 0) / + 0x858 (hand 1); ident: halfword + 0x848 / + 0x85C
+    (bits 0..13 animation number, bit 14: pack `anims` (the character's anims_1, player + 0x840)
+    instead of the moveset's pack). ident = 0 and time < 48: default table (0x0896EDB8)."""
     if ident == 0 and math.trunc(time) < HAND_TABLE:
         n = math.trunc(time); frac = sub(time, float(n))
         if frac < H_EPS: return [list(q) for q in table[n]]
@@ -487,17 +487,17 @@ def hand_select(table, pack, anims, time, ident=0, flags=0):
     return hand_pose(src, ident & 0x3FFF, time)
 
 
-HAND_OS = (51, 66)       # premiers os des doigts (main 0 : 51..65, main 1 : 66..80), 0x1CB0 / 0x2520
+HAND_OS = (51, 66)       # first finger bones (hand 0: 51..65, hand 1: 66..80), 0x1CB0 / 0x2520
 
 
-def doigts(os_, gauche, droite):
-    """0x0896F24C : ecrit les 2 x 15 os des doigts depuis les poses (quaternions) des deux mains.
-    os 51 + 3 f + j (doigt f, phalange j) <- quaternion 3 f + j de la main 0 ; main 1 (os 66..80) :
-    meme chose puis symetrie : phalange 0 -> D M D, D = diag(1, -1, 1) ; phalanges 1, 2 -> D = diag(1, -1, -1)
-    (vpfxs sur C610 / R601, C600 / R600). Translations gardees. Rend os_ modifie."""
-    for j, q in enumerate(gauche):
+def fingers(os_, left_hand, right_hand):
+    """0x0896F24C: writes the 2 x 15 finger bones from the poses (quaternions) of both hands.
+    bone 51 + 3 f + j (finger f, phalanx j) <- quaternion 3 f + j of hand 0; hand 1 (bones 66..80):
+    the same, then mirrored: phalanx 0 -> D M D, D = diag(1, -1, 1); phalanges 1, 2 -> D = diag(1, -1, -1)
+    (vpfxs on C610 / R601, C600 / R600). Translations kept. Returns os_ modified."""
+    for j, q in enumerate(left_hand):
         o = HAND_OS[0] + j; os_[o] = quat_matrix(q, os_[o])
-    for j, q in enumerate(droite):
+    for j, q in enumerate(right_hand):
         o = HAND_OS[1] + j; M = quat_matrix(q, os_[o])
         if j % 3 == 0:
             M[1] = [-M[1][0], M[1][1], -M[1][2], M[1][3]]
@@ -509,11 +509,11 @@ def doigts(os_, gauche, droite):
     return os_
 
 
-# ---------------------------------------------------------------- apres 0x089AE50C (entre P1 et A)
-# Transcriptions verifiees au bit contre l'interpreteur et les instantanes (POSE.md, section 2).
-# Elles travaillent sur la memoire du jeu (classe Mem) : les entrees sont lues a leurs adresses.
+# ---------------------------------------------------------------- after 0x089AE50C (between P1 and A)
+# Transcriptions checked bit for bit against the interpreter and the snapshots.
+# They work on the game's memory (class Mem): the inputs are read at their addresses.
 class Mem:
-    """Memoire utilisateur du jeu (24 Mo a 0x08800000), lecture / ecriture."""
+    """The game's user memory (24 MiB at 0x08800000), read / write."""
     def __init__(s, ram): s.b = bytearray(ram)
     def o(s, a): return (a & 0x3FFFFFFF) - RAM0
     def u32(s, a): return int.from_bytes(s.b[s.o(a):s.o(a) + 4], 'little')
@@ -533,8 +533,8 @@ class Mem:
         for c in range(4): s.setv4(a + 16 * c, m[c])
 
 
-ST = 0x08C8AFE4                # etat du regard, 0x54 o par joueur
-GEL = 0x08C8AFE0               # drapeau global (remet le regard a l'etat 6)
+ST = 0x08C8AFE4                # gaze state, 0x54 bytes per player
+GEL = 0x08C8AFE0               # global flag (resets the gaze to state 6)
 
 
 def neg(x): return fbits(bits(x) ^ 0x80000000)
@@ -543,7 +543,7 @@ def sign_bit(x): return bits(x) >> 31
 
 
 def vmin(a, b):
-    """vmin.s (JIT : MINSS sans SIMD : a < b ? a : b, NaN -> b)."""
+    """vmin.s (JIT: MINSS without SIMD: a < b ? a : b, NaN -> b)."""
     return a if a < b else b
 
 
@@ -554,13 +554,13 @@ def vsat1(x): return -1.0 if x < -1.0 else (1.0 if x > 1.0 else x)
 
 
 def fmodf(x, y):
-    """0x08A2F174 (fmodf de newlib, enveloppe) : reste exact."""
+    """0x08A2F174 (newlib's fmodf, wrapped): exact remainder."""
     if y == 0 or x != x or y != y or math.isinf(x): return math.nan
     return f32(math.fmod(x, y))
 
 
 def wrap(x, two_pi, pi, mpi):
-    """Motif du jeu : r = fmodf(x, 2 pi) ; r > pi -> r - 2 pi ; r < -pi -> r + 2 pi."""
+    """The game's pattern: r = fmodf(x, 2 pi); r > pi -> r - 2 pi; r < -pi -> r + 2 pi."""
     r = fmodf(x, two_pi)
     if pi < r: return sub(r, two_pi)
     if r < mpi: return add(r, two_pi)
@@ -568,7 +568,7 @@ def wrap(x, two_pi, pi, mpi):
 
 
 def qmul(a, b):
-    """0x0896D1FC : produit de quaternions (xyz = (a ^ b + b aw) + a bw ; w = aw bw - a.b)."""
+    """0x0896D1FC: quaternion product (xyz = (a ^ b + b aw) + a bw; w = aw bw - a.b)."""
     c = cross(a, b, a[3])
     c = [add(c[i], mul(b[i], a[3])) for i in range(4)]
     w = sub(mul(a[3], b[3]), dot3(a, b))
@@ -578,7 +578,7 @@ def qmul(a, b):
 
 
 def ry_cols(a):
-    """vrot [C,0,-S] / [S,0,C] sur a x 2/PI : colonnes de Ry."""
+    """vrot [C,0,-S] / [S,0,C] on a x 2/PI: columns of Ry."""
     k = mul(a, TWO_PI_INV); s, c = vfpu_sin(k), vfpu_cos(k)
     return [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]]
 
@@ -594,7 +594,7 @@ def rx_cols(a):
 
 
 def left(R, M):
-    """vtfm3 de chaque colonne (y compris la translation, R003) : R . M, voies w gardees."""
+    """vtfm3 of each column (translation included, R003): R . M, w lanes kept."""
     return [tfm(R, M[j][:3], 3) + [M[j][3]] for j in range(4)]
 
 
@@ -602,48 +602,48 @@ def transpose4(M): return [[M[r][c] for r in range(4)] for c in range(4)]
 
 
 def world(m, osj):
-    """monde(os) = monde(parent) . locale(os) ; parent = *(os + 0x80)."""
+    """world(bone) = world(parent) . local(bone); parent = *(bone + 0x80)."""
     par = m.u32(osj + 0x80)
     m.setmat(osj + 0x40, mmul(m.mat(par + 0x40), m.mat(osj)))
 
 
 def stage_bit(m, b):
-    """0x0882E1B4 (bit 5) / 0x0882E14C (bit 3) : drapeau du decor *(0x08AD87DC)[*(0x08B786D4)]."""
+    """0x0882E1B4 (bit 5) / 0x0882E14C (bit 3): stage flag *(0x08AD87DC)[*(0x08B786D4)]."""
     return (m.u32(m.u32(0x08AD87DC + 4 * m.u32(0x08B786D4))) >> b) & 1
 
 
 def flag_da18(m):
-    """0x0880DA18 : *(0x08B78348) != 0 ou *(0x08B7833C) != 0 (pause / relecture ?)."""
+    """0x0880DA18: *(0x08B78348) != 0 or *(0x08B7833C) != 0 (pause / replay?)."""
     return 1 if (m.u32(0x08B78348) or m.u32(0x08B7833C)) else 0
 
 
 def opponent(m, p):
-    """0x089ADF38 : l'autre joueur (table 0x08B75730)."""
+    """0x089ADF38: the other player (table 0x08B75730)."""
     return m.u32(0x08B75730 + (0 if m.s16(p + 0x12) else 4))
 
 
-# ---------------------------------------------------------------- regard : 0x08926EF0
-REGARD_LISTE = 0x08AEE230     # os recalcules en tete (octets, 0xFF = fin) : 0,1,2,3,4,13..16,18..20
+# ---------------------------------------------------------------- gaze: 0x08926EF0
+GAZE_LIST = 0x08AEE230     # bones recomputed first (bytes, 0xFF = end): 0,1,2,3,4,13..16,18..20
 
 
 def C(m, off): return m.f(0x08AF0000 - off)
 
 
-def regard(m, p):
+def gaze(m, p):
     os_ = m.u32(m.u32(p + 0x8A4) + 0x10)
     e1 = stage_bit(m, 5)
     pid = m.s16(p + 0x12)
     s2 = ST + 0x54 * pid
     s5 = flag_da18(m)
     opp = opponent(m, p)
-    sp20 = m.v4(m.u32(m.u32(opp + 0x8A4) + 0x10) + 0x220)       # monde de l'os 3 adverse : translation
+    sp20 = m.v4(m.u32(m.u32(opp + 0x8A4) + 0x10) + 0x220)       # world of the opponent's bone 3: translation
     s6 = os_ + 0x1B0
     M40 = m.mat(s6)
     f = add(m.f(os_ + 0x270), m.f(os_ + 0x3638))
     M40[3][0] = add(M40[3][0], f)
     M40 = mmul(m.mat(m.u32(os_ + 0x230) + 0x40), M40)
-    sp30 = list(M40[3])                                         # point des yeux (monde)
-    a = REGARD_LISTE
+    sp30 = list(M40[3])                                         # eye point (world)
+    a = GAZE_LIST
     while True:
         b = m.s8(a)
         if b < 0: break
@@ -666,7 +666,7 @@ def regard(m, p):
             if m.u16(a0 + 0x44) == 0:
                 t0 = a1; s7 = 1
             else:
-                raise NotImplementedError('regard : chemin 0x089270E8 (coup avec +0x44 non nul)')
+                raise NotImplementedError('gaze: path 0x089270E8 (move with a non-zero +0x44)')
     if m.u32(GEL): s7 = 1
     m.setf(p + 0x74, m.f(p + 0x20))
     fp = None
@@ -707,31 +707,31 @@ def regard(m, p):
         sp0 = [add(v[i], m.f(os_ + 0x7C0 + 4 * i)) for i in range(4)]
         sp0[3] = C(m, 0x1E68)
     # 0x08927334
-    regard_tronc(m, os_, p, t0, s5, sp0, m.f(p + 0x20))
+    gaze_trunk(m, os_, p, t0, s5, sp0, m.f(p + 0x20))
     two_pi, pi, mpi = C(m, 0x1E80), C(m, 0x1E7C), C(m, 0x1E78)
     m.setf(p + 0x74, wrap(add(m.f(s2 + 0x30), m.f(p + 0x20)), two_pi, pi, mpi))
     M40 = m.mat(os_ + 0x160); M40[3] = list(sp30)
-    regard_cou(m, os_, p, s7, s5, sp10, M40, 0)
+    gaze_neck(m, os_, p, s7, s5, sp10, M40, 0)
     m.setmat(os_ + 0x1F0, mmul(m.mat(m.u32(os_ + 0x230) + 0x40), m.mat(s6)))
     M40 = m.mat(os_ + 0x1F0); M40[3] = list(sp30)
-    regard_tete(m, os_, p, s7, s5, sp20, M40, 0)
+    gaze_head(m, os_, p, s7, s5, sp20, M40, 0)
     m.setmat(os_ + 0x280, mmul(m.mat(m.u32(os_ + 0x2C0) + 0x40), m.mat(os_ + 0x240)))
     m.set32(GEL, 0)
 
 
-# ---------------------------------------------------------------- tronc : 0x0892773C
-def lissage(m, p, flag, a, b, k):
-    """0x08928844 : b + (a - b) min(k, 1) (les deux chemins donnent la meme valeur)."""
+# ---------------------------------------------------------------- torso: 0x0892773C
+def smoothing(m, p, flag, a, b, k):
+    """0x08928844: b + (a - b) min(k, 1) (both paths give the same value)."""
     k = vmin(k, m.f(0x08AEE218))
     return add(b, mul(sub(a, b), k))
 
 
-def regard_tronc(m, os_, p, a2, a3, target, f21):
+def gaze_trunk(m, os_, p, a2, a3, target, f21):
     pid = m.s16(p + 0x12)
     s0 = ST + 0x54 * pid
     two_pi, pi, mpi = C(m, 0x1E60), C(m, 0x1E5C), C(m, 0x1E58)
     sp0 = [0.0, C(m, 0x1E64), 0.0, 0.0]
-    a = atan2f(neg(m.f(os_ + 0x7A0)), neg(m.f(os_ + 0x7A8)))   # colonne 1 du monde de l os 13
+    a = atan2f(neg(m.f(os_ + 0x7A0)), neg(m.f(os_ + 0x7A8)))   # column 1 of bone 13's world matrix
     f20 = wrap(sub(a, f21), two_pi, pi, mpi)
     if C(m, 0x1E54) < fabs(f20): f20 = 0.0
     if a3:
@@ -755,7 +755,7 @@ def regard_tronc(m, os_, p, a2, a3, target, f21):
         f22 = f12
         m.setf(s0 + 0x34, wrap(add(f12, f20), two_pi, pi, mpi))
         r2 = wrap(sub(m.f(s0 + 0x30), f20), two_pi, pi, mpi)
-        f0 = lissage(m, p, a2, f22, r2, f23)
+        f0 = smoothing(m, p, a2, f22, r2, f23)
         m.setf(s0 + 0x30, wrap(add(f0, f20), two_pi, pi, mpi))
         if s2 < 3 or m.s32(s0 + 0x38) < 3: m.set32(s0 + 0x38, s2)
         f12 = m.f(s0 + 0x30)
@@ -767,23 +767,23 @@ def regard_tronc(m, os_, p, a2, a3, target, f21):
     for j in (0, 1, 2, 13): world(m, os_ + 0x90 * j)
 
 
-# ---------------------------------------------------------------- cou (0x08927D08) et tete (0x089282C4)
-def vers_local(target, M):
-    """d = cible - M.c3 (w = 0), exprime dans M : tfm4(transposee(M), d)."""
+# ---------------------------------------------------------------- neck (0x08927D08) and head (0x089282C4)
+def to_local(target, M):
+    """d = target - M.c3 (w = 0), expressed in M: tfm4(transpose(M), d)."""
     d = [sub(target[i], M[3][i]) for i in range(4)]; d[3] = 0.0
     return tfm(transpose4(M), d)
 
 
-def amorti(v, ref, vel, f22, one):
-    """Motif : si vel (v - ref) < 0 et |v - ref| f22 < |vel| : ref + (v - ref) min(2 f22, 1),
-    sinon ref + (v - ref) min(f22, 1)."""
+def damping(v, ref, vel, f22, one):
+    """Pattern: if vel (v - ref) < 0 and |v - ref| f22 < |vel|: ref + (v - ref) min(2 f22, 1),
+    otherwise ref + (v - ref) min(f22, 1)."""
     dlt = sub(v, ref)
     if mul(vel, dlt) < 0.0 and mul(fabs(dlt), f22) < fabs(vel):
         return add(ref, mul(dlt, vmin(add(f22, f22), one)))
     return add(ref, mul(dlt, vmin(f22, one)))
 
 
-def regard_cou(m, os_, p, s4, a3, target, M, s3):
+def gaze_neck(m, os_, p, s4, a3, target, M, s3):
     pid = m.s16(p + 0x12)
     s0 = ST + 0x54 * pid
     if m.u32(GEL):
@@ -792,11 +792,11 @@ def regard_cou(m, os_, p, s4, a3, target, M, s3):
     one = C(m, 0x1E3C)
     if a3:
         if m.s32(s0 + 0xC) > 0:
-            cou_pose(m, os_ + 0x1B0, pid, m.f(s0 + 0x1C), m.f(s0 + 0x20))
+            neck_pose(m, os_ + 0x1B0, pid, m.f(s0 + 0x1C), m.f(s0 + 0x20))
         return
-    v = vers_local(target, M)
+    v = to_local(target, M)
     if m.s32(s0 + 0xC) <= 0:
-        raise NotImplementedError('regard_cou : chemin 0x089281F8 (compteur nul)')
+        raise NotImplementedError('gaze_neck: path 0x089281F8 (zero counter)')
     f20 = atan2f(v[2], v[1])
     if 0.0 < f20:
         if C(m, 0x1E34) < f20:
@@ -821,7 +821,7 @@ def regard_cou(m, os_, p, s4, a3, target, M, s3):
     if s1 == 3 and prev == 3: f20 = C(m, 0x1E20)
     if s1 == 4 and prev == 4: f20 = C(m, 0x1E1C)
     f20 = vmin(vmax(f20, C(m, 0x1E1C)), C(m, 0x1E20))
-    f20 = amorti(f20, f4, m.f(s0 + 0x44), f22, one)
+    f20 = damping(f20, f4, m.f(s0 + 0x44), f22, one)
     skip = False
     if s4 == 1 and not m.u32(GEL):
         lim = C(m, 0x1E18)
@@ -829,14 +829,14 @@ def regard_cou(m, os_, p, s4, a3, target, M, s3):
             f21 = f5; skip = True
     if not skip:
         f21 = vmin(vmax(f21, C(m, 0x1E14)), C(m, 0x1E10))
-        f21 = amorti(f21, f5, m.f(s0 + 0x4C), f22, one)
-    cou_pose(m, os_ + 0x1B0, pid, f20, f21)
+        f21 = damping(f21, f5, m.f(s0 + 0x4C), f22, one)
+    neck_pose(m, os_ + 0x1B0, pid, f20, f21)
     m.setf(s0 + 0x1C, f20); m.setf(s0 + 0x20, f21)
     if s1 < 3 or m.s32(s0 + 0x24) < 3: m.set32(s0 + 0x24, s1)
 
 
-def cou_pose(m, os3, pid, yaw, pitch):
-    """0x089269FC : cible R = Rx(yaw) . Rz(pitch), puis nlerp(quaternion de l'os, cible, n / 6)."""
+def neck_pose(m, os3, pid, yaw, pitch):
+    """0x089269FC: target R = Rx(yaw) . Rz(pitch), then nlerp(bone's quaternion, target, n / 6)."""
     s1 = ST + 0x54 * pid
     Rz = rz_cols(pitch)
     M = [Rz[0] + [0.0], Rz[1] + [0.0], Rz[2] + [0.0], [0.0, 0.0, 0.0, 0.0]]
@@ -847,7 +847,7 @@ def cou_pose(m, os3, pid, yaw, pitch):
     m.setmat(os3, quat_matrix(nlerp(q2, q1, t), m.mat(os3)))
 
 
-def regard_tete(m, os_, p, s4, a3, target, M, s3):
+def gaze_head(m, os_, p, s4, a3, target, M, s3):
     pid = m.s16(p + 0x12)
     s0 = ST + 0x54 * pid
     if m.u32(GEL):
@@ -856,11 +856,11 @@ def regard_tete(m, os_, p, s4, a3, target, M, s3):
     one = C(m, 0x1E08)
     if a3:
         if m.s32(s0 + 0xC) > 0:
-            tete_pose(m, os_ + 0x240, p, m.f(s0 + 0x10), m.f(s0 + 0x14))
+            head_pose(m, os_ + 0x240, p, m.f(s0 + 0x10), m.f(s0 + 0x14))
         return
-    v = vers_local(target, M)
+    v = to_local(target, M)
     if m.s32(s0 + 0xC) <= 0:
-        raise NotImplementedError('regard_tete : chemin 0x08928778 (compteur nul)')
+        raise NotImplementedError('gaze_head: path 0x08928778 (zero counter)')
     f21 = atan2f(v[2], v[1])
     s1 = 1 if 0.0 < f21 else 2
     if f21 < C(m, 0x1E04): s1 = 4
@@ -879,7 +879,7 @@ def regard_tete(m, os_, p, s4, a3, target, M, s3):
     if s1 == 3 and prev == 3: f21 = C(m, 0x1DFC)
     if s1 == 4 and prev == 4: f21 = C(m, 0x1DF8)
     f21 = vmin(vmax(f21, C(m, 0x1DF8)), C(m, 0x1DFC))
-    f21 = amorti(f21, f4, m.f(s0 + 0x44), f22, one)
+    f21 = damping(f21, f4, m.f(s0 + 0x44), f22, one)
     skip = False
     if s4 == 1 and not m.u32(GEL):
         lim = C(m, 0x1DF4)
@@ -887,15 +887,15 @@ def regard_tete(m, os_, p, s4, a3, target, M, s3):
             f20 = f5; skip = True
     if not skip:
         f20 = vmin(vmax(f20, C(m, 0x1DF0)), C(m, 0x1DEC))
-        f20 = amorti(f20, f5, m.f(s0 + 0x4C), f22, one)
-    tete_pose(m, os_ + 0x240, p, f21, f20)
+        f20 = damping(f20, f5, m.f(s0 + 0x4C), f22, one)
+    head_pose(m, os_ + 0x240, p, f21, f20)
     m.setf(s0 + 0x10, f21); m.setf(s0 + 0x14, f20)
     if s1 < 3 or m.s32(s0 + 0x18) < 3: m.set32(s0 + 0x18, s1)
 
 
-def tete_pose(m, os4, p, yaw, pitch):
-    """0x08926AC4 : cible Ry(b) . Rz(pi/2) . Rz(yaw) . Ry(pitch) (b = 0,1745 si p+0x3E = 0x1E, sinon pi/2),
-    puis nlerp(quaternion de l'os, cible, n / 6)."""
+def head_pose(m, os4, p, yaw, pitch):
+    """0x08926AC4: target Ry(b) . Rz(pi/2) . Rz(yaw) . Ry(pitch) (b = 0.1745 if p+0x3E = 0x1E, else pi/2),
+    then nlerp(bone's quaternion, target, n / 6)."""
     s2 = ST + 0x54 * m.s16(p + 0x12)
     R = ry_cols(pitch)
     M = [R[0] + [0.0], R[1] + [0.0], R[2] + [0.0], [0.0, 0.0, 0.0, 1.0]]
@@ -909,26 +909,26 @@ def tete_pose(m, os4, p, yaw, pitch):
     m.setmat(os4, quat_matrix(nlerp(q2, q1, t), m.mat(os4)))
 
 
-SCR = 0x09B78850              # etat par joueur (0x460 o) : 7 ressorts de 0x70 o, longueurs (+0x444), sol (+0x310)
+SCR = 0x09B78850              # state per player (0x460 bytes): 7 springs of 0x70 bytes, lengths (+0x444), ground (+0x310)
 
 
 def scr(m, idx, pid): return SCR + idx * 0x8C0 + pid * 0x460
 
 
 def tfm_t3(M, v):
-    """vtfm3.t avec une matrice non transposee : (colonne i . v) = R^T v (3 termes dans l'ordre)."""
+    """vtfm3.t with a non-transposed matrix: (column i . v) = R^T v (3 terms in order)."""
     return [dot3(M[i], v) for i in range(3)]
 
 
 def world_c3(m, osj):
-    """monde(os).c3 = monde(parent) . locale(os).c3 (vtfm4 : position seule)."""
+    """world(bone).c3 = world(parent) . local(bone).c3 (vtfm4: position only)."""
     par = m.u32(osj + 0x80)
     m.setv4(osj + 0x70, tfm(m.mat(par + 0x40), m.v4(osj + 0x30)))
 
 
-def ressorts(m, p, idx, flag):
-    """0x089B19FC (chemin du coup sans +0x44) : les 7 vecteurs d'impulsion (+0x50 de chaque ressort)
-    sont amortis (x 0,9, 0x08B36608), puis les octets +0x394 / +0x395 remis a 0."""
+def springs(m, p, idx, flag):
+    """0x089B19FC (path of a move without +0x44): the 7 impulse vectors (+0x50 of each spring)
+    are damped (x 0.9, 0x08B36608), then bytes +0x394 / +0x395 reset to 0."""
     if flag: return
     s0 = scr(m, idx, m.s16(p + 0x12))
     k = m.f(0x08B36608)
@@ -936,34 +936,34 @@ def ressorts(m, p, idx, flag):
         a = s0 + 0x70 * i + 0x50
         m.setv4(a, [mul(x, k) for x in m.v4(a)])
     if m.u16(m.u32(p + 0xC4) + 0x44):
-        raise NotImplementedError('ressorts : chemin 0x089B1AC4 (coup avec +0x44 non nul)')
+        raise NotImplementedError('springs: path 0x089B1AC4 (move with a non-zero +0x44)')
     s4 = s0 + 0x330
     m.b[m.o(s4 + 0x64)] = 0; m.b[m.o(s4 + 0x65)] = 0
 
 
 def sol(m, p, os_, idx, pid, t0, t1):
-    """0x089B2AF4 (chemin de la garde) : decalage vertical lisse (+0x310 du bloc), reporte dans
-    joueur + 0x764 et + 0x7A4."""
+    """0x089B2AF4 (guard stance path): smoothed vertical offset (+0x310 of the block), carried into
+    player + 0x764 and + 0x7A4."""
     s3 = scr(m, idx, pid); s2 = s3 + 0x310
     f20 = 0.0; f21 = 0.0
-    if m.u32(0x08B78308): raise NotImplementedError('sol : chemin 0x089B2EF0')
-    if m.u32(m.u32(p + 0xC4) + 0x3C) & 0x10000000: raise NotImplementedError('sol : chemin 0x089B2B98')
-    if t0: raise NotImplementedError('sol : chemin 0x089B2DBC')
-    if m.u8(p + 0x1A9): raise NotImplementedError('sol : chemin 0x089B2ED0')
+    if m.u32(0x08B78308): raise NotImplementedError('sol: path 0x089B2EF0')
+    if m.u32(m.u32(p + 0xC4) + 0x3C) & 0x10000000: raise NotImplementedError('sol: path 0x089B2B98')
+    if t0: raise NotImplementedError('sol: path 0x089B2DBC')
+    if m.u8(p + 0x1A9): raise NotImplementedError('sol: path 0x089B2ED0')
     if t1: f20 = add(f20, f21)
     if f20 < f21: f20 = f21
     f3 = add(m.f(s3 + 0x310), m.f(p + 4))
     m.setf(s3 + 0x310, f3)
-    if m.u32(0x08B640A8): raise NotImplementedError('sol : chemin 0x089B2C68')
-    if f20 < f3: raise NotImplementedError('sol : chemin 0x089B2E6C')
+    if m.u32(0x08B640A8): raise NotImplementedError('sol: path 0x089B2C68')
+    if f20 < f3: raise NotImplementedError('sol: path 0x089B2E6C')
     m.setf(s2 + 4, f21)
     m.setf(s3 + 0x310, add(mul(f3, m.f(0x08B36634)), mul(f20, m.f(0x08B36638))))
     f20 = m.f(0x08B3663C)
-    if m.u32(0x09B799D0): raise NotImplementedError('sol : chemin 0x089B2C84')
+    if m.u32(0x09B799D0): raise NotImplementedError('sol: path 0x089B2C84')
     f1 = sub(m.f(0x08B36640), m.f(p + 0x764))
     if f20 < f1 and m.f(s2) < f1: f20 = f1
-    if fabs(m.f(os_ + 0x794)) < m.f(0x08B36644): raise NotImplementedError('sol : chemin 0x089B2CF4')
-    if 0.0 < f20: raise NotImplementedError('sol : chemin 0x089B2D8C')
+    if fabs(m.f(os_ + 0x794)) < m.f(0x08B36644): raise NotImplementedError('sol: path 0x089B2CF4')
+    if 0.0 < f20: raise NotImplementedError('sol: path 0x089B2D8C')
     k = m.f(0x08B36638)
     m.setf(s2 + 8, mul(m.f(s2 + 8), k)); m.setf(s2 + 0xC, mul(m.f(s2 + 0xC), k))
     m.setf(s2, sub(m.f(s2), m.f(p + 4)))
@@ -971,12 +971,12 @@ def sol(m, p, os_, idx, pid, t0, t1):
     m.setf(p + 0x764, add(m.f(p + 0x764), f2))
     m.setf(p + 0x7A4, add(m.f(p + 0x7A4), m.f(s2)))
     if m.u32(s3 + 0x3D0 + 0x48) & 0x0F000000 == 0x09000000:
-        raise NotImplementedError('sol : chemin 0x089B2DF4')
+        raise NotImplementedError('sol: path 0x089B2DF4')
 
 
-def pied(m, a0, a1, a2, pid, leg, t1, idx, f12):
-    """0x089B0840 : position de l'extremite (a0) corrigee par le ressort (+0, +0x10) et l'impulsion
-    (+0x50) du membre ; contact au sol. Rend 1 si la position change (ecrite en a0)."""
+def foot(m, a0, a1, a2, pid, leg, t1, idx, f12):
+    """0x089B0840: the end point's position (a0) corrected by the limb's spring (+0, +0x10) and
+    impulse (+0x50); ground contact. Returns 1 if the position changes (written to a0)."""
     t2 = scr(m, idx, pid); a3 = t2 + leg * 0x70; t5 = t2 + leg * 12 + 0x3D0
     sp10 = m.v4(a0)
     imp = m.v4(a3 + 0x50)
@@ -1021,7 +1021,7 @@ def pied(m, a0, a1, a2, pid, leg, t1, idx, f12):
     if a2:
         f3 = add(f12, 0.0)
         if a1f and m.f(0x08B365F0) < fabs(sub(f3, m.f(a3 + 0x44))):
-            raise NotImplementedError('pied : chemin 0x089B0A78')
+            raise NotImplementedError('foot: path 0x089B0A78')
         m.setf(a3 + 0x4C, f3)
         f2 = sp30[1]
         if f2 < add(f3, m.f(0x08B365F4)):
@@ -1032,7 +1032,7 @@ def pied(m, a0, a1, a2, pid, leg, t1, idx, f12):
                 sp10[1] = add(sp10[1], f2); sp20[1] = add(sp20[1], f2)
                 nv = [sub(sp10[i], sp0[i]) for i in range(4)]
                 m.setv4(a3, [mul(x, m.f(0x08B365F8)) for x in nv])
-        if m.u32(t5) & 0x0F000000 == 0x09000000: raise NotImplementedError('pied : chemin 0x089B0B18')
+        if m.u32(t5) & 0x0F000000 == 0x09000000: raise NotImplementedError('foot: path 0x089B0B18')
     cur = m.v4(a0)
     d = [sub(cur[i], sp10[i]) for i in range(4)]
     if dot3(d, d) < m.f(0x08B365FC): return 0
@@ -1041,9 +1041,9 @@ def pied(m, a0, a1, a2, pid, leg, t1, idx, f12):
 
 
 def ik2(m, osa, target, osb, flag, L1, L2, ang):
-    """0x089B2590 : IK a deux os. osa (hanche / epaule) et osb (genou / coude), locales modifiees.
-    target : extremite voulue (vecteur, repere du parent de osa) ; L1, L2 : longueurs ; ang : angle
-    courant de osb (radians)."""
+    """0x089B2590: two-bone IK. osa (hip / shoulder) and osb (knee / elbow), locals modified.
+    target: wanted end point (vector, in osa's parent frame); L1, L2: lengths; ang: current angle
+    of osb (radians)."""
     s6 = add(mul(L1, L1), mul(L2, neg(L2)))
     f20 = mul(ang, m.f(0x08B36620))
     iv = math.trunc(f20) if f20 == f20 and abs(f20) < 2 ** 31 else 0x7FFFFFFF
@@ -1071,13 +1071,13 @@ def ik2(m, osa, target, osb, flag, L1, L2, ang):
     c3 = A[3]
     v110 = [sub(target[i], c3[i]) for i in range(4)]
     f20 = dot3(v110, v110)
-    if f20 < eps: raise NotImplementedError('ik2 : chemin 0x089B275C (cible confondue)')
+    if f20 < eps: raise NotImplementedError('ik2: path 0x089B275C (target at the origin)')
     rs = div(ONE, sqrtf(f20)); f22 = fabs(sqrtf(f20))
     c010 = [mul(v110[i], rs) for i in range(3)] + [v110[3]]
     c030 = cross(F[0], c010, 0.0)
     k2 = dot3(c030, c030)
     if not k2 < eps:
-        # 0x089B2A20 : rotation (Rodrigues) amenant F0 sur la direction de la cible, puis osa = R . F
+        # 0x089B2A20: rotation (Rodrigues) bringing F0 onto the target's direction, then osa = R . F
         inv = div(ONE, sqrtf(k2)); sn2 = fabs(sqrtf(k2)); cs2 = dot3(F[0], c010)
         omc = sub(ONE, cs2)
         ax = [mul(c030[i], inv) for i in range(3)]
@@ -1095,20 +1095,20 @@ def ik2(m, osa, target, osb, flag, L1, L2, ang):
     for j, row in enumerate(([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])):
         m.setv4(osb + 16 * j, row + [0.0])
     if add(L1, L2) <= f22: return
-    if f22 <= fabs(sub(L1, L2)): raise NotImplementedError('ik2 : chemin 0x089B27BC (cible trop proche)')
+    if f22 <= fabs(sub(L1, L2)): raise NotImplementedError('ik2: path 0x089B27BC (target too close)')
     f25 = add(f22, f22)
     one = m.f(0x08B3662C); mone = m.f(0x08B36628)
     c = div(add(f20, s6), mul(f25, L1))
-    if one < c: raise NotImplementedError('ik2 : chemin 0x089B2868')
-    if c < mone: raise NotImplementedError('ik2 : chemin 0x089B2984')
+    if one < c: raise NotImplementedError('ik2: path 0x089B2868')
+    if c < mone: raise NotImplementedError('ik2: path 0x089B2984')
     s = sqrtf(sub(one, mul(c, c)))
     if flag: s = neg(s)
     Rz1 = [[c, s, 0.0, 0.0], [neg(s), c, 0.0, 0.0], [0.0, 0.0, one, 0.0], [0.0, 0.0, 0.0, 1.0]]
     m.setmat(osa, mmul(m.mat(osa), Rz1))
     f12 = div(sub(f20, s6), mul(f25, L2))
-    if one < f12: raise NotImplementedError('ik2 : chemin 0x089B28CC')
-    # le jeu compare ici un mot de pile (sp+0x124 : y du produit vectoriel c030) a -1
-    if c030[1] < mone: raise NotImplementedError('ik2 : chemin 0x089B2958')
+    if one < f12: raise NotImplementedError('ik2: path 0x089B28CC')
+    # the game compares a stack word here (sp+0x124: y of the cross product c030) with -1
+    if c030[1] < mone: raise NotImplementedError('ik2: path 0x089B2958')
     f3 = sqrtf(sub(one, mul(f12, f12)))
     if flag: f3 = neg(f3)
     f2 = mul(c, f3); f1 = mul(s, f12); f0 = mul(c, f12); f3b = mul(s, f3)
@@ -1117,8 +1117,8 @@ def ik2(m, osa, target, osb, flag, L1, L2, ang):
     m.setmat(osb, mmul(m.mat(osb), Rz2))
 
 
-def ik_membre(m, pid, i1, i2, ref, osa, osb, target, flag, idx):
-    """0x089B0754 : cible exprimee dans le repere de ref (monde de l'os 13), longueurs du bloc."""
+def ik_limb(m, pid, i1, i2, ref, osa, osb, target, flag, idx):
+    """0x089B0754: target expressed in ref's frame (world of bone 13), lengths from the block."""
     s0 = scr(m, idx, pid)
     t = m.v4(target); M = m.mat(ref)
     d = [sub(t[i], M[3][i]) for i in range(3)]
@@ -1128,8 +1128,8 @@ def ik_membre(m, pid, i1, i2, ref, osa, osb, target, flag, idx):
     ik2(m, osa, loc, osb, flag, L1, L2, ang)
 
 
-def membre_fin(m, os_, a, b, c):
-    """Mondes de a, b ; locale de c = R(monde b)^T . R(monde c) (3 x 3, voies w de monde c)."""
+def limb_end(m, os_, a, b, c):
+    """Worlds of a, b; local of c = R(world b)^T . R(world c) (3 x 3, w lanes of world c)."""
     world(m, os_ + 0x90 * a); world(m, os_ + 0x90 * b)
     Wb = m.mat(os_ + 0x90 * b + 0x40); Wc = m.mat(os_ + 0x90 * c + 0x40)
     for i in range(3):
@@ -1137,28 +1137,28 @@ def membre_fin(m, os_, a, b, c):
         m.setv4(os_ + 0x90 * c + 16 * i, col)
 
 
-def jambe(m, leg, out, os_, pid, flag, idx):
-    """0x089B0C18 : pied 16 (20), genou 15 (19), hanche 14 (18), points 23, 24 (25, 26)."""
+def leg_ik(m, leg, out, os_, pid, flag, idx):
+    """0x089B0C18: foot 16 (20), knee 15 (19), hip 14 (18), points 23, 24 (25, 26)."""
     s3, t0, a3, a0, s5, s4 = (16, 0, 24, 23, 14, 15) if leg == 0 else (20, 1, 26, 25, 18, 19)
     out.append(m.v4(os_ + 0x90 * s3 + 0x70))
     s1 = os_ + 0x90 * s3 + 0x70
-    pied(m, s1, os_ + 0x90 * a3 + 0x70, os_ + 0x90 * a0 + 0x70, pid, t0, flag, idx, 0.0)
-    ik_membre(m, pid, 0, 1, os_ + 0x790, os_ + 0x90 * s5, os_ + 0x90 * s4, s1, 1, idx)
-    membre_fin(m, os_, s5, s4, s3)
+    foot(m, s1, os_ + 0x90 * a3 + 0x70, os_ + 0x90 * a0 + 0x70, pid, t0, flag, idx, 0.0)
+    ik_limb(m, pid, 0, 1, os_ + 0x790, os_ + 0x90 * s5, os_ + 0x90 * s4, s1, 1, idx)
+    limb_end(m, os_, s5, s4, s3)
 
 
-def bras(m, side, os_, pid, flag, idx):
-    """0x089B0E6C : main 8 (12) ; si elle bouge (ressort), IK epaule 5 (9) / coude 7 (11)."""
+def arm(m, side, os_, pid, flag, idx):
+    """0x089B0E6C: hand 8 (12); if it moves (spring), shoulder 5 (9) / elbow 7 (11) IK."""
     s7, t0, s0, s4, s3 = (8, 2, 5, 6, 7) if side == 0 else (12, 3, 9, 10, 11)
     v0 = os_ + 0x90 * s7
     f12 = add(mul(fabs(m.f(v0 + 0x44)), m.f(0x08B36600)), m.f(0x08B36604))
     s1 = v0 + 0x70
-    if pied(m, s1, s1, 0, pid, t0, flag, idx, f12) == 0: return
-    raise NotImplementedError('bras : chemin 0x089B0F44 (IK du bras)')
+    if foot(m, s1, s1, 0, pid, t0, flag, idx, f12) == 0: return
+    raise NotImplementedError('arm: path 0x089B0F44 (arm IK)')
 
 
-def monde(m, p, idx, os_):
-    """0x089B10B4(joueur, idx, os)."""
+def world_ik(m, p, idx, os_):
+    """0x089B10B4(player, idx, bones)."""
     mode = m.u32(0x08B7519C)
     if mode in (9, 0x28) or m.u8(p + 0x1AB): return
     s1 = (stage_bit(m, 3) ^ 1) & 0xFF
@@ -1166,7 +1166,7 @@ def monde(m, p, idx, os_):
     s5 = scr(m, idx, pid)
     m.set32(s5 + 0x3B0, 0); m.set32(s5 + 0x3C0, 0)
     s6 = flag_da18(m)
-    ressorts(m, p, idx, s6)
+    springs(m, p, idx, s6)
     sol(m, p, os_, idx, pid, s6, s1)
     m.setf(os_ + 0x74, add(m.f(os_ + 0x74), m.f(s5 + 0x310)))
     m.setf(os_ + 0x7C4, add(m.f(os_ + 0x7C4), m.f(s5 + 0x310)))
@@ -1175,90 +1175,90 @@ def monde(m, p, idx, os_):
     world(m, os_ + 0x90 * 17)
     world_c3(m, os_ + 0x90 * 23); world_c3(m, os_ + 0x90 * 24)
     out = []
-    jambe(m, 0, out, os_, pid, s6, idx)
+    leg_ik(m, 0, out, os_, pid, s6, idx)
     m.setf(os_ + 0xBB4, add(m.f(os_ + 0xBB4), m.f(s5 + 0x310)))
     world(m, os_ + 0x90 * 21)
     world_c3(m, os_ + 0x90 * 25); world_c3(m, os_ + 0x90 * 26)
-    jambe(m, 1, out, os_, pid, s6, idx)
-    if s1: raise NotImplementedError('monde : chemin 0x089B1688 (joueur + 0x870)')
+    leg_ik(m, 1, out, os_, pid, s6, idx)
+    if s1: raise NotImplementedError('world_ik: path 0x089B1688 (player + 0x870)')
     for j in (1, 2, 9, 10, 11, 12): world(m, os_ + 0x90 * j)
-    bras(m, 1, os_, pid, s6, idx)
+    arm(m, 1, os_, pid, s6, idx)
     for j in (5, 6, 7, 8): world(m, os_ + 0x90 * j)
-    bras(m, 0, os_, pid, s6, idx)
+    arm(m, 0, os_, pid, s6, idx)
     for base in (s5 + 0x3B0, s5 + 0x3C0):
         a2 = m.u32(base); a1 = m.u32(base + 4)
         x = a2 ^ a1
         m.set32(base + 0xC, x & a1); m.set32(base + 8, x & a2); m.set32(base + 4, a2)
 
 
-MONDE_EXTRA = (72, 57, 81, 86, 95, 104)
+WORLD_IK_EXTRA = (72, 57, 81, 86, 95, 104)
 
 
-def monde_final(m, p):
-    """0x089AE260 : matrice du joueur (+0x730) recopiee en +0x770 (monde du parent de l'os 0), mondes
-    des os 0..26 puis 72, 57, 81, 86, 95, 104 ; historique des extremites (0x089B16A4).
-    (0x08A0B908 empile en plus le registre VFPU M700 sur une pile de matrices : sans rapport.)"""
+def world_ik_final(m, p):
+    """0x089AE260: the player's matrix (+0x730) copied to +0x770 (world of bone 0's parent), worlds
+    of bones 0..26 then 72, 57, 81, 86, 95, 104; history of the end points (0x089B16A4).
+    (0x08A0B908 also pushes VFPU register M700 on a matrix stack: unrelated.)"""
     os_ = m.u32(m.u32(p + 0x8A4) + 0x10)
     m.setmat(p + 0x770, m.mat(p + 0x730))
     for j in range(27): world(m, os_ + 0x90 * j)
-    for j in MONDE_EXTRA: world(m, os_ + 0x90 * j)
+    for j in WORLD_IK_EXTRA: world(m, os_ + 0x90 * j)
     a1 = scr(m, 0, m.s16(p + 0x12))
     for o in (0x20, 0x90, 0x100, 0x170, 0x1E0, 0x250, 0x2C0):
         m.setv4(a1 + o + 0x10, m.v4(a1 + o))
     for o, src in ((0x20, 0x970), (0x90, 0xBB0), (0x100, 0x4F0), (0x170, 0x730), (0x1E0, 0x220), (0x250, 0x2B0), (0x2C0, 0x70)):
         m.setv4(a1 + o, m.v4(os_ + src))
     m.setf(a1 + 0x320, m.f(a1 + 0x310))
-    # 0x08A0B908 : M700 (registre VFPU, sans rapport avec la pose) empile en *(0x09BA5484) ; seuls le
-    # pointeur et le compteur sont reproduits (les 64 octets empiles ne sont pas connus ici)
+    # 0x08A0B908: M700 (VFPU register, unrelated to the pose) pushed at *(0x09BA5484); only the
+    # pointer and the counter are reproduced (the 64 pushed bytes are not known here)
     m.set32(0x09BA5484, m.u32(0x09BA5484) + 0x40)
     m.set32(0x09BA548C, m.u32(0x09BA548C) - 1)
 
 
-def _poignee(m, a):
-    """Couple (pointeur, generation) valide : *(a) si *(*(a) + 0xC) == *(a + 4), sinon remis a zero."""
+def _handle(m, a):
+    """Valid (pointer, generation) pair: *(a) if *(*(a) + 0xC) == *(a + 4), else reset to zero."""
     ptr = m.u32(a)
     if ptr and m.u32(ptr + 0xC) == m.u32(a + 4): return ptr
     m.set32(a + 4, 0); m.set32(a, 0)
     return 0
 
 
-def visage_actif(m, p):
-    """Garde de 0x0896E898 : objet de reglages 0x08974E6C(0x09B2A500, 1) -> 0x08804740(., joueur),
-    octet +0xB8 non nul. Dans les instantanes il est nul : le visage n'est pas anime."""
-    obj = _poignee(m, 0x09B2A500 + 8 + 0xE8)
+def face_active(m, p):
+    """Condition of 0x0896E898: settings object 0x08974E6C(0x09B2A500, 1) -> 0x08804740(., player),
+    byte +0xB8 non-zero. It is zero in the snapshots: the face is not animated."""
+    obj = _handle(m, 0x09B2A500 + 8 + 0xE8)
     if not obj: return False
-    a2 = _poignee(m, obj + 0x78)
-    o2 = _poignee(m, a2 + 8 * m.s16(p + 0x12) + 0x50)
+    a2 = _handle(m, obj + 0x78)
+    o2 = _handle(m, a2 + 8 * m.s16(p + 0x12) + 0x50)
     return bool(o2 and m.u8(o2 + 0xB8))
 
 
-def apres_pose(m, p):
-    """Suite de 0x089AF40C apres 0x089AE50C et les doigts : copie des 22 locales (*(+0x8A4) + 0x20),
-    regard (0x08926EF0, sauf modes 9 et 0x28), mondes / sol / jambes / bras (0x089B10B4)."""
-    if visage_actif(m, p): raise NotImplementedError('visage (0x0896E898) non transcrit')
+def after_pose(m, p):
+    """Rest of 0x089AF40C after 0x089AE50C and the fingers: copy of the 22 locals (*(+0x8A4) + 0x20),
+    gaze (0x08926EF0, except modes 9 and 0x28), worlds / ground / legs / arms (0x089B10B4)."""
+    if face_active(m, p): raise NotImplementedError('face (0x0896E898) not transcribed')
     os_ = m.u32(m.u32(p + 0x8A4) + 0x10)
     if flag_da18(m) == 0:
         dst = m.u32(m.u32(p + 0x8A4) + 0x20)
         for j in range(22): m.setmat(dst + 0x40 * j, m.mat(os_ + 0x90 * j))
-    if m.u32(0x08B7519C) not in (9, 0x28): regard(m, p)
-    if m.u32(0x08B7CBD4) & 1: raise NotImplementedError('0x089BAEE4 non transcrit')
-    monde(m, p, 0, os_)
+    if m.u32(0x08B7519C) not in (9, 0x28): gaze(m, p)
+    if m.u32(0x08B7CBD4) & 1: raise NotImplementedError('0x089BAEE4 not transcribed')
+    world_ik(m, p, 0, os_)
 
 
-# ---------------------------------------------------------------- depuis l'ISO
-# Os du jeu (0x90 o, *(*(joueur + 0x8A4) + 0x10)) -> articulation du squelette (sous-fichier 12 du
-# modele, dr_model.skeleton). Tables du jeu : angles d'Euler *(+0x18) et translations *(+0x1C) de l'os
-# k = rotations / translations de l'articulation OS_JOINT[k] du squelette (verifie au bit : 102 os sur 107).
-# Os 22..26 : pas d'articulation du fichier (os 22 : translation (0, 0, 263,1)) ; os k >= 27 : k + 4,
-# sauf 45 / 46 et 49 / 50 croises. Os 15, 19 (genoux) : articulations 29, 30 (memes angles que 16, 19
-# mais translation (440, 0, 0) au lieu de (440, -1, 0)).
+# ---------------------------------------------------------------- from the ISO
+# Game bones (0x90 bytes, *(*(player + 0x8A4) + 0x10)) -> skeleton joints (sub-file 12 of the
+# model, dr_model.skeleton). Game tables: Euler angles *(+0x18) and translations *(+0x1C) of bone
+# k = rotations / translations of the skeleton's joint OS_JOINT[k] (checked bit for bit: 102 bones of 107).
+# Bones 22..26: no joint in the file (bone 22: translation (0, 0, 263.1)); bones k >= 27: k + 4,
+# except 45 / 46 and 49 / 50 swapped. Bones 15, 19 (knees): joints 29, 30 (same angles as 16, 19
+# but translation (440, 0, 0) instead of (440, -1, 0)).
 OS_JOINT = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 4, 15, 29, 17, 21, 18, 30, 20, 22,
             None, None, None, None, None] + [k + 4 for k in range(27, 107)]
 OS_JOINT[45], OS_JOINT[46], OS_JOINT[49], OS_JOINT[50] = 50, 49, 54, 53
 
 
-def squelette(sk):
-    """Sous-fichier 12 (squelette) -> (translations, angles) par articulation, float32 du fichier."""
+def skeleton_rest(sk):
+    """Sub-file 12 (skeleton) -> (translations, angles) per joint, the file's float32."""
     n = struct.unpack_from('<H', sk, 2)[0]
     o_t, o_r = struct.unpack_from('<2I', sk, 12)
     T = [list(struct.unpack_from('<3f', sk, o_t + 12 * i)) for i in range(n)]
@@ -1267,9 +1267,9 @@ def squelette(sk):
 
 
 def os_repos(sk, n=107):
-    """Os du jeu en pose de repos : matrices (rotation d'Euler, translation de l'articulation) et
-    angles, comme les tables +0x18 / +0x1C. Os sans articulation : identite."""
-    T, E = squelette(sk)
+    """Game bones in the rest pose: matrices (Euler rotation, joint translation) and
+    angles, as the tables +0x18 / +0x1C. Bones without a joint: identity."""
+    T, E = skeleton_rest(sk)
     os_, eu = [], []
     for k in range(n):
         j = OS_JOINT[k] if k < len(OS_JOINT) else None
@@ -1278,31 +1278,31 @@ def os_repos(sk, n=107):
     return os_, eu
 
 
-def perso_de_ram(S, joueur=0):
-    """Nom du personnage du joueur (0 / 1) d'apres le nom du moveset en RAM (dr_iso_characters.json)."""
+def character_of_ram(S, player=0):
+    """Character name of player 0 / 1, from the moveset name in RAM (dr_iso_characters.json)."""
     import dr_iso as DI
-    H = DI.witness(S.ram, joueur)[0]
+    H = DI.witness(S.ram, player)[0]
     ptr = S.u32(H + 8); a = ptr if ptr >= RAM0 else H + DI.HDR + ptr
-    nom = S.raw(a, 64).split(b'\0')[0].decode('shift_jis', 'replace')
+    who = S.raw(a, 64).split(b'\0')[0].decode('shift_jis', 'replace')
     for k, v in DI.load_chars().items():
-        if v['moveset_name'] == nom: return k
-    raise SystemExit(f'personnage inconnu : {nom!r}')
+        if v['moveset_name'] == who: return k
+    raise SystemExit(f'unknown character: {who!r}')
 
 
-def coup_de_ram(S, joueur=0):
-    """Numero du coup courant (joueur + 0xC0) dans la liste des coups du moveset en RAM."""
+def move_of_ram(S, player=0):
+    """Number of the current move (player + 0xC0) in the move list of the moveset in RAM."""
     import dr_iso as DI
-    H = DI.witness(S.ram, joueur)[0]
-    return (S.u32(0x08B75930 + 0x8D0 * joueur + 0xC0) - S.u32(H + 0x1E0)) // 76
+    H = DI.witness(S.ram, player)[0]
+    return (S.u32(0x08B75930 + 0x8D0 * player + 0xC0) - S.u32(H + 0x1E0)) // 76
 
 
-def fichiers_iso(name, costume=0, iso=None, coup=None, disc=None):
-    """Animation d'un coup (par defaut la garde : coup de l'alias 1), moveset decompresse, squelette,
-    paquet de mains, depuis l'ISO."""
+def files_iso(name, costume=0, iso=None, move=None, disc=None):
+    """Animation of a move (by default the guard stance: the move of alias 1), decompressed moveset,
+    skeleton, hand pack, from the ISO."""
     import dr_iso as DI
     disc = disc or DI.Disc(iso or DI.ISO)
     g = DI.group_of(name, costume); mot = disc.lz(g + DI.GROUP['moveset'])
-    i = DI.u32(mot, 0xAC + 4) if coup is None else coup
+    i = DI.u32(mot, 0xAC + 4) if move is None else move
     mv = DI.HDR + DI.u32(mot, 0x1E0) + 76 * i
     v = DI.u32(mot, mv + 8)
     if v & 0x8000: pack = disc.raw(DI.COMMON_ANIM)
@@ -1310,31 +1310,31 @@ def fichiers_iso(name, costume=0, iso=None, coup=None, disc=None):
         c = disc.raw(g + DI.GROUP['anims']); o, size = struct.unpack_from('<II', c, 4); pack = c[o:o + size]
     import dr_anim as A
     anim = pack[A.pack_offsets(pack)[v & 0x3FFF]:]
-    lacet = not DI.u32(mot, mv + 0x3C) >> 31 if mv + 0x40 <= len(mot) else True
+    root_yaw = not DI.u32(mot, mv + 0x3C) >> 31 if mv + 0x40 <= len(mot) else True
     model = disc.raw(g + DI.GROUP['model'])
     n = struct.unpack_from('<I', model, 0)[0]
     subs = [model[o:o + sz] for o, sz in (struct.unpack_from('<II', model, 4 + 8 * k) for k in range(n))]
     hands = mot[DI.HDR + DI.u32(mot, 0x248):]
-    return dict(anim=anim, lacet=lacet, moveset=mot, skeleton=subs[12], hands=hands)
+    return dict(anim=anim, root_yaw=root_yaw, moveset=mot, skeleton=subs[12], hands=hands)
 
 
-GARDE_MAINS = (2.0, 1.0)     # joueur + 0x844 / + 0x858 dans la garde du Practice (Jin et Paul)
+STANCE_HAND_POSES = (2.0, 1.0)     # player + 0x844 / + 0x858 in Practice's guard stance (Jin and Paul)
 
 
-def garde(name, frame, mains=GARDE_MAINS, costume=0, iso=None, files=None):
-    """Pose locale complete d'une image de la garde, sans emulateur : os 0..21 (0x089AE50C) et doigts
-    (os 51..80). Rend (os, quaternions). Les os 22..50 (aides, poses par 0x089CA440) et le cou, la tete,
-    les jambes (retouches apres, 0x089B10B4) ne sont pas calcules ici."""
-    F = files or fichiers_iso(name, costume, iso)
+def stance(name, frame, hand_poses=STANCE_HAND_POSES, costume=0, iso=None, files=None):
+    """Full local pose of a guard stance frame, without an emulator: bones 0..21 (0x089AE50C) and fingers
+    (bones 51..80). Returns (bones, quaternions). Bones 22..50 (helpers, posed by 0x089CA440) and the neck, head,
+    legs (adjusted afterwards, 0x089B10B4) are not computed here."""
+    F = files or files_iso(name, costume, iso)
     os_, eu = os_repos(F['skeleton'])
-    q = anim_pose(F['anim'], frame, F['lacet'])
+    q = anim_pose(F['anim'], frame, F['root_yaw'])
     pose_locales([list(x) for x in q], os_, eu)
     table = hand_table(F['hands'])
-    doigts(os_, *(hand_select(table, F['hands'], None, t) for t in mains))
+    fingers(os_, *(hand_select(table, F['hands'], None, t) for t in hand_poses))
     return os_, q
 
 
-# ---------------------------------------------------------------- instantanes
+# ---------------------------------------------------------------- snapshots
 class Snap:
     def __init__(s, path):
         s.ram = Path(str(path) + '.bin').read_bytes()
@@ -1349,8 +1349,8 @@ class Snap:
 def pack_mat(M): return b''.join(struct.pack('<4f', *c) for c in M)
 
 
-def entrees_p0(S):
-    """Entrees de 0x089AE50C lues dans un instantane P0 (registres a0, a1, a2)."""
+def entries_p0(S):
+    """Inputs of 0x089AE50C read from a P0 snapshot (registers a0, a1, a2)."""
     pl, qa, oa = S.gpr('a0'), S.gpr('a1'), S.gpr('a2')
     quats = [S.f(qa + 16 * k, 4) for k in range(23)]
     os_ = [S.mat(oa + 0x90 * k) for k in range(23)]
@@ -1359,9 +1359,9 @@ def entrees_p0(S):
     return pl, oa, quats, os_, euler
 
 
-def ecart_mat(a, b):
-    """(degres, mm) entre deux matrices 4 x 4 (colonnes ; octets ou listes) : angle de la rotation relative
-    (partie antisymetrique, insensible aux defauts d'orthonormalite), distance des translations."""
+def gap_mat(a, b):
+    """(degrees, mm) between two 4 x 4 matrices (columns; bytes or lists): angle of the relative rotation
+    (antisymmetric part, insensitive to orthonormality defects), distance between the translations."""
     if isinstance(a, (bytes, bytearray)): a = [list(struct.unpack_from('<4f', a, 16 * c)) for c in range(4)]
     if isinstance(b, (bytes, bytearray)): b = [list(struct.unpack_from('<4f', b, 16 * c)) for c in range(4)]
     if any(x != x for c in a for x in c) or any(x != x for c in b for x in c): return math.inf, math.inf
@@ -1370,34 +1370,34 @@ def ecart_mat(a, b):
     v = ((D[2][1] - D[1][2]) / 2, (D[0][2] - D[2][0]) / 2, (D[1][0] - D[0][1]) / 2)
     s = min(1.0, math.sqrt(sum(x * x for x in v)))
     ang = math.degrees(math.asin(s))
-    if sum(D[i][i] for i in range(3)) < 1.0: ang = 180.0 - ang      # rotation de plus de 90 degres
+    if sum(D[i][i] for i in range(3)) < 1.0: ang = 180.0 - ang      # rotation of more than 90 degrees
     return ang, math.sqrt(sum((a[3][i] - b[3][i]) ** 2 for i in range(3)))
 
 
-class Bilan:
-    """Compte d'objets au bit pres et ecart maximal (degres, mm) avec l'objet en cause."""
-    def __init__(s, nom): s.nom, s.n, s.bit, s.deg, s.mm, s.pire = nom, 0, 0, 0.0, 0.0, None
-    def ajoute(s, a, b, ident=None):
+class Summary:
+    """Count of bit-exact objects and maximum deviation (degrees, mm) with the object responsible."""
+    def __init__(s, who): s.who, s.n, s.bit, s.deg, s.mm, s.worst = who, 0, 0, 0.0, 0.0, None
+    def added(s, a, b, ident=None):
         s.n += 1
         if bytes(a) == bytes(b): s.bit += 1; return
-        d, t = ecart_mat(a, b)
-        if (d, t) > (s.deg, s.mm) or s.pire is None: s.pire = ident
+        d, t = gap_mat(a, b)
+        if (d, t) > (s.deg, s.mm) or s.worst is None: s.worst = ident
         s.deg, s.mm = max(s.deg, d), max(s.mm, t)
     def __str__(s):
-        if s.bit == s.n: return f'{s.nom} : {s.n}/{s.n} au bit pres'
-        return (f'{s.nom} : {s.bit}/{s.n} au bit pres, ecart max {s.deg:.4f} deg / {s.mm:.4f} mm'
-                + (f' (pire : {s.pire})' if s.pire is not None else ''))
+        if s.bit == s.n: return f'{s.who}: {s.n}/{s.n} bit-exact'
+        return (f'{s.who}: {s.bit}/{s.n} bit-exact, max deviation {s.deg:.4f} deg / {s.mm:.4f} mm'
+                + (f' (worst: {s.worst})' if s.worst is not None else ''))
 
 
-def verifie(snaps=SNAPS):
-    """0x089AE50C (P0 -> P1) et doigts (A) depuis les entrees des instantanes."""
+def check(snaps=SNAPS):
+    """0x089AE50C (P0 -> P1) and fingers (A) from the snapshots' inputs."""
     out = []
     for k in range(3):
         P0, P1 = Snap(snaps / f'f{k}_P0'), Snap(snaps / f'f{k}_P1')
-        pl, oa, quats, os_, euler = entrees_p0(P0)
+        pl, oa, quats, os_, euler = entries_p0(P0)
         res = pose_locales(quats, [[list(c) for c in m] for m in os_], euler)
-        b = Bilan(f'image {k} : 0x089AE50C, os 0..22')
-        for j in range(23): b.ajoute(pack_mat(res[j]), P1.raw(oa + 0x90 * j, 0x40), f'os {j}')
+        b = Summary(f'frame {k}: 0x089AE50C, bones 0..22')
+        for j in range(23): b.added(pack_mat(res[j]), P1.raw(oa + 0x90 * j, 0x40), f'bone {j}')
         print(b); out.append(b)
         A = Snap(snaps / f'f{k}_A')
         hp = A.u32(pl + 0x83C)
@@ -1411,12 +1411,12 @@ def verifie(snaps=SNAPS):
             t = A.f(bb + 8)[0]; ident = struct.unpack('<H', A.raw(bb + 0xC, 2))[0]
             hands.append(hand_select(table, pack, A.raw(A.u32(bb + 4), 0x10000), t, ident))
         fos = [A.mat(oa + 0x90 * j) for j in range(81)]
-        res = doigts([[list(c) for c in m] for m in fos], hands[0], hands[1])
-        b = Bilan(f'image {k} : doigts os 51..80 (table des mains {"identique" if want_t == got_t else "DIFFERENTE"})')
+        res = fingers([[list(c) for c in m] for m in fos], hands[0], hands[1])
+        b = Summary(f'frame {k}: fingers, bones 51..80 (hand table {"identical" if want_t == got_t else "DIFFERENT"})')
         for j in range(51, 81):
             want = A.raw(oa + 0x90 * j, 0x40); got = bytearray(pack_mat(res[j]))
-            got[0x30:0x3C] = want[0x30:0x3C]                       # translations non ecrites par 0x0896F24C
-            b.ajoute(got, want, f'os {j}')
+            got[0x30:0x3C] = want[0x30:0x3C]                       # translations not written by 0x0896F24C
+            b.added(got, want, f'bone {j}')
         print(b); out.append(b)
     return out
 
@@ -1425,81 +1425,81 @@ J1 = 0x08B75930
 
 
 def zones_j1(S, p=J1):
-    """Zones memoire de J1 ecrites par la chaine : os (107 x 0x90), copie des locales, etat du regard,
-    bloc +0x460, champs du joueur."""
+    """Player 1's memory areas the chain writes: bones (107 x 0x90), copy of the locals, gaze state,
+    block +0x460, player fields."""
     os_ = S.u32(S.u32(p + 0x8A4) + 0x10); cp = S.u32(S.u32(p + 0x8A4) + 0x20)
-    return {'os (locales et mondes)': (os_, os_ + 107 * 0x90), 'copie +0x20': (cp, cp + 22 * 0x40),
-            'etat du regard': (ST, ST + 0x54), 'bloc 0x09B78850': (SCR, SCR + 0x460),
-            'joueur +0x74': (p + 0x74, p + 0x78), 'joueur +0x764..0x7B0': (p + 0x764, p + 0x7B0)}
+    return {'bones (local and world)': (os_, os_ + 107 * 0x90), 'copy +0x20': (cp, cp + 22 * 0x40),
+            'gaze state': (ST, ST + 0x54), 'block 0x09B78850': (SCR, SCR + 0x460),
+            'player +0x74': (p + 0x74, p + 0x78), 'player +0x764..0x7B0': (p + 0x764, p + 0x7B0)}
 
 
 def compare(m, A, zones):
     out = []
     for name, (lo, hi) in zones.items():
         bad = [x for x in range(lo, hi, 4) if m.b[x - RAM0:x - RAM0 + 4] != A.raw(x, 4)]
-        if bad: out.append(f'{name} : {len(bad)} mots')
+        if bad: out.append(f'{name}: {len(bad)} words')
     return out
 
 
-def bilan_os(m, A, p=J1, nom=''):
-    """Os de J1 (locales et mondes) contre A, en degres et mm."""
+def summary_os(m, A, p=J1, who=''):
+    """Player 1's bones (locals and worlds) against A, in degrees and mm."""
     oa = A.u32(A.u32(p + 0x8A4) + 0x10)
-    b = Bilan(nom)
+    b = Summary(who)
     for j in range(107):
-        for o, t in ((0, 'locale'), (0x40, 'monde')):
+        for o, t in ((0, 'local'), (0x40, 'world')):
             a = oa + 0x90 * j + o
-            b.ajoute(m.b[a - RAM0:a - RAM0 + 0x40], A.raw(a, 0x40), f'os {j} {t}')
+            b.added(m.b[a - RAM0:a - RAM0 + 0x40], A.raw(a, 0x40), f'bone {j} {t}')
     return b
 
 
-def verifie_monde(snaps=SNAPS):
-    """Etape P1 -> A (regard, mondes, jambes, mondes finaux) puis chaine complete P0 -> A."""
+def check_world_ik(snaps=SNAPS):
+    """Step P1 -> A (gaze, worlds, legs, final worlds), then the full chain P0 -> A."""
     out = []
     for k in range(3):
         P0, P1, A = (Snap(snaps / f'f{k}_{t}') for t in ('P0', 'P1', 'A'))
         m = Mem(P1.ram)
-        apres_pose(m, J1); monde_final(m, J1)
-        b = bilan_os(m, A, nom=f'image {k} : P1 -> A (regard, mondes, jambes), os')
-        autres = [z for z in compare(m, A, zones_j1(A)) if not z.startswith('os')]
-        print(b, ('; autres zones differentes : ' + ', '.join(autres)) if autres else ''); out.append(b)
+        after_pose(m, J1); world_ik_final(m, J1)
+        b = summary_os(m, A, who=f'frame {k}: P1 -> A (gaze, worlds, legs), bones')
+        others = [z for z in compare(m, A, zones_j1(A)) if not z.startswith('os')]
+        print(b, ('; other areas differ: ' + ', '.join(others)) if others else ''); out.append(b)
         m = Mem(P0.ram)
-        pl, oa, quats, os0, euler = entrees_p0(P0)
+        pl, oa, quats, os0, euler = entries_p0(P0)
         res = pose_locales(quats, [[list(c) for c in mm] for mm in os0], euler)
         for j in range(23): m.setmat(oa + 0x90 * j, res[j])
         pack = P0.raw(P0.u32(pl + 0x83C), 0x10000)
         table = hand_table(pack)
         hands = [hand_select(table, pack, None, P0.f(pl + 0x83C + 20 * h + 8)[0]) for h in range(2)]
-        fos = doigts([m.mat(oa + 0x90 * j) for j in range(81)], *hands)
+        fos = fingers([m.mat(oa + 0x90 * j) for j in range(81)], *hands)
         for j in range(51, 81): m.setmat(oa + 0x90 * j, fos[j])
-        apres_pose(m, J1); monde_final(m, J1)
-        b = bilan_os(m, A, nom=f'image {k} : P0 -> A (chaine complete), os')
+        after_pose(m, J1); world_ik_final(m, J1)
+        b = summary_os(m, A, who=f'frame {k}: P0 -> A (full chain), bones')
         print(b); out.append(b)
     return out
 
 
-def verifie_iso(snaps=SNAPS, iso=None):
-    """Chaine depuis l'ISO (personnage et coup lus dans la RAM) contre les instantanes : quaternions de P0
-    (image = joueur + 0xA8 - 1), tables du jeu (+0x18, +0x1C, paquet de mains), os de P1 et doigts de A."""
+def check_iso(snaps=SNAPS, iso=None):
+    """Chain from the ISO (character and move read from RAM) against the snapshots: quaternions of P0
+    (frame = player + 0xA8 - 1), game tables (+0x18, +0x1C, hand pack), bones of P1 and fingers of A."""
     import dr_iso as DI
     try: disc = DI.Disc(iso or DI.ISO)
     except (OSError, SystemExit) as e:
-        print(f'ISO indisponible ({e}) : verification depuis l ISO sautee'); return []
+        print(f'ISO unavailable ({e}): check from the ISO skipped'); return []
     out = []
     cache = {}
     for k in range(3):
         P0, P1, A_ = (Snap(snaps / f'f{k}_{t}') for t in ('P0', 'P1', 'A'))
-        pl, oa, quats, os0, euler = entrees_p0(P0)
-        nom, coup = perso_de_ram(P0), coup_de_ram(P0)
-        if (nom, coup) not in cache:
+        pl, oa, quats, os0, euler = entries_p0(P0)
+        who, move = character_of_ram(P0), move_of_ram(P0)
+        if (who, move) not in cache:
             F = None
-            for costume in range(len(DI.load_chars()[nom]['groups'])):
-                F = fichiers_iso(nom, costume, coup=coup, disc=disc)
+            for costume in range(len(DI.load_chars()[who]['groups'])):
+                F = files_iso(who, costume, move=move, disc=disc)
                 if F['hands'][:0x800] == P0.raw(P0.u32(pl + 0x83C), 0x800): break
-            cache[nom, coup] = F
-        F = cache[nom, coup]
+            cache[who, move] = F
+        F = cache[who, move]
         frame = int(sub(P0.f(pl + 0xA8)[0], ONE))
         ech = (P0.f(pl + 0x6D4)[0], P0.f(pl + 0x6D8)[0], P0.f(pl + 0x11C)[0])
-        q = anim_pose(F['anim'], frame, F['lacet'], ech)
+        q = anim_pose(F['anim'], frame, F['root_yaw'], ech)
         ram_q = [P0.f(P0.gpr('a1') + 16 * j, 4) for j in range(23)]
         dq = max(abs(a - b) for x, y in zip(q, ram_q) for a, b in zip(x, y))
         nq = sum(1 for x, y in zip(q, ram_q) if struct.pack('<4f', *x) != struct.pack('<4f', *y))
@@ -1509,29 +1509,29 @@ def verifie_iso(snaps=SNAPS, iso=None):
                    and struct.pack('<3f', *eu[j]) == P0.raw(P0.u32(o + 0x18) + 12 * j, 12)
                    for j in range(107) if OS_JOINT[j] is not None)
         h_ok = F['hands'][:0x800] == P0.raw(P0.u32(pl + 0x83C), 0x800)
-        os_, _ = garde(nom, frame, mains=(P0.f(pl + 0x844)[0], P0.f(pl + 0x858)[0]), files=F)
-        b = Bilan(f'image {k} ({nom}, coup {coup}, animation {frame}) depuis l ISO : os 0..21 contre P1')
-        for j in range(22): b.ajoute(pack_mat(os_[j]), P1.raw(oa + 0x90 * j, 0x40), f'os {j}')
-        bd = Bilan('doigts contre A')
+        os_, _ = stance(who, frame, hand_poses=(P0.f(pl + 0x844)[0], P0.f(pl + 0x858)[0]), files=F)
+        b = Summary(f'frame {k} ({who}, move {move}, animation {frame}) from the ISO: bones 0..21 against P1')
+        for j in range(22): b.added(pack_mat(os_[j]), P1.raw(oa + 0x90 * j, 0x40), f'bone {j}')
+        bd = Summary('fingers against A')
         for j in range(51, 81):
             want = A_.raw(oa + 0x90 * j, 0x40); got = bytearray(pack_mat(os_[j])); got[0x30:0x3C] = want[0x30:0x3C]
-            bd.ajoute(got, want, f'os {j}')
-        print(f'{b} ; {bd} ; quaternions {23 - nq}/23 au bit (ecart max {dq:.2e}) ; tables os '
-              f'{"exactes" if t_ok else "DIFFERENTES"} ; paquet de mains {"identique" if h_ok else "DIFFERENT"}')
+            bd.added(got, want, f'bone {j}')
+        print(f'{b}; {bd}; quaternions {23 - nq}/23 bit-exact (max deviation {dq:.2e}); bone tables '
+              f'{"exact" if t_ok else "DIFFERENT"}; hand pack {"identical" if h_ok else "DIFFERENT"}')
         out += [b, bd]
     return out
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('cmd', nargs='?', default='verifie', choices=['verifie'])
+    ap.add_argument('cmd', nargs='?', default='check', choices=['check'])
     ap.add_argument('--snaps', type=Path, default=SNAPS)
-    ap.add_argument('--iso', type=Path, help='image de Dark Resurrection (defaut : dr_iso.ISO)')
+    ap.add_argument('--iso', type=Path, help='Dark Resurrection disc image (default: dr_iso.ISO)')
     a = ap.parse_args()
-    res = verifie(a.snaps) + verifie_monde(a.snaps) + verifie_iso(a.snaps, a.iso)
+    res = check(a.snaps) + check_world_ik(a.snaps) + check_iso(a.snaps, a.iso)
     n = sum(b.n for b in res); bit = sum(b.bit for b in res)
-    print(f'BILAN : {bit}/{n} matrices au bit pres, ecart max {max(b.deg for b in res):.4f} deg / '
-          f'{max(b.mm for b in res):.3f} mm (sin / cos / asin de la VFPU approches par math : vfpu.py)')
+    print(f'SUMMARY: {bit}/{n} matrices bit-exact, max deviation {max(b.deg for b in res):.4f} deg / '
+          f'{max(b.mm for b in res):.3f} mm (VFPU sin / cos / asin approximated with math: vfpu.py)')
 
 
 if __name__ == '__main__':

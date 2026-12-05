@@ -17,6 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "crash_trace.h"   /* psx_on_exit */
 #include "savestate.h"
 #include "touch_controls.h"
 
@@ -34,11 +35,12 @@ int main(int argc, char** argv);
 static volatile int s_menu_paused;
 static volatile int s_back_to_launcher;
 
-/* The runtime leaves with std::exit (main.cpp, on SDL_QUIT, once the memory
- * cards are flushed): no Java code runs after it. So the new start is asked
- * for here, from the exit itself (atexit) or main's return, while the app is
- * still in the foreground: the activity's relaunchOnLauncher() starts it
- * again, and Android starts that in a new process once this one is gone. */
+/* The runtime leaves with psx_host_exit (main.cpp, on SDL_QUIT, once the
+ * memory cards are flushed): no Java code runs after it. So the new start is
+ * asked for here, from the exit itself (psx_on_exit) or main's return, while
+ * the app is still in the foreground: the activity's relaunchOnLauncher()
+ * starts it again, and Android starts that in a new process once this one is
+ * gone. */
 static void relaunch_if_asked(void)
 {
     if (!s_back_to_launcher) return;
@@ -217,7 +219,7 @@ int SDL_main(int argc, char** argv)
     args[count++] = "./main";
     for (int i = 1; i < argc && count < 63; i++) args[count++] = argv[i];
     args[count] = NULL;
-    atexit(relaunch_if_asked);   /* Back to launcher (see relaunch_if_asked) */
+    psx_on_exit(relaunch_if_asked);   /* Back to launcher (see relaunch_if_asked) */
     const int code = main(count, args);
     relaunch_if_asked();
     return code;

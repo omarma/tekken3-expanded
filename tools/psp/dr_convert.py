@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """Dark Resurrection (PSP) animations converted to TTT1 clips for the Tekken 3 runtime.
 
-    python tools/psp/dr_convert.py fetch-b1 [rev]          the pose code of session B1, pinned
-    python tools/psp/dr_convert.py calibrate [--char Paul]  bone offsets from the identical moves
-    python tools/psp/dr_convert.py check <command> [...]    a converted identical move against TTT1
+    python tools/psp/dr_convert.py calibrate --char KEY      bone offsets from the identical moves
+    python tools/psp/dr_convert.py check --char KEY <command> [...]   a converted identical move against TTT1
 
 A DR fighter on its DR moveset plays packs in the TTT1 format (motion mode 4,
-src/tekken3_native_moves.c; PSP-DR.md "A3 : conception"): a clip is 57
-channels a frame, the polar root (heading, height, distance) then 18 local
-rotations for the TTT1 skeleton, which the runtime turns onto the native's own.
+src/tekken3_native_moves.c): a clip is 57 channels a frame, the polar root
+(heading, height, distance) then 18 local rotations for the TTT1 skeleton,
+which the runtime turns onto the native's own.
 
 DR side: the animation's quaternions and the game's own pass to local bone
 matrices (0x089AE50C, spine rebuilt from its fixed points), transcribed to
-the bit by session B1 (tools/psp/dr_pose.py of wip/dr/b1-model, read from
-workspace/dr-a3/b1, fetch-b1), then world frames through the skeleton
+the bit (tools/psp/dr_pose_fit.py), then world frames through the skeleton
 (sub-file 12 of the model). The knees the animation drives are joints 29 and
 30; their twins 16 and 19, which carry the shins in the file's hierarchy,
 take the same local.
@@ -23,23 +21,24 @@ constant rotation per row (the two skeletons' rest frames differ), in TTT1's
 world (a constant basis C); its local rotation is then its parent's frame
 inverted times its own, written as the runtime reads it (Rz(z) Ry(-y) Rx(-x),
 16-bit angles). calibrate fits C and the per-row offsets on the moves the
-balance sheet calls identical (same frames in DR and TTT1): Paul's DR and
-TTT1 clips of those moves are the same motion, re-encoded. TTT1's pose k is
-DR's frame k (frame 0: the animation's base pose), measured: one frame either
-way fits 2 to 3 degrees worse.
+balance sheet calls identical (same frames in DR and TTT1): the fighter's DR
+and TTT1 clips of those moves are the same motion, re-encoded. TTT1's pose k
+is DR's frame k (frame 0: the animation's base pose), measured: one frame
+either way fits 2 to 3 degrees worse.
 
-Run with a Python that has numpy (C:\\TekkenProject\\venv-import).
+Run with a Python that has numpy.
 """
-import argparse, copy, itertools, json, math, struct, subprocess, sys
+import argparse, copy, itertools, json, math, os, struct, subprocess, sys
 from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-WORK = ROOT / 'workspace/dr-a3'
-B1 = WORK / 'b1'
-B1_REV = 'cc442059'                    # wip/dr/b1-model, 2026-10-24
-sys.path[:0] = [str(HERE), str(ROOT / 'tools/t5')]
+WORK = ROOT / 'workspace/dr-convert'
+# The pose code the animations were fitted and validated on (tools/psp/dr_pose_fit.py, 2026-10-24): the
+# samples' cache and the calibration name it.
+POSE_REV = 'dr_pose_fit'
+sys.path[:0] = [str(HERE), str(ROOT / 'tools'), str(ROOT / 'tools/t5')]
 
 K = 2 * math.pi / 65536
 # TTT1 skeleton (tools/ttt1/anim_model.py, src/tekken3_ttt1_basis.h): the
@@ -132,33 +131,17 @@ def slerp_matrix(A, B, t):
 
 # ---------------------------------------------------------------- DR
 
-def b1_pose():
-    # B1's pose code at B1_REV, committed as dr_pose_a3.py (the animations were fitted and validated on
-    # it); fetch-b1 still copies another revision into workspace/dr-a3/b1 for comparisons.
-    import dr_pose_a3
-    return dr_pose_a3
-
-
-def fetch_b1(rev):
-    """B1's tools/psp at `rev`, into workspace/dr-a3/b1 (its worktree is in use: read the branch)."""
-    names = subprocess.run(['git', 'ls-tree', '--name-only', rev, 'tools/psp/'], cwd=ROOT, check=True,
-                           capture_output=True, text=True).stdout.split()
-    (B1 / 'data').mkdir(parents=True, exist_ok=True)
-    for n in names + subprocess.run(['git', 'ls-tree', '--name-only', rev, 'tools/psp/data/'], cwd=ROOT, check=True,
-                                    capture_output=True, text=True).stdout.split():
-        if not n.endswith(('.py', '.json')): continue
-        blob = subprocess.run(['git', 'show', f'{rev}:{n}'], cwd=ROOT, check=True, capture_output=True).stdout
-        (B1 / ('data' if '/data/' in n else '') / Path(n).name).write_bytes(blob)
-    (B1 / 'REV').write_text(subprocess.run(['git', 'rev-parse', rev], cwd=ROOT, check=True, capture_output=True,
-                                           text=True).stdout)
-    print(f'B1 pose code of {rev} -> {B1}')
+def pose_code():
+    # DR's pose code at POSE_REV, the animations were fitted and validated on it.
+    import dr_pose_fit
+    return dr_pose_fit
 
 
 class DRChar:
     """A DR fighter read from the ISO: moveset, animations, skeleton."""
-    def __init__(s, name='Paul', costume=0):
+    def __init__(s, name, costume=0):
         import dr_iso as D, dr_anim as A
-        s.D, s.A, s.P = D, A, b1_pose()
+        s.D, s.A, s.P = D, A, pose_code()
         disc = D.Disc(D.ISO)
         g = D.group_of(name, costume)
         s.mot = disc.lz(g + D.GROUP['moveset'])
@@ -169,15 +152,15 @@ class DRChar:
                                             for k in range(struct.unpack_from('<I', model, 0)[0]))]
         s.skeleton = sk = subs[12]
         n = struct.unpack_from('<H', sk, 2)[0]
-        s.scale = struct.unpack_from('<f', sk, 4)[0]          # Paul 1,04 (dr_pose.anim_pose, echelle)
+        s.scale = struct.unpack_from('<f', sk, 4)[0]          # about 1.04 (dr_pose_fit.anim_pose's scale)
         po = struct.unpack_from('<I', sk, 8)[0]
         s.parent = [struct.unpack_from('<i', sk, po + 4 * i)[0] for i in range(n)]
         s.rest_os, s.rest_eu = s.P.os_repos(sk)
-        T, E = s.P.squelette(sk)
+        T, E = s.P.skeleton_rest(sk)
         s.rest = [np.array(s.P.euler_matrix(E[j], [None, None, None, T[j] + [1.0]])).T for j in range(n)]
 
     def move(s, i):
-        """(animation bytes, root yaw flag) of move i (dr_iso cmd_anim, dr_pose fichiers_iso)."""
+        """(animation bytes, root yaw flag) of move i (dr_iso cmd_anim, dr_pose files_iso)."""
         D = s.D
         mv = D.HDR + D.u32(s.mot, 0x1E0) + 76 * i
         v = D.u32(s.mot, mv + 8)
@@ -187,10 +170,10 @@ class DRChar:
     def frames(s, anim):
         return struct.unpack_from('<H', anim, 0)[0]
 
-    def world(s, anim, frame, lacet=True):
+    def world(s, anim, frame, root_yaw=True):
         """World matrices (4 x 4) of joints 0..22 at an animation frame, and the root position."""
         P = s.P
-        q = P.anim_pose(anim, frame, lacet, (s.scale, s.scale, 0.0))
+        q = P.anim_pose(anim, frame, root_yaw, (s.scale, s.scale, 0.0))
         os_ = P.pose_locales([list(x) for x in q], copy.deepcopy(s.rest_os), s.rest_eu)
         loc = list(s.rest)
         for k, j in enumerate(P.OS_JOINT[:23]):
@@ -207,22 +190,23 @@ class DRChar:
 # ---------------------------------------------------------------- calibration
 
 def fighter(name):
-    """(DR name, Tekken 3 key, pack radical) of a moveset key (move_sheet.FIGHTERS): paul is Paul / paul /
-    Paul; deviljin, a DR character with no native, Devil Jin / jin / DevilJin."""
+    """(DR name, Tekken 3 key, pack radical) of a moveset key (move_sheet.FIGHTERS): jin is Jin / jin / Jin;
+    a DR character with no native takes the Tekken 3 key of the native it stands on."""
     import move_sheet as MS
     return MS.FIGHTERS[name]
 
 
-def identical_pairs(name='paul', pack_dir=None):
+def identical_pairs(name, pack_dir=None):
     """(command, DR move, TTT1 record) for the moves the balance sheet calls identical."""
     import csv, move_sheet as MS
-    rows = list(csv.DictReader(open(ROOT / f'fiches/dr-{name}.tsv', encoding='utf-8'), delimiter='\t'))
+    import dr_profile
+    rows = list(csv.DictReader(open(dr_profile.moveset_file(name, 'sheet.tsv'), encoding='utf-8'), delimiter='\t'))
     dr_name, key, radical = fighter(name)
     dr = MS.DR(dr_name); ttt1 = MS.TTT1(key, Path(pack_dir) if pack_dir else MS.main_pack_dir(), radical)
     by_name = {m['name']: m['index'] for m in dr.m.moves}
     by_addr = {f'{ttt1.meta(i)[1]:08x}': i for i in range(ttt1.count)}
-    return [(r['commande'], by_name[r['DR coup']], by_addr[r['TTT1 coup']]) for r in rows
-            if r['statut'] == 'identique' and r['DR coup'] in by_name and r['TTT1 coup'] in by_addr], dr, ttt1
+    return [(r['command'], by_name[r['DR move']], by_addr[r['TTT1 move']]) for r in rows
+            if r['status'] == 'identical' and r['DR move'] in by_name and r['TTT1 move'] in by_addr], dr, ttt1
 
 
 def ttt1_clip(ttt1, rec):
@@ -233,30 +217,30 @@ def ttt1_clip(ttt1, rec):
     return [struct.unpack_from('<57H', ttt1.pack, clip + 8 + 114 * k) for k in range(n)]
 
 
-def samples(name='paul', limit=None, pack_dir=None):
-    """Frames of the identical moves, DR world frames beside TTT1's; kept in workspace/dr-a3
-    (computing DR's pose to the bit takes minutes)."""
+def samples(name, limit=None, pack_dir=None):
+    """Frames of the identical moves, DR world frames beside TTT1's; kept in WORK (computing DR's pose
+    to the bit takes minutes)."""
     import pickle
-    rev = B1_REV
+    rev = POSE_REV
     cache = WORK / f'samples-{name}-{limit or "all"}.pkl'
     if cache.is_file():
         saved = pickle.loads(cache.read_bytes())
-        if saved['b1'] == rev: return saved['samples']
+        if saved.get('pose') == rev: return saved['samples']
     pairs, dr, ttt1 = identical_pairs(name, pack_dir)
     ch = DRChar(fighter(name)[0])
     out = []
     for cmd, mi, ri in pairs[:limit]:
-        anim, lacet = ch.move(mi)
+        anim, root_yaw = ch.move(mi)
         n, poses = ch.frames(anim), ttt1_clip(ttt1, ri)
         if abs(n - len(poses)) > 1:
             print(f'  {cmd}: DR {n} frames, TTT1 {len(poses)}: left out'); continue
         for k in range(min(n, len(poses))):
-            Wd, r0, r1 = ch.world(anim, k, lacet)
+            Wd, r0, r1 = ch.world(anim, k, root_yaw)
             out.append(dict(cmd=cmd, k=k, Wd={j: M[:3, :3] for j, M in Wd.items()}, root=(r0, r1),
                             Wt=ttt1_world(poses[k]), pose=poses[k]))
         print(f'  {cmd}: {n} frames')
     WORK.mkdir(parents=True, exist_ok=True)
-    cache.write_bytes(pickle.dumps(dict(b1=rev, samples=out)))
+    cache.write_bytes(pickle.dumps(dict(pose=rev, samples=out)))
     return out
 
 
@@ -285,41 +269,91 @@ def root_fit(S):
                 heading_error=float(np.median(herr)) if len(herr) else None)
 
 
-def fit(S, rj, iters=40):
-    """C (DR world -> TTT1 world) and Q[row] with Wt = C Wd Q, alternating, from the 24
-    axis-aligned starts; the best."""
-    D = {r: np.stack([x['Wd'][rj[r]] for x in S]) for r in ROWS}          # frames x 3 x 3
-    T = {r: np.stack([x['Wt'][r] for x in S]) for r in ROWS}
-    def angles(M):
-        tr = np.clip((np.trace(M, axis1=1, axis2=2) - 1) / 2, -1, 1)
-        return np.degrees(np.arccos(tr))
-    best = None
+def fit_rows(S, rj):
+    """The frames fit() reads: per row, DR's world matrices (frames x 3 x 3) and TTT1's."""
+    return ({r: np.stack([x['Wd'][rj[r]] for x in S]) for r in ROWS}, {r: np.stack([x['Wt'][r] for x in S]) for r in ROWS})
+
+
+def fit_starts():
+    """fit()'s starts: the 24 axis-aligned matrices that are rotations, in a fixed order."""
+    out = []
     for perm in itertools.permutations(range(3)):
         for signs in itertools.product((1, -1), repeat=3):
             C = np.zeros((3, 3))
             for i, p in enumerate(perm): C[i, p] = signs[i]
-            if np.linalg.det(C) < 0: continue
-            for _ in range(iters):
-                # Q = argmax sum tr(Q^T (C D)^T T); C = argmax sum tr(C^T T Q^T D^T)
-                Q = {r: so3(np.einsum('kji,kjl->il', C @ D[r], T[r])) for r in ROWS}
-                C = so3(sum(np.einsum('kij,kjl->il', T[r] @ Q[r].T, np.transpose(D[r], (0, 2, 1))) for r in ROWS))
-            err = {r: float(np.median(angles(np.transpose(C @ D[r] @ Q[r], (0, 2, 1)) @ T[r]))) for r in ROWS}
-            total = float(np.median(list(err.values())))
-            if best is None or total < best[0]: best = (total, C, Q, err)
+            if np.linalg.det(C) >= 0: out.append(C)
+    return out
+
+
+def fit_from(D, T, C, iters=40):
+    """One start of fit(): (median error, C, Q, error per row)."""
+    def angles(M):
+        tr = np.clip((np.trace(M, axis1=1, axis2=2) - 1) / 2, -1, 1)
+        return np.degrees(np.arccos(tr))
+    for _ in range(iters):
+        # Q = argmax sum tr(Q^T (C D)^T T); C = argmax sum tr(C^T T Q^T D^T)
+        Q = {r: so3(np.einsum('kji,kjl->il', C @ D[r], T[r])) for r in ROWS}
+        C = so3(sum(np.einsum('kij,kjl->il', T[r] @ Q[r].T, np.transpose(D[r], (0, 2, 1))) for r in ROWS))
+    err = {r: float(np.median(angles(np.transpose(C @ D[r] @ Q[r], (0, 2, 1)) @ T[r]))) for r in ROWS}
+    return float(np.median(list(err.values()))), C, Q, err
+
+
+def fit_best(tries):
+    """The best of a fit's starts, the first of them on a tie (fit_starts() order)."""
+    best = None
+    for got in tries:
+        if best is None or got[0] < best[0]: best = got
     return best
 
 
-def calibrate(name='paul', limit=None, pack_dir=None):
+def fit(S, rj, iters=40):
+    """C (DR world -> TTT1 world) and Q[row] with Wt = C Wd Q, alternating, from the 24
+    axis-aligned starts; the best."""
+    D, T = fit_rows(S, rj)
+    return fit_best(fit_from(D, T, C, iters) for C in fit_starts())
+
+
+_FIT = {}
+
+
+def _fit_load(rows):
+    _FIT['rows'] = rows
+
+
+def _fit_task(task):
+    k, C, iters = task
+    return fit_from(*_FIT['rows'][k], C, iters)
+
+
+def fit_all(S, joints, workers=None, iters=40):
+    """fit() for each row-to-joint map of `joints`, its starts shared among `workers` processes (default: one per
+    core, at most 8): each start is computed as fit() computes it and the best chosen in the same order, so the
+    same numbers (2026-12-05: Devil Jin's calibration 50 -> 12 s on a 16-core PC, the same file to the byte)."""
+    rows = [fit_rows(S, rj) for rj in joints]; starts = fit_starts()
+    workers = workers or max(1, min(8, os.cpu_count() or 1))
+    tasks = [(k, C, iters) for k in range(len(rows)) for C in starts]
+    if workers > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(workers, initializer=_fit_load, initargs=(rows,)) as pool:
+            got = list(pool.map(_fit_task, tasks))
+    else:
+        _fit_load(rows); got = [_fit_task(x) for x in tasks]
+    n = len(starts)
+    return [fit_best(got[k * n:(k + 1) * n]) for k in range(len(rows))]
+
+
+def calibrate(name, limit=None, pack_dir=None):
     S = samples(name, limit, pack_dir)
     print(f'{len(S)} frames')
-    results = []
-    for arms, legs in itertools.product((False, True), repeat=2):
+    results, joints, swaps = [], [], list(itertools.product((False, True), repeat=2))
+    for arms, legs in swaps:
         rj = dict(ROW_JOINT)
         if arms:
             for a, b in SWAP_ARMS.items(): rj[a], rj[b] = ROW_JOINT[b], ROW_JOINT[a]
         if legs:
             for a, b in SWAP_LEGS.items(): rj[a], rj[b] = ROW_JOINT[b], ROW_JOINT[a]
-        total, C, Q, err = fit(S, rj)
+        joints.append(rj)
+    for (arms, legs), rj, (total, C, Q, err) in zip(swaps, joints, fit_all(S, joints)):
         print(f'arms {"swapped" if arms else "as is"}, legs {"swapped" if legs else "as is"}: median {total:.1f}°')
         results.append((total, rj, C, Q, err))
     total, rj, C, Q, err = min(results, key=lambda r: r[0])
@@ -328,7 +362,7 @@ def calibrate(name='paul', limit=None, pack_dir=None):
     print(f'root: distance x{root["distance"][0]:.3f} {root["distance"][1]:+.0f} (median error {root["distance_error"]:.0f}), '
           f'height x{root["height"][0]:.3f} {root["height"][1]:+.0f} (median error {root["height_error"]:.0f}), '
           f'heading median error {root["heading_error"]:.0f} units')
-    cal = dict(char=name, b1=B1_REV,
+    cal = dict(char=name, pose=POSE_REV,
                row_joint={str(r): j for r, j in rj.items()}, C=C.tolist(), Q={str(r): Q[r].tolist() for r in ROWS},
                error_deg={str(r): err[r] for r in ROWS}, frames=len(S), root=root)
     WORK.mkdir(parents=True, exist_ok=True)
@@ -340,8 +374,8 @@ def calibrate(name='paul', limit=None, pack_dir=None):
 
 def retime(src, dst):
     """DR time of each target frame: piecewise linear through the bounds (frame 0, first
-    active, last active, free frame, last frame) of the source and the target (PSP-DR.md
-    A2 rule 16): the impact lands on the target's first active frame."""
+    active, last active, free frame, last frame) of the source and the target: the impact lands on
+    the target's first active frame."""
     knots = []
     for a, b in zip(src, dst):
         if knots and b <= knots[-1][1]: continue
@@ -352,7 +386,7 @@ def retime(src, dst):
 
 
 class Converter:
-    def __init__(s, name='paul', ch=None):
+    def __init__(s, name, ch=None):
         cal = json.loads((WORK / f'calibration-{name}.json').read_text())
         s.cal, s.C = cal, np.array(cal['C'])
         s.rj = {int(r): j for r, j in cal['row_joint'].items()}
@@ -360,18 +394,18 @@ class Converter:
         s.ch = ch or DRChar(fighter(name)[0])
         s.cache = {}
 
-    def frame(s, anim, f, lacet):
+    def frame(s, anim, f, root_yaw):
         """TTT1 world rotations of the rows and DR's root (floor offset, hips height) at DR frame f."""
         # Keyed by the animation's bytes, not id(anim): the slices die and their ids come back for
         # other animations, which then played a move's frames (roots at 0, moves missing).
         # (the slice runs to the end of its pack: its length and header, base pose included, tell it).
-        key = (len(anim), bytes(anim[:0xB2]), f, lacet)
+        key = (len(anim), bytes(anim[:0xB2]), f, root_yaw)
         if key not in s.cache:
-            Wd, r0, r1 = s.ch.world(anim, f, lacet)
+            Wd, r0, r1 = s.ch.world(anim, f, root_yaw)
             s.cache[key] = ({r: s.C @ Wd[s.rj[r]][:3, :3] @ s.Q[r] for r in ROWS}, r0, r1)
         return s.cache[key]
 
-    def poses(s, anim, lacet, times):
+    def poses(s, anim, root_yaw, times):
         """57-channel poses at (fractional) DR frames: rows slerped between the two frames
         around, the root interpolated, angles written continuously from one pose to the next."""
         n = s.ch.frames(anim)
@@ -380,8 +414,8 @@ class Converter:
         for t in times:
             t = min(max(t, 0.0), n - 1.0)
             f0 = int(math.floor(t)); f1 = min(f0 + 1, n - 1); u = t - f0
-            A, a0, a1 = s.frame(anim, f0, lacet)
-            B, b0, b1 = s.frame(anim, f1, lacet)
+            A, a0, a1 = s.frame(anim, f0, root_yaw)
+            B, b0, b1 = s.frame(anim, f1, root_yaw)
             W = {r: slerp_matrix(A[r], B[r], u) if u > 1e-9 else A[r] for r in ROWS}
             r0 = a0 * (1 - u) + b0 * u; r1 = a1 * (1 - u) + b1 * u
             x, z = floor(r0, r1)
@@ -401,9 +435,9 @@ def check(name, commands):
     cv = Converter(name)
     for cmd, mi, ri in pairs:
         if commands and cmd not in commands: continue
-        anim, lacet = cv.ch.move(mi)
+        anim, root_yaw = cv.ch.move(mi)
         ref = ttt1_clip(ttt1, ri)
-        mine = cv.poses(anim, lacet, list(range(len(ref))))
+        mine = cv.poses(anim, root_yaw, list(range(len(ref))))
         err = {r: [] for r in ROWS}
         for p, q in zip(mine, ref):
             A, B = ttt1_world(p), ttt1_world(q)
@@ -417,12 +451,11 @@ def check(name, commands):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='action', required=True)
-    f = sub.add_parser('fetch-b1'); f.add_argument('rev', nargs='?', default=B1_REV)
-    c = sub.add_parser('calibrate'); c.add_argument('--char', default='paul'); c.add_argument('--limit', type=int)
-    k = sub.add_parser('check'); k.add_argument('commands', nargs='*'); k.add_argument('--char', default='paul')
+    c = sub.add_parser('calibrate'); c.add_argument('--char', required=True); c.add_argument('--limit', type=int)
+    c.add_argument('--packs', type=Path, help='folder of the TTT1 packs (default workspace/ttt1-import/roster)')
+    k = sub.add_parser('check'); k.add_argument('commands', nargs='*'); k.add_argument('--char', required=True)
     a = ap.parse_args()
-    if a.action == 'fetch-b1': fetch_b1(a.rev)
-    elif a.action == 'calibrate': calibrate(a.char, a.limit)
+    if a.action == 'calibrate': calibrate(a.char, a.limit, a.packs)
     elif a.action == 'check': check(a.char, a.commands)
 
 

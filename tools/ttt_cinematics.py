@@ -4,11 +4,11 @@ Tekken Tag Tournament (PS2) endings and Embu, played by the cinematic engine
 (src/tekken3_cine.c) in place of the Arcade's ending movies and of one
 Tekken 3 Embu in two in the attract.
 
-    python3 tools/ttt_cinematics.py [--catalogue DIR] [--out DIR] [--ttt-disc DISC]
+    python3 tools/ttt_cinematics.py [--catalogue DIR] [--out DIR] [--ttt-disc DISC] [--fmv-tool TOOL]
 
 Each cinematic ships in the repository as its declaration
 tools/data/ttt_cinematics/<key>.ending.json and its data <key>.json.gz
-(tools/ps2/ttt_to_cine.py, docs/CINE-CONVERT.md). From the player's own TTT1
+(tools/ps2/ttt_to_cine.py). From the player's own TTT1
 import this writes, into --out (default build-release/mods/ttt-cinematics,
 beside the TTT1 catalogue the game reads):
 
@@ -20,14 +20,18 @@ beside the TTT1 catalogue the game reads):
 - with --ttt-disc (your Tekken Tag Tournament USA PS2 disc, .cue, .bin or
   .iso), the music of TTT's endings, decoded from it; without it, a piece of
   Tekken 3's own music, decoded from the player's disc (disc/);
-- <key>.cine, each cinematic for the engine (docs/CINE-FORMAT.md): poses,
+- with --ttt-disc and --fmv-tool (tools/ps2/ttt_fmv.c built, the game's
+  CMake target ttt-fmv), Unknown's ending, a video on the PS2 disc, made
+  into a movie of Tekken 3's format (tools/ps2/ttt_fmv.py): unknown-ending.str,
+  played by the game's own movie player at the end of her Arcade; without
+  them, none (the game's own ending movie);
+- <key>.cine, each cinematic for the engine (src/tekken3_cine.c): poses,
   camera, fades, models, effects, arena and actors in one file;
 - triggers.txt, the engine's trigger table (src/tekken3_cine_trigger.c):
   one line per cinematic, its event (the declaration's `trigger`: player 1
   finishes the Arcade, the attract's Embu) and its .cine; and version.txt.
 - the old way's leftovers of an earlier version removed (cinematics.txt, the
-  ending packs <Key>-TTT1-combat.jmv, <key>.cine.txt, <key>.camera.txt:
-  TIPS.md sections 57, 69, 130).
+  ending packs <Key>-TTT1-combat.jmv, <key>.cine.txt, <key>.camera.txt).
 
 Run again after any new TTT1 import: Jin's models come from its work files.
 Game data: everything written stays out of the repository.
@@ -42,7 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/ttt1'))       # glyphs (t3_music)
 
-CINEMATICS_VERSION = 23
+CINEMATICS_VERSION = 25
 STAMP = 'version.txt'
 DATA = ROOT / 'tools/data/ttt_cinematics'
 WORK = ROOT / 'workspace/ttt1-import'
@@ -62,8 +66,8 @@ MUSIC = (110777, 111953, '1c52abba38b4f5ff5d3aa4445dcaab2ae988ee8dca82c619cd1ccc
 
 
 # Without TTT's music: Tekken 3's XA stream FALLBACK_XA (a row of the XAS
-# table, tools/XAS_TOOL.md) from FALLBACK_FROM seconds on, from the player's
-# disc (the user's choice, 2026-10-03).
+# table) from FALLBACK_FROM seconds on, from the player's
+# disc (design choice, 2026-10-03).
 FALLBACK_XA, FALLBACK_FROM = 44, 73
 T3_DISC = ROOT / 'disc'
 
@@ -217,7 +221,7 @@ def effect(out):
 
 def converted_cine(key, e, data, out):
     """A converted ending as a .cine file: its frames are the PS2 script's,
-    everything as tools/ps2/ttt_to_cine.py found it (docs/CINE-CONVERT.md)."""
+    everything as tools/ps2/ttt_to_cine.py found it."""
     turn = lambda c: [-c[2], c[1], c[0], -c[5], c[4], c[3]]   # the camera turned as the actors are
     n = data['length']
     lines = ['cine 1', f'name {key}', f'length {n}', f"arena {e['arena']}", f"dark {e['dark']}"]
@@ -239,7 +243,11 @@ def converted_cine(key, e, data, out):
         lines.append(f"ttt-stage {data['ttt_stage']}" + (f" {data['ttt_courtyard']}" if data.get('ttt_courtyard') else ''))
         if data.get('ttt_light'): lines.append(f"floor-light {data['ttt_light']}")   # Devil's flight: lit where the camera looks
     lines += [f"storm {s[0]} {s[1]}{' quiet' if s[2:] and s[2] else ''}" for s in data.get('storms', [])]
-    lines += ['filter ' + ' '.join(map(str, f)) for f in data.get('filters', [])]   # screen filters (cmd 23, 24)
+    lines += ['filter ' + ' '.join(map(str, f)) for f in data.get('filters', [])]   # screen filters (cmd 22, 23, 24)
+    lines += [f'stage-off {a} {b}' for a, b in data.get('stage_off', [])]            # the stage left out (cmd 26)
+    # Props held or set down (cmd 25), from the PS2 effects' props pack (tools/ps2/ttt_bouquet.py).
+    for t, i, name, kind, bone, *m in data.get('props', []):
+        lines.append(f"prop {i} {t} {name} {kind}{f' {bone}' if kind == 'bone' else ''} " + ' '.join(map(str, m)))
     lights = {a['light'] for a in data['actors'] if a.get('light')}
     if lights: lines.append(f'light {sorted(lights)[0]}')
     # The script's fades; a level other than the image's is held until the
@@ -286,7 +294,7 @@ def converted_cine(key, e, data, out):
 
 # The hands. The data keeps every finger of the PS2 (tools/ps2/ttt_to_cine.py,
 # fingers); a T3 model has no finger of its own, only a table of poses per
-# hand row (13, 17), 4 poses between open and fist (0x80034844, TIPS § 49; the
+# hand row (13, 17), 4 poses between open and fist (0x80034844; the
 # TTT1 arcade has 17, the import keeps 4, convert.hand_steps). Their order is
 # the model's own (Baek's last one is his most open), so the .cine gives a
 # level, 0 open .. 3 fist, and the engine shows the pose of the model's table
@@ -374,11 +382,42 @@ def sprite_rows(rows, look):
     return out
 
 
+# Unknown's ending: a movie of Tekken 3's format (tools/ps2/ttt_fmv.py), and
+# what the trigger table says of it (movie.json).
+MOVIE, MOVIE_INFO = 'unknown-ending.str', 'unknown-ending.json'
+
+
+def unknown_movie(disc, tool, out):
+    """Unknown's ending movie in `out` from the PS2 disc: its frames played
+    and size; None without the disc or the tool (any older one removed)."""
+    sys.path.insert(0, str(ROOT / 'tools/ps2'))
+    import ttt_fmv
+    if not disc or not tool or not Path(tool).is_file() or not ttt_fmv.found(disc):
+        if disc and (not tool or not Path(tool).is_file()):
+            print(f'Unknown\'s ending movie skipped: no converter ({tool})')
+        elif disc:
+            # Its sectors are known on version 1.00 of the USA disc (ttt_fmv.FMV); 2.00 is not checked.
+            print(f'Unknown\'s ending movie skipped: not found on {disc} (sectors {ttt_fmv.FMV[0]}-{ttt_fmv.FMV[1]})')
+        (out / MOVIE).unlink(missing_ok=True)
+        (out / MOVIE_INFO).unlink(missing_ok=True)
+        return None
+    try:
+        if read_stamp(out) == CINEMATICS_VERSION and (out / MOVIE).is_file():
+            return json.loads((out / MOVIE_INFO).read_text())
+    except (OSError, ValueError):
+        pass
+    with tempfile.TemporaryDirectory() as work:
+        info = ttt_fmv.convert(disc, out / MOVIE, tool, Path(work))
+    (out / MOVIE_INFO).write_text(json.dumps(info) + '\n')
+    return info
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--catalogue', type=Path, default=ROOT / 'build-release/mods/ttt1', help="the installed TTT1 catalogue")
     ap.add_argument('--out', type=Path, help='default: ttt-cinematics beside the catalogue')
     ap.add_argument('--ttt-disc', type=Path, help='your Tekken Tag Tournament USA PS2 disc: the endings\' music')
+    ap.add_argument('--fmv-tool', type=Path, help='tools/ps2/ttt_fmv.c built: Unknown\'s ending movie from the PS2 disc')
     a = ap.parse_args(argv)
     out = a.out or a.catalogue.parent / 'ttt-cinematics'
     out.mkdir(parents=True, exist_ok=True)
@@ -404,8 +443,11 @@ def main(argv=None):
         (out / old).unlink(missing_ok=True)
     for old in out.glob('*.cine.txt'): old.unlink()
     for old in out.glob('*.camera.txt'): old.unlink()
-    table = ['triggers 1', '# event condition... cine=<file> then=<after> (docs/CINE-FORMAT.md)']
+    table = ['triggers 1', '# event condition... cine=<file> then=<after>']
     table += [f"{e['trigger']} cine={key}.cine then={e.get('then', 'credits')}" for key, e in CONVERTED.items()]
+    movie = unknown_movie(a.ttt_disc, a.fmv_tool, out)
+    if movie:
+        table.append(f"arcade-end p1=unknown movie={MOVIE} frames={movie['frames']} width={movie['width']} height={movie['height']}")
     (out / 'triggers.txt').write_text('\n'.join(table) + '\n', newline='\n')
     (out / STAMP).write_text(f'{CINEMATICS_VERSION}\n')
     print(f"TTT cinematics ready in {out}{'' if (out / 'ending-music.pcm').is_file() else ' (Tekken 3 music: no TTT PS2 disc given)'}")

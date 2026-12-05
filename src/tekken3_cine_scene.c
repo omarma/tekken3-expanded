@@ -1,5 +1,5 @@
 /* The cinematic engine loads its own scene: tekken3_cine_play_scene() plays
- * a .cine (docs/CINE-FORMAT.md) from anywhere, in or out of a fight, with
+ * a .cine from anywhere, in or out of a fight, with
  * the arena and the two characters the file names, then gives the hand
  * back (src/tekken3_cine.c plays it once loaded).
  *
@@ -33,25 +33,24 @@
  * look, human flags, fixed view, guests), then `on_done` decides what comes next; without one, the attract (state 2, as
  * the demo fight ends). */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_runtime.h"
 #include "gpu.h"
 #include "gpu_render.h"
+#include "tekken3_cine_scene.h"
+#include "tekken3_cine.h"
+#include "tekken3_ttt1_roster.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_native_moves.h"
+#include "tekken3_arcade_stages.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { STATE=0x800ae204, PHASE=0x800ae224, MODE=0x800afa88, MODE_SIZE=0x30, IDS=0x800add5c, COSTUMES=0x800add98,
-       ARENA=0x800adc84, ARENA2=0x800afaa2, DARK=0x800afaa0, HUMAN=0x800ae1f8, SIDES=0x800adf10, AI_STAGE=0x800ae211,
-       FIXED_VIEW=0x800b040c, REPLAY_STATE=0x8009bca8,
-       FIGHT_FREEZE=0x80095468, PAUSE_REQUEST=0x8009548c, PAUSE_REQUEST_PREV=0x80095490, GAME_PAUSED=0x80095494, DEMO=6, CINE_SCENE_BLACK=1, PRE=30 };
-extern int tekken3_cine_prepare(const char *path);
-extern int tekken3_cine_play(const char *path,int pre,void (*on_done)(void));
-extern int tekken3_cine_scene_of(int *arena,int *dark,char character[2][32],int costume[2]);
-extern int tekken3_guest_id(const char *key);
-extern int tekken3_t3_key_id(const char *key);
-extern void tekken3_guest_follow(unsigned player,unsigned id,unsigned costume);
-extern int tekken3_native_moves_force(unsigned player,unsigned id);
-extern int tekken3_cine_preloading(void);
+enum { SIDES=0x800adf10u, AI_STAGE=0x800ae211u,
+       FIXED_VIEW=0x800b040cu,
+       PAUSE_REQUEST=0x8009548cu, PAUSE_REQUEST_PREV=0x80095490u };
+enum { MODE_SIZE=0x30, CINE_SCENE_BLACK=1, PRE=30 };
 
 static enum { IDLE, LOADING, PLAYING } stage;
 static int flags, arena, dark, id[2], costume[2];
@@ -66,40 +65,34 @@ int tekken3_cine_scene_loading(void) { return stage==LOADING; }
  * the title. */
 static enum { AFTER_NONE, TITLE_LOADING, TITLE } after;
 
-static int character(const char *token) {
-    if(*token>='0' && *token<='9') return atoi(token);
-    int k=tekken3_guest_id(token);
-    return k>=0?k:tekken3_t3_key_id(token);
-}
-
 /* The scene's fighters, arena and dark look, as the attract writes its
  * demo's; held until phase 3 has loaded them. */
 static void write_scene(void) {
     for(unsigned p=0;p<2;p++) {
-        psx_mod_write_half(IDS+p*2,(uint16_t)id[p]); psx_mod_write_half(COSTUMES+p*2,(uint16_t)costume[p]);
+        psx_mod_write_half(TEKKEN3_FIGHTER_IDS+p*2,(uint16_t)id[p]); psx_mod_write_half(TEKKEN3_FIGHTER_COSTUMES+p*2,(uint16_t)costume[p]);
     }
-    psx_mod_write_byte(ARENA,(uint8_t)arena); psx_mod_write_byte(ARENA2,(uint8_t)arena); psx_mod_write_byte(DARK,(uint8_t)dark);
+    psx_mod_write_byte(TEKKEN3_ARENA,(uint8_t)arena); psx_mod_write_byte(TEKKEN3_ARENA_COPY,(uint8_t)arena); psx_mod_write_byte(TEKKEN3_DARK_ARENA,(uint8_t)dark);
 }
 
 /* What the caller had, put back. */
 static void put_back(void) {
     /* The overlay loaded (+0x17) stays what it is: state 7 loads the
      * caller's again if it needs another. */
-    uint8_t loaded=psx_mod_read_byte(MODE+0x17);
-    for(unsigned k=0;k<MODE_SIZE;k++) psx_mod_write_byte(MODE+k,saved.mode[k]);
-    psx_mod_write_byte(MODE+0x17,loaded);
+    uint8_t loaded=psx_mod_read_byte(TEKKEN3_MODE+0x17);
+    for(unsigned k=0;k<MODE_SIZE;k++) psx_mod_write_byte(TEKKEN3_MODE+k,saved.mode[k]);
+    psx_mod_write_byte(TEKKEN3_MODE+0x17,loaded);
     for(unsigned p=0;p<2;p++) {
-        psx_mod_write_half(IDS+p*2,saved.id[p]); psx_mod_write_half(COSTUMES+p*2,saved.costume[p]);
+        psx_mod_write_half(TEKKEN3_FIGHTER_IDS+p*2,saved.id[p]); psx_mod_write_half(TEKKEN3_FIGHTER_COSTUMES+p*2,saved.costume[p]);
         tekken3_guest_follow(p,saved.id[p],saved.costume[p]);
     }
-    psx_mod_write_byte(ARENA,saved.arena); psx_mod_write_byte(ARENA2,saved.arena2); psx_mod_write_byte(DARK,saved.dark);
+    psx_mod_write_byte(TEKKEN3_ARENA,saved.arena); psx_mod_write_byte(TEKKEN3_ARENA_COPY,saved.arena2); psx_mod_write_byte(TEKKEN3_DARK_ARENA,saved.dark);
     /* The demo's phases 0 and 2 zero the human flags and the side mirror
      * the Arcade's ending reads (state 19 phase 0 picks the winner's ending
      * from it; 0 = none, and phase 1 then waited for ever). */
-    for(unsigned p=0;p<2;p++) psx_mod_write_half(HUMAN+p*2,saved.human[p]);
+    for(unsigned p=0;p<2;p++) psx_mod_write_half(TEKKEN3_HUMAN+p*2,saved.human[p]);
     psx_mod_write_half(SIDES,saved.winner_side); psx_mod_write_byte(AI_STAGE,saved.ai_stage);
     psx_mod_write_word(FIXED_VIEW,saved.fixed_view);
-    psx_mod_write_word(REPLAY_STATE,saved.replay_state);
+    psx_mod_write_word(TEKKEN3_REPLAY_STATE,saved.replay_state);
 }
 
 static void finished(void) {
@@ -114,11 +107,11 @@ static void finished(void) {
          * then state 2, which loads the attract's overlay. Target 4 (the modes
          * menu) without its overlay froze the game. */
         psx_mod_write_byte(0x80097f38,3); psx_mod_write_byte(0x80097f39,8); psx_mod_write_byte(0x80097f3a,0);
-        psx_mod_write_half(STATE,2); psx_mod_write_half(PHASE,0);
+        psx_mod_write_half(TEKKEN3_SCREEN,TEKKEN3_SCREEN_TITLE_LOADING); psx_mod_write_half(TEKKEN3_PHASE,0);
     }
     /* Back to the title (the Embu's to_attract, or the line above), not the
      * credits (state 18): its loading runs fast too (tekken3_cine_scene_turbo). */
-    if(psx_mod_read_half(STATE)==2) after=TITLE_LOADING;
+    if(psx_mod_read_half(TEKKEN3_SCREEN)==TEKKEN3_SCREEN_TITLE_LOADING) after=TITLE_LOADING;
 }
 
 /* Loads the prepared cinematic's scene (or `path`'s) and plays it: from a
@@ -129,23 +122,23 @@ int tekken3_cine_play_scene(const char *path,int scene_flags,void (*on_done)(voi
     char who[2][32];
     if(!tekken3_cine_scene_of(&arena,&dark,who,costume)) { fprintf(stderr,"Cine scene: nothing prepared\n"); return 0; }
     for(unsigned p=0;p<2;p++)
-        if((id[p]=character(who[p]))<0) { fprintf(stderr,"Cine scene: no character \"%s\"\n",who[p]); return 0; }
-    saved.state=psx_mod_read_half(STATE); saved.phase=psx_mod_read_half(PHASE);
-    for(unsigned k=0;k<MODE_SIZE;k++) saved.mode[k]=psx_mod_read_byte(MODE+k);
-    for(unsigned p=0;p<2;p++) { saved.id[p]=psx_mod_read_half(IDS+p*2); saved.costume[p]=psx_mod_read_half(COSTUMES+p*2); }
-    saved.arena=psx_mod_read_byte(ARENA); saved.arena2=psx_mod_read_byte(ARENA2); saved.dark=psx_mod_read_byte(DARK);
-    for(unsigned p=0;p<2;p++) saved.human[p]=psx_mod_read_half(HUMAN+p*2);
+        if((id[p]=tekken3_cine_character_id(who[p]))<0) { fprintf(stderr,"Cine scene: no character \"%s\"\n",who[p]); return 0; }
+    saved.state=psx_mod_read_half(TEKKEN3_SCREEN); saved.phase=tekken3_phase();
+    for(unsigned k=0;k<MODE_SIZE;k++) saved.mode[k]=psx_mod_read_byte(TEKKEN3_MODE+k);
+    for(unsigned p=0;p<2;p++) { saved.id[p]=psx_mod_read_half(TEKKEN3_FIGHTER_IDS+p*2); saved.costume[p]=psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+p*2); }
+    saved.arena=psx_mod_read_byte(TEKKEN3_ARENA); saved.arena2=psx_mod_read_byte(TEKKEN3_ARENA_COPY); saved.dark=psx_mod_read_byte(TEKKEN3_DARK_ARENA);
+    for(unsigned p=0;p<2;p++) saved.human[p]=psx_mod_read_half(TEKKEN3_HUMAN+p*2);
     saved.winner_side=psx_mod_read_half(SIDES); saved.ai_stage=psx_mod_read_byte(AI_STAGE);
     saved.fixed_view=psx_mod_read_word(FIXED_VIEW);
-    saved.replay_state=psx_mod_read_word(REPLAY_STATE);
+    saved.replay_state=psx_mod_read_word(TEKKEN3_REPLAY_STATE);
     flags=scene_flags; done=on_done; stage=LOADING;
     /* The demo fight's mode, the fight overlay (file 0) wanted, the
      * loading screen going on to phase 3. */
-    psx_mod_write_word(MODE,DEMO);
-    psx_mod_write_byte(MODE+0x14,8); psx_mod_write_byte(MODE+0x15,3); psx_mod_write_byte(MODE+0x16,0);
+    psx_mod_write_word(TEKKEN3_MODE,TEKKEN3_MODE_DEMO);
+    psx_mod_write_byte(TEKKEN3_MODE+0x14,TEKKEN3_SCREEN_FIGHT); psx_mod_write_byte(TEKKEN3_MODE+0x15,TEKKEN3_FIGHT_PHASE_LOAD); psx_mod_write_byte(TEKKEN3_MODE+0x16,0);
     write_scene();
     for(unsigned p=0;p<2;p++) tekken3_guest_follow(p,(unsigned)id[p],(unsigned)costume[p]);
-    psx_mod_write_half(STATE,7); psx_mod_write_half(PHASE,0);
+    psx_mod_write_half(TEKKEN3_SCREEN,7); psx_mod_write_half(TEKKEN3_PHASE,0);
     fprintf(stderr,"Cine scene: loading %d (costume %d) and %d (costume %d) in arena %d%s, from state %u phase %u\n",
             id[0],costume[0],id[1],costume[1],arena,dark?" (dark)":"",saved.state,saved.phase);
     return 1;
@@ -192,9 +185,9 @@ int tekken3_cine_scene_turbo(void) {
     if(stage==LOADING && (flags&CINE_SCENE_BLACK)) k=3;
     else if(stage==PLAYING) k=(flags&CINE_SCENE_BLACK) && tekken3_cine_preloading()?4:1;
     else if(after!=AFTER_NONE) {
-        unsigned state=psx_mod_read_half(STATE);
-        if(after==TITLE_LOADING && state==3) after=TITLE;
-        if((after==TITLE_LOADING && state!=2) || (after==TITLE && state!=3)) after=AFTER_NONE;
+        unsigned state=psx_mod_read_half(TEKKEN3_SCREEN);
+        if(after==TITLE_LOADING && state==TEKKEN3_SCREEN_TITLE) after=TITLE;
+        if((after==TITLE_LOADING && state!=TEKKEN3_SCREEN_TITLE_LOADING) || (after==TITLE && state!=TEKKEN3_SCREEN_TITLE)) after=AFTER_NONE;
         k=after==TITLE_LOADING?5:after==TITLE?0:2;
     }
     if(k!=last) fprintf(stderr,"Cine scene: frame %llu, pace %s\n",(unsigned long long)s_frame_count,why[k]);
@@ -211,11 +204,6 @@ int tekken3_cine_scene_turbo(void) {
  * Embu's way back to the title, the ending's credits), the pace the player's
  * again: it stayed unpaced (the loading's) or held, the cinematic's music
  * played on over the menu, and its hooks went on in the next fight (B109). */
-extern void tekken3_cine_abandon(void);
-extern int tekken3_cine_engine_active(void);
-extern int tekken3_cine_ttt_stage(void);
-extern int tekken3_ttt_stage_force(int stage);
-extern void tekken3_cine_trigger_left(void);
 static void left(unsigned state) {
     fprintf(stderr,"Cine scene: left %s at frame %llu, the game to state %u (target %u)\n",stage==LOADING?"loading":"playing",
             (unsigned long long)s_frame_count,state,psx_mod_read_byte(0x80097f38));
@@ -234,25 +222,25 @@ void tekken3_cine_scene_tick(void) {
     /* State 2 only comes after the scene's end (finished: the title) or
      * when the game leaves it. */
     if(stage!=IDLE) {
-        unsigned state=psx_mod_read_half(STATE);
-        if(state==2 || (stage==PLAYING && !tekken3_cine_engine_active())) { left(state); return; }
+        unsigned state=psx_mod_read_half(TEKKEN3_SCREEN);
+        if(state==TEKKEN3_SCREEN_TITLE_LOADING || (stage==PLAYING && !tekken3_cine_engine_active())) { left(state); return; }
     }
     /* The engine reading the characters of its `swap`s ahead (its first
      * tick, src/tekken3_cine.c): black too. */
     if(stage==PLAYING && (flags&CINE_SCENE_BLACK) && tekken3_cine_preloading()) black();
     if(stage!=LOADING) return;
-    unsigned state=psx_mod_read_half(STATE),phase=psx_mod_read_half(PHASE);
+    unsigned state=psx_mod_read_half(TEKKEN3_SCREEN),phase=tekken3_phase();
     write_scene();
     if(flags&CINE_SCENE_BLACK) black();
-    if(state==11 && (flags&CINE_SCENE_BLACK)) {
+    if(state==TEKKEN3_SCREEN_LOADING && (flags&CINE_SCENE_BLACK)) {
         /* No loading screen: straight to the loading, the screen shown as
          * state 11 would have it (0x8002960C(0)). */
         psx_mod_write_word(0x8009542c,1);
-        psx_mod_write_half(STATE,8); psx_mod_write_half(PHASE,3);
-        state=8; phase=3;
+        psx_mod_write_half(TEKKEN3_SCREEN,TEKKEN3_SCREEN_FIGHT); psx_mod_write_half(TEKKEN3_PHASE,TEKKEN3_FIGHT_PHASE_LOAD);
+        state=TEKKEN3_SCREEN_FIGHT; phase=TEKKEN3_FIGHT_PHASE_LOAD;
     }
-    if(state!=8) return;
-    if(phase==3) {
+    if(state!=TEKKEN3_SCREEN_FIGHT) return;
+    if(phase==TEKKEN3_FIGHT_PHASE_LOAD) {
         /* After the loading screen chose their moves: natives on their TTT1
          * moves (mode 4), whose decoder plays the poses. */
         for(unsigned p=0;p<2;p++)
@@ -270,7 +258,7 @@ void tekken3_cine_scene_tick(void) {
         /* What the round's setup (0x8002A914, round_start) clears, which
          * the cinematic skips too (B166, "the characters just appear and
          * stay still"):
-         * - the pause and the freeze (fight_freeze_maybe 0x80095468,
+         * - the pause and the freeze (the fight's freeze flag 0x80095468,
          *   pause_request 0x8009548C and its previous value, game_paused
          *   0x80095494), also cleared by the game's own Embu (embu_reset,
          *   0x800D2614): a fight left by Start + Select from its pause menu
@@ -283,10 +271,10 @@ void tekken3_cine_scene_tick(void) {
          *   frame of the last fight in its place (replay_move_restore
          *   0x80032C74 for 1, 3, 4, 6), its record and frame over the
          *   engine's: a fight left during its K.O.'s replay kept it at 1. */
-        psx_mod_write_word(FIGHT_FREEZE,0);
+        psx_mod_write_word(TEKKEN3_FIGHT_FREEZE,0);
         psx_mod_write_word(PAUSE_REQUEST,0); psx_mod_write_word(PAUSE_REQUEST_PREV,0);
-        psx_mod_write_word(GAME_PAUSED,0);
-        psx_mod_write_word(REPLAY_STATE,0);
+        psx_mod_write_word(TEKKEN3_PAUSED,0);
+        psx_mod_write_word(TEKKEN3_REPLAY_STATE,0);
         stage=PLAYING;
         if(!tekken3_cine_play(NULL,PRE,finished)) { fprintf(stderr,"Cine scene: could not play\n"); finished(); }
     }
@@ -311,6 +299,6 @@ static void test_tick(void) {
     }
     if(want<0 || stage!=IDLE) return;
     /* In a fight (8): once a round runs. */
-    if((int)psx_mod_read_half(STATE)!=want || (want==8 && psx_mod_read_half(PHASE)!=8)) { count=0; return; }
+    if((int)psx_mod_read_half(TEKKEN3_SCREEN)!=want || (want==TEKKEN3_SCREEN_FIGHT && tekken3_phase()!=TEKKEN3_FIGHT_PHASE_ROUND)) { count=0; return; }
     if(++count>=delay) { want=-1; tekken3_cine_play_scene(path,black?CINE_SCENE_BLACK:0,NULL); }
 }

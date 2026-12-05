@@ -1,0 +1,439 @@
+'''Devil Jin/Tekken 5: Dark Resurrection Movelist''' is a list of all the moves that [[Devil Jin]] can perform in [[Tekken 5: Dark Resurrection]].
+
+==Movelist==
+
+===Throws===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Double Face Kick|Double High Sweep]]
+!1+3 (or f+1+3)
+!Front
+!35
+!1
+|-
+![[Over the Shoulder Reverse]]
+!2+4 (or f+2+4)
+!Front
+!35
+!2
+|-
+![[Shoulder Flip]]
+!1+3 (or 2+4)
+!Left
+!43
+!1
+|-
+![[Over the Limit]]
+!1+3 (or 2+4)
+!Right
+!40
+!2
+|-
+![[Chicken Butcher]]
+!1+3 (or 2+4)
+!Back
+!50
+!
+|-
+![[White Mountain|Wrist Chuck Slam]]
+!d/f+2+3
+!Front
+!40
+!2
+|-
+![[Stonehead]]
+!f, f+1+2
+!Front
+!35
+!1+2
+|-
+![[Complicated Wire]]
+!d, d/b, b+1+3
+!Front
+!40
+!1
+|-
+![[Obliteration]]
+!f, N, b, d/b, d, d/f, f+1+2
+!Front
+!40
+!1+2
+|-
+![[Ultimate Tackle]]
+!d (or d/b)+1+2
+!Front
+!5
+!1+2
+|-
+![[Attack Reversal]]
+!Synchro with the opponent's attack b+1+3 (or b+2+4)
+!Parry
+!25
+!
+|}
+
+===Attacks===
+{| class="wikitable sortable" id="moves" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Move Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Hit Range
+|-
+![[Flash Punch Combo]]
+!1, 1, 2
+!5, 6, 11
+!High, high, mid
+|-
+![[Left Right Combo]]
+!1, 2
+!5, 8
+!High, high
+|-
+![[Demon Slayer (Mishima)|Demon Slayer]]
+!1, 2, 2
+!5, 8, 18
+!High, high, high
+|-
+![[Shoot The Works]]
+!1, 2, 3, 4
+!5, 8, 25, 25
+!High, high, mid, mid
+|-
+![[Shoot The Works Upper]]
+!1, 2, 3, f+4
+!6, 8, 25, 25
+!High, high, mid, mid
+|-
+![[One Two Knee]]
+!1, 2, 4
+!6,8,8
+!High, high, mid
+|-
+![[Demon Backhand Spin]]
+!2, 2
+!12, 15
+!High, high
+|-
+![[Wheel of Pain]]
+![4~3]
+!21
+!Mid
+|-
+![[Hellfire Blast]]
+!1+2
+!37
+!!
+|-
+![[Hellfire Cannon]]
+!u/f (or u or u/b) +1+2
+!37
+!!
+|-
+![[Fly]]
+!3+4
+!-
+!-
+|-
+![[Infernal Destruction]]
+!3+4, 1+2
+!50
+!!
+|-
+![[Cross Infernal Destruction]]
+!3+4, f+1+2
+!50
+!!
+|-
+![[Three Ring Circus]]
+!1+4, 2, 4
+!5, 10, 10, 21
+!Mid, high, high, mid
+|-
+![[Three Ring Circus Combo|3 Ring Circus Combo]]
+!1+4, 2, d+4
+!5, 10, 10, 14
+!Mid, high, high, low
+|-
+![[Supercharger|Ki Charge]]
+!1+2+3+4
+!-
+!-
+|-
+![[893P Knee Kick]]
+!f+2, 4
+!18, 10
+!Mid, mid
+|-
+![[Spinning High Kick]]
+!f+3
+!30
+!High
+|-
+![[Knee Kick]]
+!f+4
+!12
+!Mid
+|-
+![[Twin Lancer]]
+!d/f+1, 2
+!12, 16
+!Mid, mid
+|-
+![[Tsunami Kick]]
+!d/f+4, 4
+!10, 16
+!Mid, mid
+|-
+![[Hades Hammer Uppercut]]
+!d/f+1+2, 1
+!21, 15
+!Mid, mid
+|-
+![[Hades Hammer Sweep]]
+!d/f+1+2, 2
+!21, 15
+!Mid, low
+|-
+![[Corpse Thrust]]
+!d+1
+!24
+!Mid
+|-
+![[Broken Plate]]
+!d+3
+!12
+!Low
+|-
+![[Double Lift Kick (Kazama)|Double Lift Kick]]
+!d+3+4
+!5, 20
+!Mid, high
+|-
+![[Malicious Mace]]
+!d/b+2
+!18
+!Low
+|-
+![[Bloody Knife]]
+!b+1
+!15
+!Mid
+|-
+![[Parting Wave]]
+!b+1, D/F
+!15
+!Mid
+|-
+![[Uraken]]
+!b+2
+!12
+!High
+|-
+![[Back Fist to Side High Kick]]
+!b+2, 3
+!12, 21
+!High, high
+|-
+![[Hell Scraper]]
+!b+2, 4, 2, 1, 2
+!12, 10, 10, 10, 22
+!High, high, mid, mid, mid
+|-
+![[Demon Steel Pedal]]
+!b+4
+!21
+!Mid
+|-
+![[Infinite Power]]
+!b+1+2
+!-
+!-
+|-
+![[Demon's Spear]]
+!b+1+2 (hold)
+!42
+!!
+|-
+![[Lightning Uppercut]]
+!b+1+4
+!40
+!!
+|-
+![[Lightning Screw Uppercut]]
+!B+1+4
+!80
+!!
+|-
+![[Decapitating Sword]]
+!u/b+2
+!22
+!High
+|-
+![[Rising Sun]]
+!u+4, 4
+!25, 15
+!Mid, low
+|-
+![[Roundhouse to Triple Spin Kicks|Roundhouse to Triple Spin Kick]]
+!u+4, 4, 4, 4
+!25, 15, 8, 12
+!Mid, low, low, mid
+|-
+![[Wraith Kick]]
+!u/f+4
+!21
+!Mid
+|-
+![[High Pounce]]
+!u/f (or u or u/b) +2+4
+!34
+!Mid
+|-
+![[Demon's Paw]]
+!f, f+2
+!24
+!Mid
+|-
+![[Demon Cyclone]]
+!f, f+3, 1, 3
+!18, 14, 13
+!Mid, high, low
+|-
+![[Hell Spiral]]
+!f, f+3, 1, 4
+!18, 14, 25
+!Mid, high, mid
+|-
+![[Laser Cannon]]
+!b, f+2, 1, 2
+!16, 14, 22
+!Mid, mid, mid
+|-
+![[Laser Scraper]]
+!b, f+2, 1, d/f+2
+!16, 14, 21
+!Mid, mid, mid
+|-
+![[Laser Crush]]
+!b, f+2, 1, 4
+!16, 14, 21
+!Mid, mid, mid
+|-
+![[Wind God Fist|Rising Uppercut]]
+!f, N, d, d/f+2
+!23
+!High
+|-
+![[Wind God Fist|Rising Uppercut]]
+!f, N, d, d/f+2 (press at the same time)
+!23
+!High
+|-
+![[Dragon Uppercut (Mishima)|Dragon Uppercut]]
+!f, N, d, d/f+1
+!29
+!Mid
+|-
+![[Heaven's Door]]
+!f, N, d, d/f+1, u/f (hit must hit)
+!29, 15
+!Mid
+|-
+![[Dragon Uppercut to Middle Kick]]
+!f, N, d, d/f+1, 3
+!29, 15
+!Mid, mid
+|-
+![[Dragon Uppercut to Spinning Low Kick]]
+!f, N, d, d/f+1, 4
+!29, 10
+!Mid, low
+|-
+![[Demon's Hoof]]
+!f, N, d, d/f+3
+!21
+!Mid
+|-
+![[Demon's Tail]]
+!f, N, d, D/F+3
+!21
+!Low
+|-
+![[Spinning Demon]]
+!f, N, d, d/f+4, 4
+!22, 10
+!Low, mid
+|-
+![[Leaping Sidekick|Leaping Side Kick]]
+!f, f, f (or f, N, d, d/f, U/F) +3
+!30
+!Mid
+|-
+![[Twin Pistons (Jin)|Twin Pistons]]
+!WS+1, 2
+!10, 15
+!Mid, mid
+|-
+![[Crouching Uppercut (Jin)|Uppercut]]
+!WS+2
+!15
+!Mid
+|-
+![[Tsunami Kick]]
+!WS+4, 4
+!13, 18
+!Mid, mid
+|-
+![[Devil Twister]]
+!SS+2
+!26
+!Mid
+|-
+![[Hellfire Incinerator]]
+!(With opponent down) d/f+1+2
+!15
+!Low
+|}
+
+==10 Hit Combo==
+{| class="wikitable sortable" id="10 hit combo" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Hit Range
+|-
+![[10 Hit Combo 1 (Jin and Devil Jin)|3, 2, 4, 3, 1+4, 2, 2, 1, 2]]
+!115
+!hhmhlhhmmm
+|-
+![[10 Hit Combo 2 (Jin and Devil Jin)|3, 2, 4, 3, 1+4, 2, 1]]
+!91
+!hhmhlhhm
+|-
+![[10 Hit Combo 3 (Jin and Devil Jin)|b+2, 4, 4, 4, 4, 2, 1+4, 2, 1]]
+!98
+!hhmlmmlhhm
+|-
+![[10 Hit Combo 4 (Jin and Devil Jin)|b+2, 4, 4, 4, 4, 2, 1+4, 2, d+3+4]]
+!109
+!hhmlmmlhhlh
+|-
+![[Mishima Style 10 Hit Combo|f, f, N, 2, 1, 2, 2, 3, 4, 4, 1, 2, 1]]
+!93
+!hhhhmmlhmm
+|-
+![[10 Hit Combo 2 (Kazuya Mishima)|f, f, N, 2, 1, 2, 2, 3, 4, 4, 3, 2, 1]]
+!110
+!hhhhmmllm!
+|-
+![[10 Hit Combo 3 (Kazuya Mishima)|f, f, N, 2, 1, 4, 4, 2, 4, 3, 2, 1]]
+!99
+!hhmmlmlm!
+|}
+[[Category:Devil Jin Moves]]
+[[Category:Moves Lists]]
+[[Category:Tekken 5: DR Moves Lists]]

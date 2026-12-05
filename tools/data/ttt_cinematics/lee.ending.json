@@ -1,15 +1,15 @@
 {
- "about": "Lee's Tekken Tag Tournament (PS2) ending (scene 25): Lee dreams he beats Kazuya (119-242), then Heihachi (from 243), the dreams under TTT's memory vignette (cmd 23, 120-242 and 350-420). Converted by tools/ps2/ttt_to_cine.py (docs/CINE-CONVERT.md).",
+ "about": "Lee's Tekken Tag Tournament (PS2) ending (scene 25): Lee dreams he beats Kazuya (119-242), then Heihachi (from 243), the dreams under TTT's memory vignette (cmd 23, 120-242 and 350-420). Converted by tools/ps2/ttt_to_cine.py.",
  "scene": "lee",
  "arena": 8,
  "dark": 0,
  "trigger": "arcade-end p1=lee",
  "ttt_stage": {"stage": 8,
-               "why": "the PS2 script's stage 8 (scene table 0x51B388), JIN-A in the PS2 executable (0x440670): TTT arcade's stage 8, Jin's; every TTT cinematic on its TTT stage (the user, 2026-10-21); without TTT Stages, the T3 arena 8 above (tools/ps2/ttt_endings.json)"},
+               "why": "the PS2 script's stage 8 (scene table 0x51B388), JIN-A in the PS2 executable (0x440670): TTT arcade's stage 8, Jin's; every TTT cinematic on its TTT stage (2026-10-21); without TTT Stages, the T3 arena 8 above (tools/ps2/ttt_endings.json)"},
  "actors": [
   {"cast": "lee", "costume": 0, "skeleton": "lee",
    "retarget": ["--basis", "canonical", "--twists", "--collars", "--upper-arms", "--world"],
-   "faces": [{"t": 618, "expression": 3, "why": "Lee smiles in the last shot (the user, 2026-11-02): on the PS2 his mouth nodes (10, 14) move from 415 to 520; the TTT1 face has no in-between and its blink image no smile, so neutral, the PS2's blink (604-617), then the smile (expression 3, his taunt's) as his eyes open again: the blink hides the change (the user's choice over a smile from 460 broken by a smileless blink)"}],
+   "faces": [{"t": 618, "expression": 3, "why": "Lee smiles in the last shot (2026-11-02): on the PS2 his mouth nodes (10, 14) move from 415 to 520; the TTT1 face has no in-between and its blink image no smile, so neutral, the PS2's blink (604-617), then the smile (expression 3, his taunt's) as his eyes open again: the blink hides the change (chosen over a smile from 460 broken by a smileless blink)"}],
    "why": "TTT costume -1 (the player's): T3 costume 0"},
   {"cast": "kazuya", "costume": 0, "skeleton": "kazuya",
    "retarget": ["--calib", "{actor0}", "--twists", "--collars", "--upper-arms"],

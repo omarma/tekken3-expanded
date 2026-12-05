@@ -1,0 +1,133 @@
+{
+ "_": "Devil Jin, costume 0. The paint goes part by part ; `parts` lists the parts done so far, in the order agreed.",
+ "page_budget": 9472,
+ "beam": "head.plate",
+ "_beam": "the laser leaves the gem of the forehead (the middle of its plate), as in DR, where the start of the beam follows the head through the move. Asked on 2026-11-24: with the arcade's fixed offset from the head's joint the beam left the inside of the head, not the red point of the forehead",
+ "head_parts": ["neck", "mask", "front", "plate", "side", "hair", "fringe", "horns"],
+ "head_budget": 6072,
+ "accessory_parts": ["wings", "hanging"],
+ "accessory_budget": 2048,
+ "_accessory_budget": "agreed on 2026-11-24: 2 048 words for the wings (DR's own image of 128 x 64 in 16 colours, read by both wings and both faces) ; the hanging chain reads the tile of the bracelet chain, already on the page. What is left of the page goes to the expressions (C5)",
+ "_head_budget": "decided on 2026-11-23 (raise the ceiling): the page holds 16 384 words, 9 472 were the share of the body and the hands only ; the head takes up to 3 000 (1 440 with the neck, the mask and the forehead), what is left of the page goes to the expressions (1 024 each, as Namco stores them) and the accessories",
+ "budgets": {"forearms": 768, "hands": 512, "arms": 1376, "chest": 960, "shoulders": 192, "pelvis": 1520, "thighs": 1280, "shins": 1792, "feet": 992, "neck": 96, "mask": 4160, "front": 392, "plate": 8, "side": 192, "hair": 256, "fringe": 216, "horns": 280, "wings": 2048, "hanging": 0},
+ "_budgets": "agreed on 2026-11-21: 9 392 words, 80 kept in reserve ; a part never takes from a part already accepted",
+ "parts": {
+  "hanging": {
+   "validated": "2026-11-24",
+   "tiles": {},
+   "_": "piece 19: the chain that hangs from the right arm reads the tile of the bracelet chain (arm_r.chain), already on the page"
+  },
+  "wings": {
+   "validated": "2026-11-24",
+   "tiles": {},
+   "_": "piece 17: one tile, DR's own image of its wings as it is ; the texels DR's wings do not show are left clear (the reduced wings' polygons span the gaps between the feathers: the outline is cut by the texels, as Namco cuts Devil's and Angel's)"
+  },
+  "forearms": {
+   "validated": "2026-11-22",
+   "tiles": {"forearm.plate": [64, 16], "forearm.under": [24, 36], "forearm.elbow": [64, 8], "forearm.horn": [32, 8], "forearm.tongue": [12, 32]},
+   "share": {"forearm.plate": true, "forearm.under": true},
+   "_share": "the two gauntlets are the same plate: DR lays one image on both without mirroring it, so its streaks do not fall on the same texels (difference 23 for a threshold of 20)"
+  },
+  "hands": {
+   "validated": "2026-11-22",
+   "_": "the hands of tools/psp/dr_hands read DR's own hand image, at its own size",
+   "scale": 0.85,
+   "_scale": "the hands at 85 % of DR's, about the wrist: chosen on 2026-11-24 on sheets from 100 to 80 %, after the model was seen in game (at DR's own size, 226 mm, the hands looked too large and the claw of the guard went into the belt ; the test graft he had judged in game on 2026-11-20 was at 79.5 %). The image they read is unchanged"
+  },
+  "arms": {
+   "validated": "2026-11-22",
+   "tiles": {"arm.skin": [72, 24], "arm.chain": [64, 24]},
+   "_reworked": "2026-11-22, after acceptance: the upper arm's rings are as wide as DR's outline (it was 14 to 20 % too narrow at the biceps) ; accepted again the same day",
+   "_mark": "the mark of the left arm is laid texel for texel on DR's own image: its tile sizes itself",
+   "_chain": "two links of DR's chain image (32 texels each) on each of the six faces of the band"
+  },
+  "chest": {
+   "validated": "2026-11-22",
+   "tiles": {},
+   "_reworked": "2026-11-22, after acceptance: a ring more under the collarbone and the sternum hollow (the upper pectoral fell back 30 to 60 mm too early) ; accepted again the same day",
+   "_": "the torso reads DR's own skin image as it is (half a trunk, read in mirror): its tile sizes itself"
+  },
+  "shoulders": {
+   "validated": "2026-11-22",
+   "tiles": {"shoulder.skin": [48, 8]},
+   "_": "baked: the piece straddles two islands of DR's skin image (the arm's and the trunk's) ; bare skin at 12 mm a texel in DR"
+  },
+  "pelvis": {
+   "validated": "2026-11-23",
+   "tiles": {},
+   "_": "nothing baked: the trousers read DR's own images (front and back, the same on both sides down to the thighs), the buckle its own image: the tiles size themselves"
+  },
+  "thighs": {
+   "validated": "2026-11-23",
+   "tiles": {"thigh_r.front": [2, 1], "thigh_r.back": [2, 1], "thigh_l.front": [2, 2], "thigh_l.back": [2, 2]},
+   "_": "nothing baked: each leg reads DR's own front and back images (flames on the right leg, plain cloth on the left) ; tiles: how many of DR's texels make one, across and down"
+  },
+  "shins": {
+   "validated": "2026-11-23",
+   "tiles": {"shin_r.front": [2, 1], "shin_r.back": [2, 1], "shin_l.front": [2, 2], "shin_l.back": [2, 2]},
+   "_": "as the thighs: each leg reads DR's own front and back images, shrunk by whole texels"
+  },
+  "feet": {
+   "validated": "2026-11-23",
+   "tiles": {},
+   "_": "the shoes read DR's own shoe images as they are: the tiles size themselves"
+  },
+  "neck": {
+   "validated": "2026-11-23",
+   "tiles": {"neck.skin": [32, 12]},
+   "share": {"neck.skin": true},
+   "_": "head, piece 10: the neck (the collar under it is painted by the chest's chart, with DR's torso image). Half a neck read in mirror"
+  },
+  "horns": {
+   "validated": "2026-11-23",
+   "tiles": {},
+   "_": "head, piece 16: one tile, the corner of DR's own image its two horns read, as it is"
+  },
+  "fringe": {
+   "validated": "2026-11-23",
+   "tiles": {},
+   "_": "head, piece 15: one tile, DR's own image of its fringe, read as it is and cut out by its clear texels"
+  },
+  "hair": {
+   "validated": "2026-11-23",
+   "tiles": {},
+   "_": "one tile: DR's own image of locks (32 x 32, 256 words), read as it is by the cap and by the fins (dr_body recipe, head.hair.strands). Asked on 2026-11-23 (the effect of locks as on DR): baked and averaged on a tile of 16 x 16, the cap was a flat black"
+  },
+  "side": {
+   "validated": "2026-11-23",
+   "tiles": {"side.skin": [24, 32]},
+   "object": ["side.skin"],
+   "smooth": ["side.skin"]
+  },
+  "plate": {
+   "validated": "2026-11-23",
+   "tiles": {}
+  },
+  "front": {
+   "validated": "2026-11-23",
+   "tiles": {"front.skin": [28, 28], "front.side": [20, 28]},
+   "object": ["front.skin", "front.side"],
+   "no_vivid": ["front.skin"],
+   "smooth": ["front.skin", "front.side"]
+  },
+  "mask": {
+   "validated": "2026-11-23",
+   "tiles": {"mask.skin": [32, 64], "mask.under": [16, 16]},
+   "mean": ["mask.under"],
+   "object": ["mask.skin"],
+   "no_vivid": ["mask.skin"],
+   "smooth": ["mask.skin", "mask.under"],
+   "_under": "the skin under the jaw: its own image of 16 x 16 in 16 colours, baked as a mean (a shadow that darkens from the chin to the throat ; the colour most points agree on, used elsewhere to keep marks sharp, turns a gradient into steps)",
+   "deep": ["mask.skin"],
+   "_": "head, piece 11: the mask of the face. Half a face of 32 x 64 texels in 256 colours, as 42 of the 50 masks of TTT1 (rule M11)",
+   "teeth": {"tone": 0.98, "saturation": 0.51, "shadow": 0.61, "top": 0.79, "line": 0.75, "lower": 0.3},
+   "_teeth": "how Namco paints the teeth of a grimace, measured on 12 expressions of the arcade game checked by eye (ttt1_teeth.py: Jin, Law, Lei, Paul, Lee, Heihachi, Eddy, Xiaoyu): the lightest teeth are 0.98 times as light as the lit skin round the mouth (the ninth decile of the skin ; quartiles 0.93 to 1.18), their saturation is 0.51 times the skin's, the texel right above them is 0.61 times as light as the skin. Asked on 2026-11-24: read as DR has them (1.2 times the lit skin, nearly white), the teeth came forward of the lips. Then (the same day: one row of long teeth, as a rabbit's, where DR has the upper teeth before the lower ones): top, the first row of the teeth over the next, 0.79 in the 4 expressions whose teeth are 4 rows high ; line, the dark row Namco draws between the upper and the lower teeth, 0.75 times the rows on either side (Jin, Heihachi) ; lower: a texel is of the lower teeth as soon as 3 in 10 of its points meet them (DR shows 3.5 mm of them, a texel and a half)",
+   "_faces": "the list and the roles of the arcade Jin (the donor of the mask: 1 pain, the eye half shut and the teeth, on the move flag ; 2 the eyes shut, the blink and attribute 4 ; 3 anger, the teeth), each taken on DR's animated mask posed (asked on 2026-11-24). The arcade Jin has two more (4 a breath, 5 the Omen): the page has room for three images with the wings. A mouth that opens is read from the front (from_front: a point 3 m behind the head), as the DR textures of Jin were rendered: read from the centre of the head, the lip above the teeth came out 12.6 mm thick for 5.0 in DR, and the teeth a line of 2.6 mm ; the rows under 57 are the underside of the chin, where such rays graze",
+   "faces": [
+    {"name": "pain", "validated": "2026-11-24", "roles": ["flag_a"], "from_front": 3000, "rows": [0, 57], "close": true, "rest": {"frame": [3, 0]}, "pose": {"frame": [0, 96], "only": [97, 98, 106, 107], "over": {"frame": [4, 120], "only": [86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 102, 103, 104, 105], "over": {"frame": [3, 0]}}}},
+    {"name": "blink", "validated": "2026-11-24", "roles": ["blink", "flag_b"], "rest": {"frame": [3, 0]}, "pose": {"frame": [1, 30], "only": [97, 98, 106, 107], "over": {"frame": [3, 0]}}},
+    {"name": "grimace", "validated": "2026-11-24", "_reworked": "accepted on 2026-11-24 read from the centre of the head ; the same day read from the front, then its teeth painted by Namco's rule in two rows, and accepted again", "roles": [], "from_front": 3000, "rows": [0, 57], "close": true, "rest": {"frame": [3, 0]}, "pose": {"frame": [4, 120], "only": [86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 102, 103, 104, 105], "over": {"frame": [3, 0]}}}
+   ]
+  }
+ }
+}

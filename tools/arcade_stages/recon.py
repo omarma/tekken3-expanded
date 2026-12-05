@@ -3,7 +3,7 @@
 
     python tools/arcade_stages/recon.py [--tekken3 tekken3.zip] [--disc "Tekken 3 (Track 1).bin"]
 
-Reads the user's own tekken3.zip (Tekken 3 arcade, TET2/VER.E1) and PS1 disc,
+Reads the player's own tekken3.zip (Tekken 3 arcade, TET2/VER.E1) and PS1 disc,
 and writes under workspace/arcade-stages/recon/ (never committed):
 
 - stages.csv: one row per PS1 arena 0..14 and its arcade counterpart (same
@@ -58,7 +58,7 @@ BASE = 0x80010000
 ARC_DIRECTORY, ARC_COUNT = 0x801FF738, 44
 ARC_STAGES, ARC_NSTAGE = 0x8017C320, 13
 PS1_REMAP, PS1_TEX, PS1_GEO, PS1_NARENA = 0x80098574, 0x22, 0x36, 15
-# Owner of each PS1 arena (a fighter record's byte 10, TIPS section 25).
+# Owner of each PS1 arena (a fighter record's byte 10).
 PS1_NAMES = ['Paul', 'Law', 'Yoshimitsu', 'Xiaoyu', 'Hwoarang', 'Lei', 'Ogre',
              'Xiaoyu/Jin alt', 'Jin', 'Nina', 'Eddy', 'King', 'Julia', 'Gon', 'Dr. B']
 
@@ -248,8 +248,8 @@ def render(timlist, height):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--tekken3', type=Path, help='tekken3.zip (default: workspace/difficulty/source.json, '
-                    'then C:/TekkenProject/discs/tekken3.zip)')
+    ap.add_argument('--tekken3', type=Path, help='tekken3.zip (default: the one the setup noted, '
+                    'workspace/difficulty/source.json)')
     ap.add_argument('--disc', type=Path, default=ROOT / 'disc/Tekken 3 (Track 1).bin')
     ap.add_argument('--exe', type=Path, default=ROOT / 'disc/SLUS_004.02')
     ap.add_argument('--output', type=Path, default=OUT)
@@ -258,7 +258,9 @@ def main(argv=None):
     zip_path = args.tekken3
     if zip_path is None:
         src = ROOT / 'workspace/difficulty/source.json'
-        zip_path = Path(json.loads(src.read_text())['tekken3']) if src.exists() else Path('C:/TekkenProject/discs/tekken3.zip')
+        if not src.exists():
+            raise SystemExit('no tekken3.zip: name it (--tekken3), or run the setup once with it')
+        zip_path = Path(json.loads(src.read_text())['tekken3'])
     args.output.mkdir(parents=True, exist_ok=True)
 
     arcade, ps1 = Arcade(zip_path), Ps1(args.exe, args.disc)

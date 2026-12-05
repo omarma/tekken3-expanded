@@ -7,7 +7,7 @@ Beside the pack, the HD tile and portrait (write_hd, F28).
 
 The portrait's colours carry the semi-transparency bit (0x8000), as every
 colour of a stock portrait does: the selector fades its bands in and out with
-semi-transparent strips (t3-ps1 ovl4, sel_panels_draw), which leave a texel
+semi-transparent strips (sel_panels_draw, in the game's overlay 4), which leave a texel
 without the bit opaque.
 """
 import struct

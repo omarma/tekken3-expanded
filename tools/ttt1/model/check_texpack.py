@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Controle du rangement des textures : pour chaque coin de polygone, couleur lue
-dans l'atlas TTT1 d'origine contre couleur lue dans l'atlas PS1 range, via les UV
-du modele converti. Usage : check_texpack.py <ttt1.3dm> <ttt1.tex> <ps1.3dm> <ps1.tim>"""
+"""Texture packing check: for each polygon corner, the colour read from the
+original TTT1 atlas against the colour read from the packed PS1 atlas, through the
+converted model's UVs. Usage: check_texpack.py <ttt1.3dm> <ttt1.tex> <ps1.3dm> <ps1.tim>"""
 import sys, os, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fmt import *
@@ -28,7 +28,7 @@ def main(t3dm, ttex, p3dm, ptim):
     A, B = vram(texpack.read_tims(open(ttex, 'rb').read())), vram(texpack.read_tims(open(ptim, 'rb').read()))
     ta = [x for r in range(nrows(T)) if row(T, r)[2] > 2 for x in parse_c_ttt1(block(T, row(T, r)[2]))]
     pb = [x for r in range(nrows(P)) if row(P, r)[2] > 2 for x in parse_c_ps1(block(P, row(P, r)[2]))]
-    if len(ta) != len(pb): print('nombre de polygones different', len(ta), len(pb))
+    if len(ta) != len(pb): print('polygon count differs', len(ta), len(pb))
     bad = n = 0; worst = 0
     for (k, mat, uv), (k2, pm, uv2) in zip(sorted(ta, key=lambda p: p[0]), sorted(pb, key=lambda p: p[0])):
         page, clut = mat >> 16, mat & 0xffff; mode = (page >> 7) & 3; ppw = 4 >> mode
@@ -36,13 +36,13 @@ def main(t3dm, ttex, p3dm, ptim):
         for (u, v), (u2, v2) in zip(uv, uv2):
             a = texel(A, mode, clut, (page & 15) * 64 + u // ppw, u % ppw, v)
             X2 = u2 // pppw; Y2 = v2
-            if Y2 >= 128: X2 += 64; Y2 -= 128                   # depli de la bande costume
+            if Y2 >= 128: X2 += 64; Y2 -= 128                   # unfold the costume strip
             b = texel(B, pmode, pclut, X2, u2 % pppw, Y2)
             n += 1
             if a is None or b is None: bad += 1; continue
             d = max(abs(x - y) for x, y in zip(a, b)); worst = max(worst, d)
             if d > 64: bad += 1
-    print(f'{n} coins, {bad} ecarts > 64 ou hors image, pire ecart {worst}')
+    print(f'{n} corners, {bad} deltas > 64 or outside an image, worst delta {worst}')
     return bad
 
 if __name__ == '__main__':

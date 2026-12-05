@@ -736,6 +736,29 @@ static void psx_atexit_handler(void) {
     psx_crash_trace_dump("atexit", NULL);
 }
 
+#define PSX_EXIT_FUNCS_MAX 16
+static void (*s_exit_funcs[PSX_EXIT_FUNCS_MAX])(void);
+static int s_exit_func_count;
+
+void psx_on_exit(void (*fn)(void)) {
+    if (s_exit_func_count < PSX_EXIT_FUNCS_MAX)
+        s_exit_funcs[s_exit_func_count++] = fn;
+    else
+        fprintf(stderr, "psxrecomp: psx_on_exit: more than %d functions\n", PSX_EXIT_FUNCS_MAX);
+    atexit(fn);
+}
+
+void psx_host_exit(int code) {
+#ifdef __ANDROID__
+    while (s_exit_func_count > 0)
+        s_exit_funcs[--s_exit_func_count]();
+    fflush(NULL);
+    _Exit(code);
+#else
+    exit(code);
+#endif
+}
+
 void psx_crash_trace_install_handlers(void) {
 #ifndef _WIN32
     signal(SIGSEGV, psx_signal_handler);
@@ -758,5 +781,5 @@ void psx_crash_trace_install_handlers(void) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetConsoleCtrlHandler(psx_console_ctrl_handler, TRUE);
 #endif
-    atexit(psx_atexit_handler);
+    psx_on_exit(psx_atexit_handler);
 }

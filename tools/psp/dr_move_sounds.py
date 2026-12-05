@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A native's Dark Resurrection move sounds, read from the player's ISO (F35: Jin).
 
-Measured in DR (PPSSPP, SAS calls logged frame by frame; PSP-DR.md "F35", TIPS 238):
+Measured in DR (PPSSPP, SAS calls logged frame by frame; F35):
 - cries: the character's bank (group +12, tools/psp/dr_sounds.py), played at the table's pitch;
   a move's `voiceclip` (+0x2C) names a cry as 0x20nn (sample n of the attack cries, image 1),
   else DR draws one of the first `pool` attack cries `odds` times in 256;
@@ -11,7 +11,7 @@ Measured in DR (PPSSPP, SAS calls logged frame by frame; PSP-DR.md "F35", TIPS 2
 - timed sounds of a move (extra property 0x815A at a frame: throws, Hell Sweep's follow-ups):
   0x2nnn / 0x3nnn a cry, 0x60nn / 0x70nn sample nn of 4991 at 16 000 Hz, 0x9000 a body falling.
 
-Writes nothing of the game in the repository: the table (data/dr_sounds_<key>.json) holds numbers
+Writes nothing of the game in the repository: the table (dr/<key>/moveset/sounds.json) holds numbers
 only; the samples are decoded at install time from the player's ISO.
 
     python tools/psp/dr_move_sounds.py listen <key> <dir>    every sound of the table as WAV (44 100 Hz)
@@ -31,7 +31,7 @@ DR_DRAW = 0x2fff                  # DR's own draw of an attack cry (src/tekken3_
 
 
 def table(key):
-    path = HERE / 'data' / f'dr_sounds_{key}.json'
+    path = HERE.parents[1] / 'dr' / key / 'moveset' / 'sounds.json'
     return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
 
 
@@ -40,7 +40,7 @@ KNEE = 0.75                       # soft limiter of the cries: linear below 75 %
 
 def level(pcm, gain):
     """PCM s16 at `gain`, peaks past the knee bent smoothly under full scale (no hard clipping): DR's cries
-    peak near full scale with less body than TTT1's, brought to TTT1's level (the user, 2026-11-10)."""
+    peak near full scale with less body than TTT1's, brought to TTT1's level (2026-11-10)."""
     import numpy as np
     x = np.frombuffer(pcm, '<i2').astype(np.float64) / 32768 * gain
     k = KNEE
@@ -119,13 +119,26 @@ def sfx_entries(disc, t):
     return {idx[name]: render(banks, layers) for name, layers in t['sounds'].items()}
 
 
-def build(key, out, base_sfx, iso=None):
-    """<Radical>-DR-voices.juv and <Radical>-DR-sfx.jus (the TTT1 .jus with the DR sounds) into out."""
+def build(key, out, base_sfx, iso=None, lines=None):
+    """<Radical>-DR-voices.juv and <Radical>-DR-sfx.jus (the TTT1 .jus with the DR sounds) into out.
+    lines: {n: level}, the character's voice lines a pack plays (file +10 of its group, decoded by
+    dr_sounds.lines), each at .jus index dr_sounds.LINE + n, brought to that loudness (dBFS of its
+    active part, dr_sounds.loudness; the peaks kept under full scale)."""
     t = table(key)
     disc = D.Disc(iso or D.ISO)
     radical = t['radical']
+    extra = sfx_entries(disc, t)
+    if lines:
+        import numpy as np
+        said = SND.lines(disc, t['voice'])
+        for n, wanted in sorted(lines.items()):
+            if n >= len(said): raise SystemExit(f'{key}: no voice line {n} ({len(said)} in the container)')
+            x = np.frombuffer(said[n], '<i2').astype(np.float64) / 32768
+            now = SND.loudness(x)
+            gain = 0.0 if now is None else min(10 ** ((wanted - now) / 20), 0.98 / max(np.abs(x).max(), 1e-9))
+            extra[SND.LINE + n] = np.clip(np.round(x * gain * 32767), -32768, 32767).astype('<i2').tobytes()
     files = {f'{radical}-DR-voices.juv': voices_juv(disc, t),
-             f'{radical}-DR-sfx.jus': jus(Path(base_sfx).read_bytes(), sfx_entries(disc, t))}
+             f'{radical}-DR-sfx.jus': jus(Path(base_sfx).read_bytes(), extra)}
     for name, data in files.items():
         path = Path(out) / name
         path.unlink(missing_ok=True)                # a roster of hard links: never write through one

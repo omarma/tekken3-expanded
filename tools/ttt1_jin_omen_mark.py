@@ -5,7 +5,7 @@
 
 In TTT1 every Omen move shows face expression 5 (timed property 0x2A): the
 arcade copies the Devil face (TIM (32, 0)) over the shown face (32, 64) and
-the tattooed forehead (64, 96) over the plain one (80, 96) -- TIPS § 30,
+the tattooed forehead (64, 96) over the plain one (80, 96) -- see
 tools/ttt1_devil_jin.py. Jin on his TTT1 moves keeps his Tekken 3 model, whose
 face is one 32 x 64 8-bit image (VRAM (384, 64) for player 1): the same half
 face as TTT1's below the brows, row for row (T3 row y = TTT1 row y + 24,

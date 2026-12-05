@@ -29,7 +29,6 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
-import shutil
 import struct
 import sys
 import time
@@ -39,6 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt_stages')]
 import music_version as version  # noqa: E402
+from remove_tree import remove_tree  # noqa: E402  B191: folders Explorer marked read-only
 
 TABLE = ROOT / 'tools/data/ttt_stage_music.json.gz'
 DEFAULT_OUT = ROOT / 'workspace/ttt-stages/music-pack'
@@ -73,11 +73,11 @@ def install(ttt1: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
         table = json.load(f)
     data = build(table, c352_rom(ttt1))
     temp = out.with_name(out.name + '.new')
-    shutil.rmtree(temp, ignore_errors=True)
+    remove_tree(temp)
     temp.mkdir(parents=True)
     (temp / version.FILE).write_bytes(data)
     (temp / version.STAMP).write_text(f'{version.MUSIC_VERSION}\n', encoding='utf-8')
-    shutil.rmtree(out, ignore_errors=True)
+    remove_tree(out)
     temp.replace(out)
     say(f'TTT stage music version {version.MUSIC_VERSION}: {len(table["pieces"])} pieces, '
         f'{len(data)} bytes in {out} ({time.time() - start:.1f} s)')

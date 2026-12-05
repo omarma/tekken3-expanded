@@ -1,8 +1,7 @@
 /* Arcade Stages (steps E4 to E6): the Tekken 3 arcade stages in place of
  * the PS1 ones, arenas 0..12, with their animations. Package
  * tekken3.stage.arcade-stages, feature "Arcade Stages"; its packs come from
- * the player's tekken3.zip at setup (tools/arcade_stages/install.py). TIPS
- * sections 92 to 95 and 106 (the Embu).
+ * the player's tekken3.zip at setup (tools/arcade_stages/install.py).
  *
  * The PS1 game is a port of the arcade one and keeps its world: same units
  * (floor cells of 2500), same camera struct (0x800A85C0 = 0x802C6BD4: pitch,
@@ -44,7 +43,7 @@
  * Any missing piece (no pack for the arena, Vulkan, a special mode) leaves
  * the frame to the PS1 code.
  *
- * TTT Stages S3 (TIPS section 112): a second source of stages, Tekken Tag
+ * TTT Stages S3: a second source of stages, Tekken Tag
  * Tournament arcade's (format 4 packs, source 'TTTA', tools/arcade_stages/
  * pack.py --game ttt, beside the game as mods/ttt-stages), drawn by the same
  * hooks: tools/arcade_stages/ttt.py's Stage.frame is the reference (its
@@ -58,6 +57,8 @@
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "psx_sdl.h"
+#include "tekken3_game.h"
+#include "tekken3_files.h"
 #include "tekken3_arcade_stages.h"
 #include "tekken3_stage_source.h"
 #include <math.h>
@@ -72,28 +73,20 @@
 #define FLOOR_BYTES 0x10000u         /* of which the floor's (B87: and its widened copies) */
 
 /* PS1 addresses */
-#define ARENA        0x800ADC84u
 #define CAMERA       0x800A85C0u
 #define AXIS         0x800A9188u
-#define OT_BUFFER    0x800ADEFCu
 #define PRIVATE_OT   0x800A08C8u
-#define DRAWENV      0x800A8C54u
-#define WORLD        0x800ADF70u
 #define FLOOR_SHOWN  0x800ADFD0u
 #define FLOOR_FN     0x8009E728u    /* the floor routine, set by 0x8004808C at each stage load */
 #define EMBU_FLOOR   0x800D494Cu    /* ... in the Embu (state 0x800AE204 = 6): the overlay's */
 #define KIND0_FLOOR  0x80048E58u
-#define MODE         0x800AFA88u
-#define DARK_ARENA   0x800AFAA0u
 #define FIXED_STAGE  0x800AFAA1u
-#define NO_STAGE     0x800ADCA4u
 #define P1_X 0x800AA190u
 #define P1_Z 0x800AA198u
 #define P2_X 0x800ABA1Cu
 #define P2_Z 0x800ABA24u
 #define HISTORY_P1 0x800A08F8u       /* 4 x (x, -, z, -) */
 #define HISTORY_P2 0x800A0938u
-#define SIN_PS1 0x8001E8C4u
 #define COS_PS1 0x8001F0C4u
 #define SCREEN_W 368
 #define SCREEN_H 480
@@ -245,7 +238,7 @@ static int32_t in_pixel(int64_t p16, int v) {
 
 static uint32_t depth16(int64_t z) { return (uint32_t)(z < 1 ? 1 : z > 0xFFFF ? 0xFFFF : z); }
 
-/* T-junctions (PGXP J2c, TIPS § 123-124, psxrecomp/ENHANCEMENTS.md G1.14).
+/* T-junctions (PGXP J2c, psxrecomp/ENHANCEMENTS.md G1.14).
  * The arcade's tiles meet edge on edge: a tile's corners lie on its
  * neighbour's edge, collinear in integer coordinates, and the floor's split
  * cells and the tiles meet the same way. The console's integer positions
@@ -451,7 +444,7 @@ static void perf_frame(uint64_t mod_ns) {
         s_perf_hitch += gap > 25000000u;
         if (gap > 50000000u)
             fprintf(stdout, "arcade stages perf: %.1f ms before frame %u (state %u, phase %u)\n", gap / 1e6,
-                    psx_mod_read_word(0x800A08F0u), psx_mod_read_word(0x800AE204u), psx_mod_read_half(0x800AE224u));
+                    psx_mod_read_word(0x800A08F0u), tekken3_screen(), tekken3_phase());
     }
     s_perf_last = t;
     if (++s_perf_frames == 600) {
@@ -542,7 +535,7 @@ static int64_t nclip(int x0, int y0, int x1, int y1, int x2, int y2) {
 static void trig_ps1(void) {
     if (s_trig_ps1) return;
     for (unsigned i = 0; i < 4096; i++) {
-        s_sin[i] = (int16_t)psx_mod_read_half(SIN_PS1 + 2 * i);
+        s_sin[i] = (int16_t)psx_mod_read_half(TEKKEN3_SIN_TABLE + 2 * i);
         s_cos[i] = (int16_t)psx_mod_read_half(COS_PS1 + 2 * i);
     }
     s_trig_ps1 = 1;
@@ -653,9 +646,7 @@ static const char *pack_dir_of(int source) {
     else {
         const char *base = SDL_GetBasePath();
         snprintf(s_dir[k], sizeof s_dir[k], "%smods/%s", base ? base : "", k ? "ttt-stages" : "arcade-stages");
-#if !defined(PSX_SDL3)
-        SDL_free((void *)base);
-#endif
+        tekken3_base_path_free(base);
     }
     return s_dir[k];
 }
@@ -731,8 +722,8 @@ static void pack_vram_restore(void) {
 /* A savestate puts the whole upper half back as it was saved (boot_state.c,
  * BS_SEC_VRAM_HI), while the pack stays loaded here: a state saved on the
  * grid before the fight, loaded after it, and the same stage next (not
- * loaded again) drew with the grid's upper half, black with OpenGL (B149,
- * TIPS.md section 235). After a load the pack's rectangles go back before
+ * loaded again) drew with the grid's upper half, black with OpenGL (B149).
+ * After a load the pack's rectangles go back before
  * it draws again, as after F28's tiles. */
 extern uint32_t savestate_load_generation(uint64_t *frame);
 static void after_savestate_load(void) {
@@ -743,7 +734,7 @@ static void after_savestate_load(void) {
     if (!s_pack.file) return;
     s_vram_disturbed = 1;
     if (log_on()) {
-        fprintf(stdout, "arcade stages: savestate loaded, %s stage %d's upper VRAM put back\n",
+        fprintf(stdout, "arcade stages: savestate loaded, upper VRAM of %s stage %d put back\n",
                 s_pack.source == TEKKEN3_STAGE_TTT ? "TTT" : "arcade", s_pack.stage);
         fflush(stdout);
     }
@@ -1080,7 +1071,7 @@ static int ttt_wanted(void) {
  * reference. Not Unknown's stage for True Ogre as Arcade's CPU, the boss:
  * drawn as it is. */
 static int ttt_night(void) {
-    return s_pack.source == TEKKEN3_STAGE_TTT && s_pack.togr && s_force < 0 && psx_mod_read_byte(DARK_ARENA)
+    return s_pack.source == TEKKEN3_STAGE_TTT && s_pack.togr && s_force < 0 && psx_mod_read_byte(TEKKEN3_DARK_ARENA)
            && !tekken3_stage_true_ogre_boss();
 }
 
@@ -1088,13 +1079,13 @@ static int ttt_night(void) {
 static int active(void) {
     if (!s_on || !psx_mod_gpu_high_vram_ready() || !psx_mod_game_started()) return 0;
     after_savestate_load();
-    if (psx_mod_read_byte(NO_STAGE)) return 0;
-    uint32_t mode = psx_mod_read_word(MODE);
-    if (mode == 7 || mode == 8) return 0;
+    if (psx_mod_read_byte(TEKKEN3_DRAW_SKIP)) return 0;
+    uint32_t mode = tekken3_mode();
+    if (mode == TEKKEN3_MODE_TEKKEN_BALL || mode == TEKKEN3_MODE_TEKKEN_FORCE) return 0;
     /* The dark arena (True Ogre's fight) keeps the PS1's flat stage, unless
      * a TTT stage is wanted there: drawn at night (ttt_night). */
     int ttt = ttt_wanted();
-    if (psx_mod_read_byte(DARK_ARENA) && ttt < 0) return 0;
+    if (psx_mod_read_byte(TEKKEN3_DARK_ARENA) && ttt < 0) return 0;
     if (ttt >= 0) {
         if (s_pack.source != TEKKEN3_STAGE_TTT || ttt != s_pack.stage) {
             if (ttt == s_tried_ttt) return 0;
@@ -1108,7 +1099,7 @@ static int active(void) {
     }
     s_tried_ttt = -1;
     if (!s_t3_on) return 0;
-    int arena = psx_mod_read_half(ARENA);
+    int arena = psx_mod_read_half(TEKKEN3_ARENA);
     if (s_pack.source != TEKKEN3_STAGE_T3 || arena != s_pack.stage) {
         if (arena == s_tried) return 0;
         s_tried = arena;
@@ -1138,10 +1129,10 @@ static void add_prim(uint32_t ot, uint32_t p, unsigned words) {
 }
 
 static uint32_t main_ot(unsigned rank) {
-    return psx_mod_read_word(psx_mod_read_word(DRAWENV) + 4) + 4u * rank;
+    return psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT) + 4) + 4u * rank;
 }
 
-static unsigned buffer(void) { return psx_mod_read_word(OT_BUFFER) & 1u; }
+static unsigned buffer(void) { return psx_mod_read_word(TEKKEN3_DRAW_BUFFER) & 1u; }
 
 /* At the start of a drawing hook, while the options are on: the points of
  * one frame are the floor's and the tiles' (T-junctions between them are
@@ -1163,7 +1154,7 @@ static void tj_begin(unsigned hook) {
 /* TTT's ranks are TTT's own order (far background 1023, OT B 1021, floor
  * 1021 - rank of its texture down to 981, OT A 995; stage 3: A 1021, B 1022),
  * not the PS1's: in the PS1's OT, T3 draws its HUD at 1009..1006 and its stage
- * at 1010 (§ 92-93). So a TTT stage goes in a private OT of TTT ranks
+ * at 1010. So a TTT stage goes in a private OT of TTT ranks
  * 976..1023, the order MAME gives kept inside, linked as a whole at main rank
  * 1010, where the PS1 links its own stage: behind everything T3 draws nearer
  * (HUD, fighters, effects, pause menu). It lies at the start of the buffer's
@@ -1188,6 +1179,10 @@ static void tj_begin(unsigned hook) {
 #define TTT_OT_LINK  1010
 static uint32_t s_ttt_ot;
 static unsigned s_draws, s_ttt_ot_draw = ~0u;   /* stage frames drawn; the one the OT was set up for */
+/* The stage frames drawn: the arcade HUD waits for them to stop before writing
+ * over an idle stage's upper half (the last frames of a fight are drawn after
+ * the screen state has changed). */
+unsigned tekken3_stage_draws(void) { return s_draws; }
 
 static uint32_t ttt_ot(void) {
     if (s_ttt_ot_draw != s_draws) {
@@ -2137,9 +2132,7 @@ static void anim_reset(void) {
  * the match is over (phase u16 0x800AE224 past 8, the fight's; it stays 8
  * through the KO and the round winner's pose). The stage 11 objects show
  * as in the arcade (0x801E2A2C: 0x8021F0C0 >= 6, round decided, or a
- * replay): only after the fight, the user's choice (2026-10-13). */
-#define PHASE   0x800AE224u
-#define PAUSED  0x80095494u     /* 1 while the pause menu is open (measured; the TTT1 mod's wings read it) */
+ * replay): only after the fight, a design choice (2026-10-13). */
 #define LIFE_P1 0x800A961Eu
 #define LIFE_P2 0x800AAEAAu
 #define TIMER   0x800ADBCCu
@@ -2149,8 +2142,8 @@ int tekken3_arcade_stages_t3_stage(void) {
 }
 
 static int round_over(void) {
-    int phase = psx_mod_read_half(PHASE);
-    if (phase != 8) return phase > 8;           /* before 8: the round is set up, lives not given yet */
+    int phase = tekken3_phase();
+    if (phase != TEKKEN3_FIGHT_PHASE_ROUND) return phase > TEKKEN3_FIGHT_PHASE_ROUND;           /* before 8: the round is set up, lives not given yet */
     return (int16_t)psx_mod_read_half(LIFE_P1) <= 0 || (int16_t)psx_mod_read_half(LIFE_P2) <= 0
         || psx_mod_read_half(TIMER) == 0;
 }
@@ -2161,7 +2154,7 @@ static int round_over(void) {
 static void anim_tick(void) {
     Pack *p = &s_pack;
     t3_wind_tick();
-    if (psx_mod_read_word(PAUSED)) return;
+    if (psx_mod_read_word(TEKKEN3_PAUSED)) return;
     if (p->aframes && ++s_anim_count >= p->aperiod) {
         unsigned f = s_anim_frame % p->aframes;
         psx_mod_gpu_high_vram_upload(p->ax, p->ay, p->aw, p->ah, p->apixels + (size_t)f * p->aw * p->ah);
@@ -2175,7 +2168,7 @@ static void anim_tick(void) {
     s_was_over = over;
     if (s_probe) {          /* anim.py probe: the C port against the reference */
         fprintf(s_probe, "anim %u %d %d %d %d", psx_mod_read_word(0x800A08F0u), p->stage,
-                (int)psx_mod_read_word(CAMERA + 4), over, (int)psx_mod_read_half(PHASE));
+                (int)psx_mod_read_word(CAMERA + 4), over, (int)tekken3_phase());
         for (int i = 0; i < 0x40; i++) fprintf(s_probe, " %d", s_st[i]);
         for (int i = 0; i < 16; i++) fprintf(s_probe, " %d", s_ang[i]);
         for (int i = 0; i < 16; i++) fprintf(s_probe, " %d", s_pos[i]);
@@ -2966,8 +2959,8 @@ static int floor_draw(CPUState *cpu) {
     Screen s;
     read_gte_screen(cpu, &s, &w.world);
     for (int i = 0; i < 3; i++)
-        for (int k = 0; k < 3; k++) w.world.r[i][k] = (int16_t)psx_mod_read_half(WORLD + 6 * i + 2 * k);
-    for (int i = 0; i < 3; i++) w.world.t[i] = (int32_t)psx_mod_read_word(WORLD + 0x14 + 4 * i);
+        for (int k = 0; k < 3; k++) w.world.r[i][k] = (int16_t)psx_mod_read_half(TEKKEN3_WORLD_VIEW + 6 * i + 2 * k);
+    for (int i = 0; i < 3; i++) w.world.t[i] = (int32_t)psx_mod_read_word(TEKKEN3_WORLD_VIEW + 0x14 + 4 * i);
     w.pitch = pitch;
     w.yaw = (int)psx_mod_read_word(CAMERA + 4);
     for (int i = 0; i < 3; i++) w.cam[i] = (int)psx_mod_read_word(CAMERA + 0x14 + 4 * i);
@@ -3037,9 +3030,9 @@ static void embu_floor(CPUState *cpu, uint32_t entry) {
         s_embu_floor = 1;
         if (log_on()) { fprintf(stdout, "arcade stages: the Embu's floor drawn by the arcade floor\n"); fflush(stdout); }
     } else if (s_embu_floor) {
-        if (fn == KIND0_FLOOR && (int16_t)psx_mod_read_half(0x800AE204u) == 6 && !active())
+        if (fn == KIND0_FLOOR && (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_EMBU && !active())
             psx_mod_write_word(FLOOR_FN, EMBU_FLOOR);
-        if (fn != KIND0_FLOOR || (int16_t)psx_mod_read_half(0x800AE204u) != 6) s_embu_floor = 0;
+        if (fn != KIND0_FLOOR || (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_EMBU) s_embu_floor = 0;
     }
 }
 
@@ -3064,7 +3057,7 @@ static int32_t s_ps1_gte[8];
 
 static void probe_line(const Gte *mine, const Gte *ps1) {
     if (!s_probe) return;
-    fprintf(s_probe, "frame %u arena %u axis %d cam", psx_mod_read_word(0x800A08F0u), psx_mod_read_half(ARENA),
+    fprintf(s_probe, "frame %u arena %u axis %d cam", psx_mod_read_word(0x800A08F0u), psx_mod_read_half(TEKKEN3_ARENA),
             (int)psx_mod_read_word(AXIS));
     for (int i = 0; i < 8; i++) fprintf(s_probe, " %d", (int)psx_mod_read_word(CAMERA + 4 * i));
     fprintf(s_probe, " | gte_ps1 %d", s_probe_gte);
@@ -3203,7 +3196,7 @@ static void storm_light(CPUState *cpu, const uint8_t c[3]) {
 
 static void storm_step(CPUState *cpu) {
     const Pack *p = &s_pack;
-    if (!p->storm || psx_mod_read_word(PAUSED)) return;
+    if (!p->storm || psx_mod_read_word(TEKKEN3_PAUSED)) return;
     if (s_force < 0 && tekken3_stage_decisions() != s_storm.decisions) storm_reset();    /* a new fight */
     if (s_storm.pending >= 0) {                 /* a cinematic's flash, now */
         int type = s_storm.pending & 0xFF, quiet = (s_storm.pending & TEKKEN3_TTT_FLASH_QUIET) != 0;
@@ -3274,13 +3267,13 @@ void tekken3_arcade_stages_thunder_mix(int16_t *out, int frames, int audible, co
 }
 
 /* ------------------------------------------------------------------ */
-/* TTT Stages S4 (TIPS section 114): what moves on TTT's stages,        */
+/* TTT Stages S4: what moves on TTT's stages,                           */
 /* tools/arcade_stages/ttt.py being the reference: the animated textures */
 /* (TttAnim), stage 3's object (TttObject3), stage 11's floor lights     */
 /* (stage11_lights) and light beams at the fighters' feet               */
 /* (glow_commands), stage 2's particles (TttParticles, particle_ps1).    */
 /* All of it in TTT's private OT (stage_ot), behind the HUD and the     */
-/* fighters (the user's rule): TTT draws the particles at their own     */
+/* fighters (design rule): TTT draws the particles at their own         */
 /* depth and the beams at rank 5, over the fighters.                     */
 /* ------------------------------------------------------------------ */
 static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -3306,7 +3299,7 @@ static void hivram_move(int sx, int sy, int w, int h, int dx, int dy) {
     if (s_probe) fprintf(s_probe, "tm %d %d %d %d %d %d\n", sx, sy, w, h, dx, dy);
 }
 
-/* 0x8015F6A4 (B114, TIPS section 189): stage 7's caged Panda is left out
+/* 0x8015F6A4 (B114): stage 7's caged Panda is left out
  * when Panda takes part. TTT1 looks for Panda's models 0x5D and 0x17
  * (Kuma's kick costumes, table 0x8001110C) among the four team members and
  * the two fighters, and for True Ogre (0x14); it then loads archive 5 file
@@ -3316,7 +3309,7 @@ static void hivram_move(int sx, int sy, int w, int h, int dx, int dy) {
  * the ones on the field). True Ogre never fights on a TTT stage but 14. */
 static int stage7_cage_empty(void) {
     for (unsigned p = 0; p < 2; p++)
-        if (psx_mod_read_half(0x800ADD5Cu + 2 * p) == 11 && (psx_mod_read_half(0x800ADD98u + 2 * p) & 3) == 1) return 1;
+        if (psx_mod_read_half(TEKKEN3_FIGHTER_IDS + 2 * p) == 11 && (psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES + 2 * p) & 3) == 1) return 1;
     return 0;
 }
 
@@ -3626,8 +3619,8 @@ static void particles_draw(const Gte *world, uint32_t ot) {
 }
 
 /* ---- stage 11's light beams at the fighters' feet ---- */
-#define ACTOR(j) (0x800A9228u + 0x188Cu * (unsigned)(j))
-#define BONE_T(j, b) (ACTOR(j) + 0x8F4u + 68u * (unsigned)(b) + 0x14u)
+#define ACTOR(j) tekken3_actor((unsigned)(j))
+#define BONE_T(j, b) (ACTOR(j) + TEKKEN3_ACTOR_BONES + TEKKEN3_BONE_SIZE * (unsigned)(b) + 0x14u)
 typedef struct { int timer, step, intensity, sign, phase; } Beam;
 static Beam s_beam[2][2];
 static int s_beam_angle, s_beam_dir[3];
@@ -3701,11 +3694,11 @@ static void t3_wind_tick(void) {
         wind_reset(k % 4 ? (k < 4 ? 1 : -1) : 0, (k + 2) % 4 ? ((k + 2) % 8 < 4 ? 1 : -1) : 0);
         s_t3_wind = 1;
         for (int j = 0; j < 2; j++)
-            if ((uint16_t)(psx_mod_read_half(ACTOR(j) + 0x1Cu) - 0x20u) < 2) s_t3_wind = 0;
+            if ((uint16_t)(psx_mod_read_half(ACTOR(j) + TEKKEN3_ACTOR_MODEL) - 0x20u) < 2) s_t3_wind = 0;
         if (s_probe) fprintf(s_probe, "wind-draw %u %d %d %d\n", frame, k, s_wind_sign[0], s_wind_sign[1]);
     }
     s_wind_frame = frame;
-    if (s_t3_wind && !psx_mod_read_word(PAUSED)) wind_step();
+    if (s_t3_wind && !psx_mod_read_word(TEKKEN3_PAUSED)) wind_step();
     if (s_probe) {          /* the wind as the solvers get it */
         int w[2] = {0, 0};
         tekken3_ttt_stage_wind(w);
@@ -3757,7 +3750,7 @@ static void beams_draw(const Gte *world, uint32_t ot) {
     const uint8_t *d = s_pack.glow;
     if (!d) return;
     beam_bones();
-    int paused = psx_mod_read_word(PAUSED) != 0;
+    int paused = psx_mod_read_word(TEKKEN3_PAUSED) != 0;
     int32_t ry[3][3];
     int16_t ang[3] = {0, (int16_t)((s_beam_angle + 0x800) & 0xFFFF), 0};
     if (s_pack.rot) rot_matrix(ang, 0, ry);
@@ -3907,7 +3900,7 @@ static void ttt_objects(const Gte *tile, const Screen *s) {
 }
 
 /* 0x8015EB70 / 0x8016206C / 0x80155D34's per-frame steps, and their resets
- * at each round (as T3 arcade's, § 94: a round decided, then not) */
+ * at each round (as T3 arcade's: a round decided, then not) */
 static void ttt_anim_reset(void) {
     tanm_reset();
     object3_reset();
@@ -3930,7 +3923,7 @@ static void ttt_anim_tick(const Screen *s) {
     }
     s_tttanim.was_over = over;
     s_wind_frame = psx_mod_read_word(0x800A08F0u);
-    if (psx_mod_read_word(PAUSED)) return;
+    if (psx_mod_read_word(TEKKEN3_PAUSED)) return;
     if (s_pack.glow) wind_step();
     tanm_step();
     if (s_pack.stage == 3 && s_pack.nlayout) object3_step();
@@ -3942,8 +3935,8 @@ static void world_gte(const CPUState *cpu, Gte *w) {
     Screen s;
     read_gte_screen(cpu, &s, w);
     for (int i = 0; i < 3; i++)
-        for (int k = 0; k < 3; k++) w->r[i][k] = (int16_t)psx_mod_read_half(WORLD + 6 * i + 2 * k);
-    for (int i = 0; i < 3; i++) w->t[i] = (int32_t)psx_mod_read_word(WORLD + 0x14 + 4 * i);
+        for (int k = 0; k < 3; k++) w->r[i][k] = (int16_t)psx_mod_read_half(TEKKEN3_WORLD_VIEW + 6 * i + 2 * k);
+    for (int i = 0; i < 3; i++) w->t[i] = (int32_t)psx_mod_read_word(TEKKEN3_WORLD_VIEW + 0x14 + 4 * i);
 }
 
 /* stage 11's floor lights: the CLUT of map cell (row, column) of rows 0
@@ -4070,8 +4063,8 @@ static int light_stage(void) {
     static int off = -1;
     if (off < 0) { const char *e = getenv("TEKKEN3_TTT_STAGES_LIGHT"); off = e && *e == '0'; }
     if (off || !s_on || !s_ttt_on || !psx_mod_gpu_high_vram_ready() || !psx_mod_game_started()) return -1;
-    uint32_t mode = psx_mod_read_word(MODE);
-    if (mode == 7 || mode == 8) return -1;
+    uint32_t mode = tekken3_mode();
+    if (mode == TEKKEN3_MODE_TEKKEN_BALL || mode == TEKKEN3_MODE_TEKKEN_FORCE) return -1;
     int ttt = ttt_wanted();
     return ttt >= 0 && ttt_light_of(ttt) ? ttt : -1;
 }
@@ -4092,8 +4085,8 @@ static uint32_t light_sqrt(uint32_t a) {
  * entry (arena 17's column 2 is black, as there). */
 static void light_compute(const uint8_t *e, int arena) {
     int a = rd16(e + 12) & 0xFFF, b = (rd16(e + 14) - 0x800) & 0xFFF;
-    int ca = (int16_t)psx_mod_read_half(COS_PS1 + 2u * a), sa = (int16_t)psx_mod_read_half(SIN_PS1 + 2u * a);
-    int cb = (int16_t)psx_mod_read_half(COS_PS1 + 2u * b), sb = (int16_t)psx_mod_read_half(SIN_PS1 + 2u * b);
+    int ca = (int16_t)psx_mod_read_half(COS_PS1 + 2u * a), sa = (int16_t)psx_mod_read_half(TEKKEN3_SIN_TABLE + 2u * a);
+    int cb = (int16_t)psx_mod_read_half(COS_PS1 + 2u * b), sb = (int16_t)psx_mod_read_half(TEKKEN3_SIN_TABLE + 2u * b);
     int32_t v[3] = {shift12((int64_t)cb * ca), sa, shift12((int64_t)sb * ca)};
     uint32_t n = light_sqrt((uint32_t)(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
     for (int i = 0; i < 3; i++) {
@@ -4112,7 +4105,7 @@ static void light_compute(const uint8_t *e, int arena) {
 /* Every VBlank (TTT Stages' tick). */
 static void light_tick(void) {
     int stage = light_stage();
-    int arena = (int16_t)psx_mod_read_half(ARENA);
+    int arena = (int16_t)psx_mod_read_half(TEKKEN3_ARENA);
     if (arena < 0 || arena >= LIGHT_ARENAS) stage = -1;
     if (s_light_arena >= 0 && (stage < 0 || arena != s_light_arena || stage != s_light_stage)) {
         for (int i = 0; i < LIGHT_BYTES; i++) psx_mod_write_byte(LIGHT_TABLE + LIGHT_ENTRY * s_light_arena + i, s_light_saved[i]);
@@ -4132,7 +4125,7 @@ static void light_tick(void) {
     int key = stage < 0 ? -1 : stage << 5 | arena;
     if (key == s_light_key) return;
     if (log_on()) {
-        if (stage >= 0) fprintf(stdout, "arcade stages: TTT stage %d's light on the fighters (arena %d)\n", stage, arena);
+        if (stage >= 0) fprintf(stdout, "arcade stages: light of TTT stage %d on the fighters (arena %d)\n", stage, arena);
         else fprintf(stdout, "arcade stages: the arena's own light on the fighters (arena %d)\n", arena);
         fflush(stdout);
     }
@@ -4140,7 +4133,7 @@ static void light_tick(void) {
     if (arena < 0 || arena >= LIGHT_ARENAS) return;
     uint8_t e[LIGHT_BYTES];
     int lit = arena;                    /* 0x80039960: Tekken Force's (mode 8) arena 12 */
-    if (psx_mod_read_word(MODE) == 8 && psx_mod_read_word(0x800B6C10u)) lit = 12;
+    if (tekken3_mode() == TEKKEN3_MODE_TEKKEN_FORCE && psx_mod_read_word(0x800B6C10u)) lit = 12;
     for (int i = 0; i < LIGHT_BYTES; i++) e[i] = psx_mod_read_byte(LIGHT_TABLE + LIGHT_ENTRY * lit + i);
     light_compute(e, lit);
 }
@@ -4178,17 +4171,17 @@ static void bench_force(void) {
         snprintf(flashes, sizeof flashes, "%s", f ? f : "");
     }
     if (stage < 0 || !psx_mod_game_started()) return;
-    int here = state < 0 || (int16_t)psx_mod_read_half(0x800AE204u) == state;
+    int here = state < 0 || (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) == state;
     if (here && !forced) {
         int ok = tekken3_ttt_stage_force(stage);
         fprintf(stdout, "arcade stages: bench: tekken3_ttt_stage_force(%d) = %d in state %d\n", stage, ok,
-                (int16_t)psx_mod_read_half(0x800AE204u));
+                (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
         fflush(stdout);
         forced = 1;
         frame = 0;
     } else if (!here && forced) {
         tekken3_ttt_stage_force(-1);
-        fprintf(stdout, "arcade stages: bench: tekken3_ttt_stage_force(-1) in state %d\n", (int16_t)psx_mod_read_half(0x800AE204u));
+        fprintf(stdout, "arcade stages: bench: tekken3_ttt_stage_force(-1) in state %d\n", (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
         fflush(stdout);
         forced = 0;
     }
@@ -4219,7 +4212,7 @@ static void order_probe(void) {
     static unsigned frames, bad;
     if (on < 0) on = getenv("TEKKEN3_ARCADE_STAGES_ORDER") != NULL;
     if (!on) return;
-    uint32_t base = psx_mod_read_word(psx_mod_read_word(DRAWENV) + 4);
+    uint32_t base = psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT) + 4);
     uint32_t prev = bases[0] == base ? bases[1] : bases[0];
     if (bases[0] != base) { bases[1] = bases[0]; bases[0] = base; }
     if (!prev) return;
@@ -4240,7 +4233,7 @@ static void order_probe(void) {
     if (game) {
         bad++;
         fprintf(stdout, "arcade stages: order: frame %u, %u game packets above the stage, first at rank %d (state %d)\n",
-                psx_mod_read_word(0x800A08F0u), game, where, (int16_t)psx_mod_read_half(0x800AE204u));
+                psx_mod_read_word(0x800A08F0u), game, where, (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
     }
     if (frames % 600 == 0)
         fprintf(stdout, "arcade stages: order: %u frames checked, %u with game packets above the stage\n", frames, bad);
@@ -4362,7 +4355,7 @@ static void stage_draw(CPUState *cpu) {
                 "dropped), %u object primitives (%u dropped), %u floor quads, %u far background, %u bytes, phase %d\n",
                 psx_mod_read_word(0x800A08F0u), s_stat_cone, s_stat_tiles, s_stat_behind, s_stat_objects,
                 s_stat_obj_behind, s_stat_floor, s_stat_far, (unsigned)(s_cursor - (s_memory + BUFFER_BYTES * b)),
-                (int)psx_mod_read_half(PHASE));
+                (int)tekken3_phase());
         fflush(stdout);
     }
 }
@@ -4423,7 +4416,7 @@ static int s_cam_held;
 extern void __real_func_8004610C(CPUState *cpu);
 void __wrap_func_8004610C(CPUState *cpu) {
     if (cpu->pc == 0 || cpu->pc == 0x8004610Cu) {
-        s_cam_held = (int16_t)psx_mod_read_half(0x800AE204u) == 8 && round_over() && !s_shadow && active()
+        s_cam_held = (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_FIGHT && round_over() && !s_shadow && active()
                      && s_pack.source == TEKKEN3_STAGE_TTT;
         s_cam_ret = cpu->gpr[31];
         s_cam_sp = cpu->gpr[29];
@@ -4454,11 +4447,11 @@ extern void __real_func_80048374(CPUState *cpu);
 void __wrap_func_80048374(CPUState *cpu) {
     int entry = cpu->pc == 0 || cpu->pc == 0x80048374u;
     if (entry) light_push(cpu);
-    if (entry && !s_shadow && psx_mod_read_half(ARENA) == 11 && !psx_mod_read_byte(DARK_ARENA) && active()) {
+    if (entry && !s_shadow && psx_mod_read_half(TEKKEN3_ARENA) == 11 && !psx_mod_read_byte(TEKKEN3_DARK_ARENA) && active()) {
         cpu->pc = cpu->gpr[31];
         return;
     }
-    if (entry && !s_shadow && psx_mod_read_byte(DARK_ARENA) && cpu->gpr[31] == 0x8006D82Cu && active()
+    if (entry && !s_shadow && psx_mod_read_byte(TEKKEN3_DARK_ARENA) && cpu->gpr[31] == 0x8006D82Cu && active()
         && s_pack.source == TEKKEN3_STAGE_TTT) {
         s_axis_before = (int)psx_mod_read_word(AXIS);
         stage_frame(cpu);

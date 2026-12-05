@@ -1,8 +1,8 @@
 # Tekken 3 Expanded
 
-**Tekken 3 Expanded** brings Tekken Tag Tournament, and now the first of Tekken 5: Dark Resurrection, into Tekken 3: the 18 characters TTT added to the roster, playable in every mode and fought by the CPU, TTT movesets and TTT models for Tekken 3's own cast, the stages of TTT and of Tekken 3 arcade with their music, TTT endings played in the game's engine, and Jin's Tekken 5 DR moveset (experimental). It runs on [Tekken3Recompiled](https://github.com/FishB0nes98/Tekken3Recompiled), the PC recompilation of Tekken 3, on Windows, macOS, Linux and Android.
+**Tekken 3 Expanded** brings Tekken Tag Tournament, and a first taste of Tekken 5: Dark Resurrection, into Tekken 3. You get the 18 characters TTT added to the roster, playable in every mode and fought by the CPU, TTT movesets and TTT models for Tekken 3's own cast, the stages of TTT and of Tekken 3 arcade with their music, TTT endings played in the game's engine and the arcade's 2D art. From Tekken 5 DR (experimental) come Devil Jin and Jin's and Paul's DR movesets. It runs on [Tekken3Recompiled](https://github.com/FishB0nes98/Tekken3Recompiled), the PC recompilation of Tekken 3, on Windows, macOS, Linux and Android.
 
-VIDEO 1.5.1 : https://youtu.be/cUKo-4EQOqM
+**Video:** [Tekken 3 Expanded 1.6.0](https://youtu.be/FQufRihkLnc)
 
 > **No game files are included.** You provide your own Tekken 3 disc image and your own Tekken Tag Tournament and Tekken 3 arcade ROMs, and for the optional content your Tekken Tag Tournament PS2 disc and Tekken: Dark Resurrection PSP disc. The setup builds everything from them on your machine.
 
@@ -13,7 +13,7 @@ VIDEO 1.5.1 : https://youtu.be/cUKo-4EQOqM
 ### The Tag Tournament roster
 - **18 playable characters:** Kazuya, Jun, Kunimitsu, Michelle, Baek, Armor King, Bruce, Jack-2, P.Jack, Lee, Ganryu, Devil, Angel, Roger, Alex, Tetsujin, Wang, Unknown.
 - **Tag page on the select screen:** press **L2 / R2** to switch rosters. It works in every mode, and P1 and P2 can each pick a different guest.
-- **ALL Costumes Available** by pressing Punch, Kick or Start.
+- **Every costume**, picked with Punch, Kick or Start.
 - **From TTT:** the voices, sounds, portraits and announcer calls, and each character's own strong-hit effect, fade-out included. Their tiles and portraits at the select screen are drawn in HD from the arcade's (at a resolution scale of 2 or more, OpenGL or software).
 - **Closer to the arcade:** hands that close into each character's own fist, Devil's and Angel's wings that flap (in the KO replay too), tails, hair, skirts and coat tails that swing with the arcade's own springs, faces that blink and shut their eyes when hit, metallic hit sounds for Jack-2 and P.Jack, the KO cry with Tekken 3's echo.
 - **TTT Hitspark:** every fighter's strong-hit effect, Tekken 3's cast included, at the arcade's 64 × 64 instead of the PS1's 32 × 32, with TTT's hit and guard sparks. Jin hits with his red TTT lightning. A mod on by default (*Visual Enhancements*).
@@ -28,17 +28,28 @@ VIDEO 1.5.1 : https://youtu.be/cUKo-4EQOqM
 After you pick one of the 18 characters below, a **MOVESET** card lets you choose **TEKKEN 3** or **TEKKEN TAG TOURNAMENT**. The command list and Combo Training follow your choice.
 Paul, Law, Lei, King, Yoshimitsu, Nina, Hwoarang, Xiaoyu, Eddy, Jin, Julia, Bryan, Heihachi, Anna, Kuma, Ogre, Gun Jack, True Ogre (with his fire).
 
+**Mokujin** gets the card too: on **TEKKEN TAG TOURNAMENT** he draws the TTT moveset of one of Tekken 3's cast every round, as he draws their Tekken 3 moveset on **TEKKEN 3**.
+
+The card also shows in Tekken Ball. The CPU draws its own moveset once per fight: set it in **Options → CPU MOVESET** (original, TTT or random).
+
 ### Tekken 3's cast on their TTT models
-With the TTT1 characters imported, Tekken 3's own fighters are drawn with their Tekken Tag Tournament arcade models, in every mode, the Embu, the TTT endings and Ogre's scene; their moves, voices, sounds and effects stay Tekken 3's. At the character select, each button picks a TTT costume as on the arcade: Square, Cross, Triangle, Circle, and Start for the fighters with a fifth (Law, Xiaoyu, Eddy, Jin). **R1** gives the third Tekken 3 costume once unlocked, **L1** opens the outfit gallery. Anna picks as on the arcade too, and has no third costume on Start or R1. The CPU's fighters get their TTT models too: **CPU COSTUME** in **Options → GAME OPTION** draws their costume among the TTT ones (**TEKKEN TAG TOURNAMENT**, the default) or, on **TEKKEN 3**, dresses them in the costume Tekken 3 gives them, through its TTT model; it also applies to the fighters Team Battle's Random puts in your own team. The TTT1 characters fought by the CPU draw theirs too, among their TTT costumes, the third included. Gon, Dr. B and the Tekken Force soldiers have no TTT model and keep theirs.
+With the TTT1 characters imported, Tekken 3's own fighters are drawn with their Tekken Tag Tournament arcade models, in every mode, the Embu, the TTT endings and Ogre's scene; their moves, voices, sounds and effects stay Tekken 3's. At the character select, each button picks a TTT costume as on the arcade: Square, Cross, Triangle, Circle, and Start for the fighters with a fifth (Law, Xiaoyu, Eddy, Jin). **R1** gives the third Tekken 3 costume once unlocked, **L1** opens the outfit gallery. Anna picks as on the arcade too, and has no third costume on Start or R1. On their TTT models, Tekken 3's fighters make the pain face when hit, and Paul, Law, Xiaoyu and Hwoarang cry out with their attack voices, as on the Tekken 3 arcade.
+
+The CPU's fighters get their TTT models too: **CPU COSTUME** in **Options → GAME OPTION** draws their costume among the TTT ones (**TEKKEN TAG TOURNAMENT**, the default) or, on **TEKKEN 3**, dresses them in the costume Tekken 3 gives them, through its TTT model; it also applies to the fighters Team Battle's Random puts in your own team. The TTT1 characters fought by the CPU draw theirs too, among their TTT costumes, the third included.
+
+Gon, Dr. B and the Tekken Force soldiers have no TTT model and keep theirs.
 
 With your `tekken3.zip`, Tekken 3's cast also gets **HD faces at the character select**, tiles and big portraits, cut from the Tekken 3 arcade portraits so they match the TTT characters'. Anna, Gon and Dr. B, and every fighter without `tekken3.zip`, keep their PS1 tile, smoothed.
 
 ### Tekken 5 DR Content (experimental)
-Tick **Add-on: Tekken 5 DR Content** in the setup and choose your **Tekken: Dark Resurrection** PSP disc: the setup copies Tekken 5: Dark Resurrection content from it. It will hold more of Tekken 5 DR over the coming releases; for now it holds only **Jin's traditional karate moveset**. Jin's MOVESET card gets a third choice, **TEKKEN 5 DR**: his Kazama-style moves from Dark Resurrection, with DR's own animations, throws, throw cameras, reactions, Power Stance charge and 10 hit combo (COMBO TRAINING), and DR's sounds (his DR voice, swings, impacts), on his own Tekken 3 / TTT model. It is experimental: the moves come over as they are in DR, not rebalanced for Tekken 3 yet, and Lingering Soul and the Soul Rage moves are left out. The CPU plays it only when **CPU MOVESET** in **Options → GAME OPTION** is set to TEKKEN 5 DR, never on RANDOM.
+Tick **Add-on: Tekken 5 DR Content** in the setup and choose your **Tekken: Dark Resurrection** PSP disc: the setup copies Tekken 5: Dark Resurrection content from it. More of Tekken 5 DR will come, one character per release. For now:
+- **Devil Jin**, on the **DARK RESURRECTION** page of the character select (**L2 / R2**), where the other DR fighters wait in the dark: his DR moveset with his lasers, and his model made from DR's on your PSP disc and from your `tektagt.zip`, wings included.
+- **Jin's traditional karate moveset**: Jin's MOVESET card gets a third choice, **TEKKEN 5 DR**: his Kazama-style moves from Dark Resurrection, with DR's own animations, throws, throw cameras, reactions, Power Stance charge and 10 hit combo (COMBO TRAINING), and DR's sounds (his DR voice, swings, impacts), on his own Tekken 3 / TTT model. Lingering Soul and the Soul Rage moves are left out.
+- **Paul's DR moveset**, the same third choice on his MOVESET card.
+
+The three DR movesets are built on Tekken Tag Tournament's base: stance, steps and ground game are TTT's, in DR's animations, with DR's moves and reactions on top. **DR BALANCE** in **Options → GAME OPTION** sets their numbers: ON (the default) brings the DR moves' damage, recovery, throws and juggles near the same moves in Tekken Tag Tournament; OFF plays them as they are in Dark Resurrection. It is experimental. The CPU plays a DR moveset only when **CPU MOVESET** in **Options → GAME OPTION** is set to TEKKEN 5 DR, never on RANDOM.
 
 Turn it off with **Tekken 5 DR Content** on the **Mods** page of the game's launcher (PC and Android), then restart the game: the card and CPU MOVESET go back to Tekken 3 and TTT. Untick the add-on in the setup to remove the content from the game. Unticked, or without the disc, nothing changes.
-
-The card also shows in Tekken Ball. The CPU draws its own moveset once per fight: set it in **Options → CPU MOVESET** (original, TTT or random).
 
 **Jin's Omen:** on his TTT moveset, Force (b+1+2) then 2, 2, 3 puts him in Heihachi's stance with the Devil mark on his forehead, for the Omen moves (Corpse Hitter, Dragon and Rising Uppercut, Hell Brusher, Stonehead, 7 Hit Combo), stronger against Kazuya and Jun, deflected when Jin, Heihachi or Devil guard them. No tag partner needed.
 
@@ -52,12 +63,15 @@ The card also shows in Tekken Ball. The CPU draws its own moveset once per fight
 - **Tekken Force bosses of their own** for every guest, TTT characters included as bosses (Lee for Kazuya, Devil and Angel for each other…).
 - **Ogre lifts the stage 9 sub-boss** you just beat in his Arcade cutscene: Devil, Angel or Unknown when one of them took Heihachi's place.
 - **The attract mode's demo fights** draw TTT characters, TTT movesets and TTT stages.
+- **The announcer says your fighter's name** when you pick it, as on the arcade (Arcade, Time Attack, Survival, Practice and Tekken Force), Tekken 3's cast and the TTT characters alike.
 
 ### Embu TTT
 Tekken Tag Tournament's own Embu, the attract-mode kata, plays on its TTT stage with the storm, second in the attract's rotation of Embu. Hold **L2** on the title screen to start it at once. Tekken 3's Embu are performed by the TTT cast.
 
 ### Arcade Stages
 With your `tekken3.zip`, the stages of Tekken 3 arcade replace the PS1 ones: arenas 0 to 12, with their animations (torches, moving objects, a helicopter). Gon's and Dr. B's arenas keep their PS1 stage. The setup converts them from your ROM in a few seconds; without `tekken3.zip`, the PS1 stages stay. Turn them off with **Arcade Stages** on the **Mods** page of the game's launcher, then restart the game. They work with both renderers, OpenGL and software.
+
+The same `tekken3.zip` brings **the arcade's 2D art**: fonts, round timer, round marks, logo, loading screen, ranking icons and the character select's streaks, sharper than the PS1's above 1× resolution. Without it, the PS1's stay.
 
 ### TTT Stages
 Tekken Tag Tournament's arcade stages come with the characters, from the same `tektagt.zip`, with their animated scenery, their own light on the fighters and **each stage's own TTT music**. The **STAGES** row of **Options → GAME OPTION** (the page now scrolls) picks them for each fight:
@@ -73,7 +87,7 @@ Gon and Dr. B have no stage in TTT: on **TEKKEN TAG TOURNAMENT** (and when **RAN
 
 ### Stage Select
 Pick the stage of a VS or Practice fight at the character select, as in Tekken Tag Tournament on PS2:
-- **First the game, then its stages:** **GAME** is **TEKKEN 3** or **TEKKEN TAG TOURNAMENT**, then **STAGE** lists that game's stages. **DEFAULT** keeps the game's own choice and the **STAGES** row, **RANDOM** draws one at each fight, from both games or, at the top of a game's list, from that game only. Tekken 3's stages are listed by fighter, each with its stage and its music: **GUN JACK** is Nina's stage with Gun Jack's theme, **TIGER** Eddy's with Tiger's, and Gon and Dr. B are there too. TTT's come with the [TTT stages](#ttt-stages) and play their own music.
+- **First the game, then its stages:** **GAME** is **TEKKEN 3** or **TEKKEN TAG TOURNAMENT**, then **STAGE** lists that game's stages. **DEFAULT** keeps the game's own choice and the **STAGES** row, **RANDOM** draws one at each fight, from both games or, at the top of a game's list (where **STAGE** comes in), from that game only. Tekken 3's stages are listed by fighter, each with its stage and its music: **GUN JACK** is Nina's stage with Gun Jack's theme, **TIGER** Eddy's with Tiger's, and Gon and Dr. B are there too. TTT's come with the [TTT stages](#ttt-stages) and play their own music.
 - **VS:** once both players have chosen their fighter and their handicap, the **STAGE SELECT** band shows up under the two names, and both can change it: **left** and **right** to pick the game, **down** for its stages (**left** and **right** again), **up** to go back to the game. **Cross** (either player) starts the fight; **circle** goes back a step, then takes the player who finished last back to the handicap.
 - **Practice:** picking the dummy opens the **STAGE SELECT** band under the clock on the game: **left** and **right**, then **cross** for its stages, **cross** again to fight. **Circle** goes back a step, then to the grid.
 - The last stage is kept, for VS and Practice each, even after a restart: a rematch goes straight to the same stage.
@@ -82,7 +96,9 @@ Don't want the extra step? Set **STAGE SELECT** to **OFF** in **Options**, **GAM
 
 ### Options
 - **Difficulty:** the arcade levels, EASY to EX SUPER HARD, are in the Options menu.
+- **Screen shape:** in **True Widescreen**'s options on the launcher's **Mods** page, **Match screen** (the default) fills a 4:3, 16:10 or 16:9 screen or window with more of the scene (wider screens keep 16:9); 16:9, 16:10 and 4:3 are fixed shapes. **Fill the black bands** (on by default) shows the scene in the PS1's black bands above and below the picture, in fights, the options and the movie theater. Restart the game after changing them.
 - **16:9:** fixes for the stages, Tekken Ball and the VS handicap screen.
+- **Music by round:** with **BGM SELECT** on **ARCADE**, a Tekken 3 stage's music moves on to its next part at each round, joined on the beat, as on the arcade.
 - **Unlocks:** everything is unlocked from the start.
 - **Steadier 3D:** **Perspective textures** (on by default) stop floors, walls and fighters' textures from swimming as the camera moves. **Geometry correction** (off by default, PGXP-style) draws polygons between whole pixels so models stop wobbling; tiny gaps can flicker at some joints. Both are in the launcher's display settings.
 - **Screen model:** **CRT**, **Composite** and **Trinitron** in the launcher's display settings draw scanlines and a tube's mask under OpenGL, at any supersampling (Timothy Lottes' CRT shader). The software renderer keeps the tube's colours only.
@@ -96,8 +112,8 @@ The setup offers each as a checkbox. Leave one unticked and nothing changes.
 
 | Add-on | What it does | Extra file needed |
 |---|---|---|
-| **Tekken 5 DR Content** *(experimental)* | Tekken 5: Dark Resurrection content copied from your PSP disc. For now only Jin's traditional karate moveset, a third choice on his MOVESET card ([details](#tekken-5-dr-content-experimental)). | Your **Tekken: Dark Resurrection (USA) PSP disc** (ULUS-10139), and PPSSPP (installed or portable) |
-| **TTT Cinematics** | Finish Arcade with Kazuya, Armor King, Michelle, Kunimitsu, Baek, Angel, Jun, Wang, Lee, Jack-2, P.Jack or Devil: their Tekken Tag Tournament ending plays in Tekken 3's engine, on its TTT stage, in place of the ending movie. Twelve endings for now, more to come. | None: it plays over Tekken 3's music, or the ending's original music with your **Tekken Tag Tournament (USA) PS2 disc** (SLUS-20001) |
+| **Tekken 5 DR Content** *(experimental)* | Tekken 5: Dark Resurrection content copied from your PSP disc: Devil Jin, and Jin's and Paul's DR movesets, a third choice on their MOVESET card ([details](#tekken-5-dr-content-experimental)). | Your **Tekken: Dark Resurrection (USA) PSP disc** (ULUS-10139), PPSSPP (installed or portable), and your `tektagt.zip` for Devil Jin's model |
+| **TTT Cinematics** | Finish Arcade with Kazuya, Armor King, Michelle, Kunimitsu, Baek, Angel, Jun, Wang, Lee, Jack-2, P.Jack, Devil or Ganryu: their Tekken Tag Tournament ending plays in Tekken 3's engine, on its TTT stage, in place of the ending movie. Thirteen endings so far. With the PS2 disc, Unknown's ending movie plays too. | None: it plays over Tekken 3's music, or the ending's original music with your **Tekken Tag Tournament (USA) PS2 disc** (SLUS-20001), which also gives Ganryu's bouquet and Unknown's ending movie |
 
 Jin's red lightning, an add-on until 1.3.0, is now part of **TTT Hitspark** (see [Features](#the-tag-tournament-roster)).
 
@@ -118,7 +134,7 @@ builds the add-ons of your PC folder into the APK too: only what an add-on puts 
 
 - **More Tekken Tag Tournament endings** for TTT Cinematics.
 - **PS2 strong-hit sparks** for the rest of the cast.
-- **Devil Jin, with his Tekken 5 moveset.**
+- **More Tekken 5 DR characters**, one at a time.
 
 ---
 
@@ -126,15 +142,15 @@ builds the add-ons of your PC folder into the APK too: only what an add-on puts 
 
 | File | Details |
 |---|---|
-| **Tekken 3** (PlayStation) | USA, **SLUS-00402** (Redump "Tekken 3 (USA)"): a `.cue` with its `.bin` files, one `.bin` per track or a single `.bin` holding all three |
-| **Tekken Tag Tournament arcade ROM** | For the TTT characters, the [TTT stages](#ttt-stages) and their music. `tektagt.zip`: MAME set `tektagt`, *Tekken Tag Tournament (World, TEG2/VER.C1, set 1)*, or `tektagtuc1` *(US, TEG3/VER.C1)*, `tektagtub` *(US, TEG3/VER.B)*, `tektagtjc1` *(Japan, TEG1/VER.C1)*, **non-merged** (a merged zip holding one of them works too) |
-| **Tekken 3 arcade ROM** *(optional)* | `tekken3.zip`: MAME set `tekken3`, *Tekken 3 (World, TET2/VER.E1)*, for the arcade difficulty levels and the [arcade stages](#arcade-stages) |
-| **Tekken Tag Tournament** (PlayStation 2) *(optional)* | USA, **SLUS-20001**, version 1.00 or 2.00 (Greatest Hits): a `.cue`/`.bin` or `.iso`. Adds the PS2 version of the [TTT stages](#ttt-stages)' music (BGM SELECT: REMIXED; about 60 MB copied beside the game), the PS2 effects (PS2 EFFECTS: Devil's and Angel's lasers, the Mishimas' and Unknown's strong-hit sparks, Unknown's katana and dagger) and the TTT Cinematics music. Without it, the TTT stages play their arcade music and the effects stay the arcade's |
-| **Tekken: Dark Resurrection** (PSP) *(optional, experimental)* | USA, **ULUS-10139**, as an `.iso`. For the [Tekken 5 DR Content](#tekken-5-dr-content-experimental) add-on: for now Jin's Tekken 5 DR moveset (about a minute to convert). Needs the TTT1 characters and **PPSSPP** on the computer that runs the setup, installed or portable, on any drive: its `assets/vfpu` tables compute DR's animations exactly as the PSP does. The setup looks for it; if it doesn't find it, click **Browse** beside **PPSSPP folder** and choose PPSSPP's folder (on Linux, its assets folder; an AppImage must be extracted first with `--appimage-extract`), or set `PPSSPP_VFPU` to its `assets/vfpu` folder. Nothing from PPSSPP is copied |
+| **Tekken 3** (PlayStation) | USA **SLUS-00402**, Europe **SCES-01237** or Japan **SLPS-01300** (Redump "Tekken 3 (USA)", "(Europe)" or "(Japan)"): a `.cue` with its `.bin` files, one `.bin` per track or a single `.bin` holding all three. The setup converts the European and Japanese discs for the game, which is the USA version: menus and texts in English. With the Japanese disc, the opening and Xiaoyu's ending keep their Japanese text, and Anna's ending is the Japanese one, uncut |
+| **Tekken Tag Tournament arcade ROM** | For the TTT characters, the [TTT stages](#ttt-stages) and their music; with the Tekken 5 DR content, Devil Jin's model is built from it and from the PSP disc, so keep it where the setup found it (the setup asks for it again when it has moved). `tektagt.zip`: MAME set `tektagt`, *Tekken Tag Tournament (World, TEG2/VER.C1, set 1)*, or `tektagtuc1` *(US, TEG3/VER.C1)*, `tektagtub` *(US, TEG3/VER.B)*, `tektagtjc1` *(Japan, TEG1/VER.C1)*, **non-merged** (a merged zip holding one of them works too) |
+| **Tekken 3 arcade ROM** *(optional)* | `tekken3.zip`: MAME set `tekken3`, *Tekken 3 (World, TET2/VER.E1)*, for the [arcade stages](#arcade-stages), the arcade's 2D art (fonts, round timer and round marks, the select screen) and the arcade difficulty levels. Without it, an update keeps the arcade stages an earlier setup made |
+| **Tekken Tag Tournament** (PlayStation 2) *(optional)* | USA, **SLUS-20001**, version 1.00 or 2.00 (Greatest Hits): a `.cue`/`.bin` or `.iso`. Adds the PS2 version of the [TTT stages](#ttt-stages)' music (BGM SELECT: REMIXED; about 60 MB copied beside the game), the PS2 effects (PS2 EFFECTS: Devil's and Angel's lasers, the Mishimas' and Unknown's strong-hit sparks, Unknown's katana and dagger) and, with TTT Cinematics, the endings' music, Ganryu's bouquet and Unknown's ending movie. Unknown's movie is read from version 1.00; version 2.00 has not been checked. Without the disc, the TTT stages play their arcade music and the effects stay the arcade's |
+| **Tekken: Dark Resurrection** (PSP) *(optional, experimental)* | USA, **ULUS-10139**, as an `.iso`. For the [Tekken 5 DR Content](#tekken-5-dr-content-experimental) add-on: for now Devil Jin, and Jin's and Paul's Tekken 5 DR movesets (a few minutes to convert; Devil Jin also needs `tektagt.zip`). Needs the TTT1 characters and **PPSSPP** on the computer that runs the setup, installed or portable, on any drive: its `assets/vfpu` tables compute DR's animations exactly as the PSP does. The setup looks for it; if it doesn't find it, click **Browse** beside **PPSSPP folder** and choose PPSSPP's folder (on Linux, its assets folder; an AppImage must be extracted first with `--appimage-extract`), or set `PPSSPP_VFPU` to its `assets/vfpu` folder. Nothing from PPSSPP is copied |
 
 The exact versions:
 
-- **Tekken 3 disc**: its Track 1 `.bin` is 632,532,768 bytes, SHA-1 `68f32a8657376cb4d4504c160fd5e8ae4a4f18d6`.
+- **Tekken 3 disc**: its Track 1 `.bin` is 632,532,768 bytes, SHA-1 `68f32a8657376cb4d4504c160fd5e8ae4a4f18d6` (USA); 632,530,416 bytes, SHA-1 `d5ed4d66cd09fd2be5e67f8de33372d36137496f` (Europe); 636,919,248 bytes, SHA-1 `c4a21615b8bc70fd6e1c71662a7acec149a5ceb0` (Japan).
 - **`tektagt.zip`**: every chip included (non-merged: the set does not borrow files from a parent). Its program ROMs are `teg2verc1.2e` (SHA-1 `9e01ae64710d85eb9899d6fa6fd0a2152aee8c11`) and `teg2verc1.2j` (SHA-1 `529a11a1bbb8655534d7ec371f1c09e9e387ed11`) for the World set, or `teg3verc1.2l` (SHA-1 `0623bb6571caf046ff7b4f83f11ee84a92c4b462`) and `teg3verc1.2p` (SHA-1 `5c56d69ba2f723d0a4fbe4902196efc6ba9d5094`) for the US C1 set, or `teg3verb.2l` (SHA-1 `c1b61df8e79348424f4bd2660ab5179ef21bdb07`) and `teg3verb.2p` (SHA-1 `af464caa03fdd12024ad482e9c853a36510bfba7`) for the US B set, or `teg1verc1.2e` (SHA-1 `e18458efb0f9b341970132b512d2e5104a942c6e`) and `teg1verc1.2j` (SHA-1 `e15f4c8cc4309ebb90d8d015b1f17f75ce5c8879`) for the Japan C1 set; all four import the same characters. Other revisions (World set 2, Japan VER.A3 and VER.B) are not supported.
 - **`tekken3.zip`**: its program ROMs are `tet2vere1.2e` (SHA-1 `3a5638c6ad40bfde6e12fdfd6d469f6ea5e9f4fb`) and `tet2vere1.2j` (SHA-1 `554d1e42886d6a6c9c5857e9cbd5d7c37d7a6e67`). A zip with only `tet1vere.2e` / `tet1vere.2j` as program ROMs is the TET1 revision: not supported.
 
@@ -196,7 +212,7 @@ The setup builds the game natively for your Linux, as on a Mac: no Wine, no Prot
      ```bash
      sudo dnf install gcc gcc-c++ cmake ninja-build pkgconf-pkg-config python3 python3-tkinter libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel libXi-devel libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel libdecor-devel mesa-libGL-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel alsa-lib-devel pulseaudio-libs-devel dbus-devel systemd-devel
      ```
-   The development files (`-dev`, `-devel`) are for SDL3, which the setup builds itself when your distribution has no SDL3 3.4 or later: without them the game would have no window and no sound. The Tk package gives the setup its window; without it, the setup asks its questions in the terminal. MAME is not needed.
+   The development files (`-dev`, `-devel`) are for SDL3, which the setup builds itself when your distribution has no SDL3 3.4 or later: without them the game would have no window and no sound. The Tk package gives the setup its window; without it, the setup asks its questions in the terminal, for the same files and add-ons. In a folder already set up, `./"Setup Tekken 3.sh" --choose-files` asks for them again, for example to add the PS2 or PSP disc later. MAME is not needed.
 2. Get the mod: `git clone https://github.com/omarma/tekken3-expanded.git`, or download **Tekken3Expanded-x.y.z-Linux.zip** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract all of it (`unzip`, or your file manager).
 3. In a terminal, in the `tekken3-expanded` folder:
    ```bash
@@ -309,14 +325,18 @@ The mouse pointer over the game window is set by **Mouse cursor** in the launche
 
 ## Updating to a new version
 
-Update the folder you already set up: no full reinstall. The setup keeps its tools, the TTT1 characters it imported and the build, so an update takes about a minute instead of the first setup's 17.
+Update the folder you already set up: no full reinstall. The setup keeps its tools, the TTT1 characters it imported and the build, so an update takes about a minute instead of the first setup's few minutes, more when it builds new content (see below).
 
 1. Get the new files into your existing `tekken3-expanded` folder:
    - with git: `git pull` in the folder;
    - with a ZIP (the one for your system: Windows, macOS, Linux or Android): extract it, then copy **the contents** of its `tekken3-expanded-x.y.z` folder into your existing folder, replacing every file (7-Zip: *Yes to All*).
 2. Start **Setup Tekken 3.cmd** (or **Setup Tekken 3.command**, or **Setup Tekken 3.sh**). The setup window opens with your files already filled in: click **Update & play**. Changes to the TTT1 characters are applied to your install, without a new import when the update allows it; otherwise the setup imports them again from your `tektagt.zip`. When the arcade stages change, the setup converts them again from your `tekken3.zip` (a few seconds). An install set up with `tekken3.zip` before the arcade stages existed gets them at its next update; to add them to an install set up without it, choose `tekken3.zip` in the setup window. The same goes for the TTT stages and their music with your `tektagt.zip`: an install with the TTT1 characters gets them at its next update.
 
-**From 1.5.0:**
+**From 1.5.1 or 1.5.0 to 1.6.0:**
+- **Update & play** brings the TTT1 characters up to date without a new import, converts the Tekken 3 arcade stages again from your `tekken3.zip` (with the arcade's 2D art) and rebuilds the TTT endings (Ganryu's joins them, and Unknown's ending movie with your PS2 disc). With the Tekken 5 DR content it also makes Devil Jin and Paul's DR moveset: about 5 minutes then, up to 8 on a slower PC; about a minute without it.
+- With TMST's add-on: keep it up to date (1.1.0).
+
+**From 1.5.0 to 1.5.1:**
 - **Update & play** brings the TTT1 characters up to date without a new import, converts the Tekken 3 arcade stages again from your `tekken3.zip` (with the HD faces of Tekken 3's cast), converts Jin's DR moveset again if you have the Tekken 5 DR content, and rebuilds the TTT endings (Devil's joins them).
 - With TMST's add-on: keep it up to date (0.3.0).
 
@@ -370,7 +390,7 @@ A finished install takes several GB, but only part of it is the game. Inside the
 | `.setup/disc-tracks` | Only for a single-`.bin` disc: its tracks, split for the setup | No |
 | `build-release/**/CMakeFiles` | The build's intermediate files (`.o`, `.obj`) | No |
 
-At the end of the setup, it offers to delete what is marked **No** for you (it asks once; answer No and it won't ask again). You can also delete those yourself and keep playing. The cost comes with the next update that rebuilds the game: instead of about a minute, it can take as long as the first setup (about 17 minutes: downloads and build), and an update that imports the TTT1 characters again needs your `tektagt.zip` again (the TTT1 changes that need no new import are applied to the copy beside the game). Keep your original game files either way.
+At the end of the setup, it offers to delete what is marked **No** for you (it asks once; answer No and it won't ask again). You can also delete those yourself and keep playing. The cost comes with the next update that rebuilds the game: instead of about a minute, it can take as long as the first setup (several minutes: downloads and build), and an update that imports the TTT1 characters again needs your `tektagt.zip` again (the TTT1 changes that need no new import are applied to the copy beside the game). Keep your original game files either way.
 
 ## Troubleshooting
 

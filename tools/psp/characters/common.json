@@ -1,0 +1,53 @@
+{
+ "_": "The common table of the model chain: bone numbers = joints of DR's ISO skeleton (dr_model.py, bone_joints). Joints 0-54 have the same parents for every fighter, 55-69 are the left fingers, 70-84 the right ones, 85-110 the face's. pieces: each TTT1 piece (its rows) and the DR bones it takes; the keys are the chain's own names.",
+ "pieces": {
+  "chest": {"rows": [1, 2, 3], "bones": [2, 3, 23]},
+  "pelvis": {"rows": [4, 5, 6], "bones": [0, 1, 4]},
+  "head": {"rows": [21, 22, 23], "bones": [5, 6, 24, 25, 26, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110]},
+  "shoulder+": {"rows": [17], "bones": [11, 33, 34, 41]},
+  "arm+": {"rows": [18], "bones": [12, 28, 42, 43, 46]},
+  "forearm+": {"rows": [19], "bones": [13, 44, 45]},
+  "hand+": {"rows": [20], "bones": [14, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84]},
+  "shoulder-": {"rows": [13], "bones": [7, 31, 32, 35]},
+  "arm-": {"rows": [14], "bones": [8, 27, 36, 37, 40]},
+  "forearm-": {"rows": [15], "bones": [9, 38, 39]},
+  "hand-": {"rows": [16], "bones": [10, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69]},
+  "thigh+": {"rows": [10], "bones": [18, 51, 52, 54]},
+  "tibia+": {"rows": [11], "bones": [19, 30, 53]},
+  "foot+": {"rows": [12], "bones": [20, 22]},
+  "thigh-": {"rows": [7], "bones": [15, 47, 48, 50]},
+  "tibia-": {"rows": [8], "bones": [16, 29, 49]},
+  "foot-": {"rows": [9], "bones": [17, 21]}
+ },
+ "joints": {
+  "shoulder+/arm+": [41, 42],
+  "arm+/forearm+": [28, 44],
+  "forearm+/hand+": [44, 14],
+  "shoulder-/arm-": [35, 36],
+  "arm-/forearm-": [8, 38],
+  "forearm-/hand-": [38, 10],
+  "pelvis/thigh+": [4, 54],
+  "thigh+/tibia+": [51, 19],
+  "tibia+/foot+": [19, 20],
+  "pelvis/thigh-": [4, 50],
+  "thigh-/tibia-": [47, 16],
+  "tibia-/foot-": [16, 17],
+  "chest/head": [3, 5]
+ },
+ "_joints": "pairs of bones whose centre of rotation gives the joint (Devil Jin, with wrist bones; a fighter without wrist bones differs)",
+ "helpers": {
+  "2": ["pelvis", "chest"],
+  "46": ["arm+", "forearm+"],
+  "40": ["arm-", "forearm-"],
+  "18": ["thigh+", "tibia+"],
+  "53": ["thigh+", "tibia+"],
+  "15": ["thigh-", "tibia-"],
+  "49": ["thigh-", "tibia-"]
+ },
+ "_helpers": "belly 2, elbows 46 / 40, knees 53 / 49; the thighs 18 / 15 also open the thigh / shin weld (Jin, Devil Jin; other fighters may use 54 / 50, towards the pelvis)",
+ "wrist": "bone",
+ "palm_forearm": {"hand+": 14, "hand-": 10},
+ "_palm_forearm": "palms: the fixed frame of the finger variants (hands)",
+ "hands_from_iso": true,
+ "_hands_from_iso": "the fist taken from the moveset's hand pack (dr_poses.py fist: the most closed pose of the table), no capture"
+}

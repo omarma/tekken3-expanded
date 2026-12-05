@@ -1,7 +1,7 @@
 """Arcade Stages: the version of the stage packs the setup makes (install.py).
 
 Increase ARCADE_STAGES_VERSION whenever the packs the setup writes change
-(pack.FORMAT, decode.py, scene.py, pack.py, faces.py): the setup sees the older stamp
+(pack.FORMAT, decode.py, scene.py, pack.py, faces.py, hud.py): the setup sees the older stamp
 and makes them again from the player's tekken3.zip (launcher/setup_backend.py).
 No imports here: the setup reads it without numpy.
 """
@@ -10,7 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 
 # 2 (B186): the stock fighters' HD selector faces beside the packs (faces.py).
-ARCADE_STAGES_VERSION = 2
+# 3 (F41): the board's finer HUD art beside them (hud.py: hud-arcade.bin).
+ARCADE_STAGES_VERSION = 3
 STAMP = 'version.txt'
 STAGES = range(13)          # arenas 0..12; Gon's (13) and Dr. B's (14) keep the PS1 stage
 # faces.FRAMES' IDs (no numpy here): their face-NN-tile-hd.bin and -portrait-hd.bin.

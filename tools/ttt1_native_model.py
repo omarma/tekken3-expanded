@@ -90,7 +90,10 @@ def convert(native, out, work=None, keys=None, slot=None, log=print):
         try:
             # B176: the eyes-shut image Tekken 3's open / shut face shows (blink and hits).
             shut = natives()[native].get('eyes_shut', {}).get(str(s))
-            r = I.model(rams[0], s, out, f'{name}-Native', out / 'work' / f'{native}-{s}', v + 1, eyes_shut=shut)
+            # B194: flag A / B expressions where the cabinet's table has none (Anna).
+            flags = natives()[native].get('face_flags', {}).get(str(s))
+            r = I.model(rams[0], s, out, f'{name}-Native', out / 'work' / f'{native}-{s}', v + 1, eyes_shut=shut,
+                        face_flags=flags)
             reports[button] = dict(slot=s, **{k: r[k] for k in ('bytes', 'relocations', 'unplaced_rows', 'texture_mismatches')})
             done[s] = v
         except (Exception, SystemExit) as e:          # entries() stops with SystemExit

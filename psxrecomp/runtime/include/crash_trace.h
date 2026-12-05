@@ -21,6 +21,22 @@ void psx_crash_trace_dump(const char *reason, void *seh_info);
  * exit_origin is still "unknown" means an untagged exit fired. */
 void psx_crash_trace_set_exit_origin(const char *origin);
 
+/* Runs `fn` when the runtime leaves: registered with atexit(), and kept
+ * for psx_host_exit(). Use it in place of atexit() for anything that must
+ * run on a deliberate quit (memory cards, options, logs). */
+void psx_on_exit(void (*fn)(void));
+
+/* Leaves the process after a deliberate quit (Quit game, window close).
+ * exit() everywhere but Android. On Android exit() also runs the system
+ * libraries' static destructors (libhwui's thread pool) while their
+ * threads still run, and the process aborts (FORTIFY: pthread_mutex_lock
+ * called on a destroyed mutex): there the psx_on_exit() functions run,
+ * newest first like atexit(), then the process ends with _Exit(). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noreturn))
+#endif
+void psx_host_exit(int code);
+
 /* Terminal stop for deliberate fatal sites (unhandled MMIO access,
  * trap_crash, fail-fast unknown dispatch). Writes the structured crash
  * report AND a full freeze-style ring dump, then:

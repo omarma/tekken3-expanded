@@ -6,32 +6,37 @@
  * left / right switch it between its Tekken 3 and Tekken Tag Tournament
  * moves (R1 is the third costume's, F32: turn_keys); the choice
  * holds from the confirmation to the fight. Guests and natives without TTT1
- * moves have no card.
+ * moves have no card. Mokujin has one (F43): on TTT1 moves, the fighter he
+ * draws at each round lends him its TTT1 moves (mokujin_drawn).
  *
  * The TTT1 moves of the natives are <Name>-TTT1-combat.jmv, -tables.jst,
  * -idle.poses, -sfx.jus in the TTT1 catalogue, listed in natives.txt: one
  * "<T3 character ID> <key> <TTT1 moveset key>" per line
  * (tools/ttt1_stage_roster.py). In the fight, motion mode 4
  * (tekken3_ttt1_mod.c) runs them through the guests' combat adapter. */
+#include "tekken3_dr_engine.h"
+#include "tekken3_game.h"
+#include "tekken3_t3_roster.h"
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "tekken3_ttt1_assets.h"
 #include "gpu.h"
 #include "memcard.h"
+#include "tekken3_outfits.h"
 #include "tekken3_moveset_draw.h"
 #include "tekken3_game_options.h"
 #include "tekken3_stage_select.h"
+#include "tekken3_native_moves.h"
+#include "tekken3_ttt1_roster.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_dr_content.h"
+#include "tekken3_cine.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-extern int tekken3_native_moves_set(unsigned player,unsigned id,const char *key,unsigned moveset,const char *source);
-extern unsigned tekken3_native_moves_id(unsigned player);
-extern int tekken3_devil_jin_requested(unsigned player);
-
-enum { SCREEN=0x800ae204, PHASE=0x800ae224, MODE=0x800afa88, TEAM_BATTLE=2,
-       PRACTICE=5, FIGHT=8, SELECT=9, LOADING=11, MENU=4, EMBU=6, ABSENT=22, CHOOSING=1,
+enum { ABSENT=22, CHOOSING=1,
        CHOOSING_CPU=3, NATIVES=21 };
 /* Pad bits, active low. */
 enum { PAD_SELECT=0x0001, PAD_START=0x0008, PAD_RIGHT=0x0020, PAD_LEFT=0x0080,
@@ -42,7 +47,7 @@ enum { PAD_SELECT=0x0001, PAD_START=0x0008, PAD_RIGHT=0x0020, PAD_LEFT=0x0080,
 /* A native's other movesets, one per line of natives.txt: its source (the
  * optional fourth column, "ttt1" without) is a value of the Options menu's
  * CPU MOVESET row and a share of the CPU's draw. Source "dr": Jin's Tekken 5
- * Dark Resurrection moves (tools/dr_setup.py, PSP-DR.md A4), experimental in
+ * Dark Resurrection moves (tools/dr_setup.py), experimental in
  * 1.5.0 (F34; said by the setup, the mods menu and the release notes, not in
  * the game): read only with the Tekken 5 DR Content mod on; on the card as
  * TEKKEN 5 DR, never in the CPU's RANDOM draw, only when CPU MOVESET names it. */
@@ -56,8 +61,48 @@ static int source_of(const char *name) {
     snprintf(sources[source_count],sizeof sources[0],"%s",name);
     return (int)source_count++;
 }
-extern int tekken3_dr_content_enabled(void);
 static int experimental(int source){return source>=0 && (unsigned)source<source_count && !strcmp(sources[source],"dr");}
+/* Mokujin (15) has no moves of his own: Tekken 3 draws a stock fighter's at
+ * each round's start (0x8004F2DC). On his card's TEKKEN 5 DR choice he
+ * draws from the DR movesets instead, never from both: the natives' DR
+ * movesets (natives.txt, source dr) and the DR characters' (dr-characters.txt),
+ * one share each, by DR's own Mokujin rule (0x0883836C in DR): one DR
+ * character never drawn, and one whose share Eddy's moveset splits, either
+ * at random (each DR character's engine data, tekken3_dr_mokujin); the hidden fighters in (DR takes them
+ * once unlocked, and here they always are). `kin` is the fighter whose
+ * Tekken 3 file goes with them. */
+enum { POOL_MAX=NATIVES+24 };
+typedef struct { const char *key,*source;unsigned moveset,kin; } MokujinMoves;
+static MokujinMoves mokujin_eddy;          /* Eddy's, drawn on a shared share half the time */
+static int mokujin_has_eddy;
+static const char *mokujin_split;          /* the DR character whose share it splits, else NULL */
+static unsigned mokujin_pool(MokujinMoves *pool) {
+    static const char dr[]="dr";
+    unsigned n=0;
+    MokujinMoves all[POOL_MAX];
+    const char *split=NULL,*with=NULL,*other;
+    for(unsigned id=0;id<NATIVES;id++)
+        for(unsigned k=0;id!=TEKKEN3_T3_MOKUJIN && k<natives[id].count;k++)
+            if(!strcmp(sources[natives[id].alt[k].source],dr) && n<POOL_MAX)
+                all[n++]=(MokujinMoves){natives[id].alt[k].key,dr,natives[id].alt[k].moveset,id};
+    const char *key;unsigned moveset,kin;
+    for(unsigned j=0;tekken3_dr_moveset(j,&key,&moveset,&kin) && n<POOL_MAX;j++)
+    {
+        int rule=tekken3_dr_mokujin(key,&other);
+        if(rule==1)continue;                                        /* never drawn */
+        if(rule==2 && !split){split=key;with=other;}                /* drawn, its share split */
+        all[n++]=(MokujinMoves){key,NULL,moveset,kin};
+    }
+    int shared=0;
+    for(unsigned i=0;i<n;i++)shared|=split && !strcmp(all[i].key,split);
+    unsigned m=0;mokujin_has_eddy=0;mokujin_split=shared?split:NULL;
+    for(unsigned i=0;i<n;i++) {
+        if(shared && !strcmp(all[i].key,with)){mokujin_eddy=all[i];mokujin_has_eddy=1;continue;}
+        if(pool)pool[m]=all[i];
+        m++;
+    }
+    return m;
+}
 static void read_natives(void) {
     static int read;
     if(read)return;read=1;
@@ -87,7 +132,33 @@ static void read_natives(void) {
         natives[id].alt[at].moveset=moveset;natives[id].alt[at].source=src;count++;
     }
     fclose(f);
-    fprintf(stderr,"Native moves: %u other movesets for native fighters, %u source(s)\n",count,source_count);
+    /* F43 (GH#251): Mokujin, who has no moves of his own, gets a TTT1 choice
+     * too once one of his donors has TTT1 moves: the same card, CPU draw and
+     * Team Battle toss as a native. Its line names no file: it only says
+     * that his round-start draw (mokujin_drawn) puts the donor on its TTT1
+     * moves. */
+    int ttt1=-1;
+    for(unsigned i=0;i<source_count;i++)if(!strcmp(sources[i],"ttt1"))ttt1=(int)i;
+    for(unsigned id=0;ttt1>=0 && id<NATIVES && !natives[TEKKEN3_T3_MOKUJIN].count;id++)
+        for(unsigned k=0;k<natives[id].count;k++)if(natives[id].alt[k].source==ttt1 && id!=TEKKEN3_T3_MOKUJIN) {
+            snprintf(natives[TEKKEN3_T3_MOKUJIN].alt[0].key,sizeof natives[TEKKEN3_T3_MOKUJIN].alt[0].key,"mokujin");
+            natives[TEKKEN3_T3_MOKUJIN].alt[0].moveset=0;natives[TEKKEN3_T3_MOKUJIN].alt[0].source=ttt1;
+            natives[TEKKEN3_T3_MOKUJIN].count=1;
+            break;
+        }
+    /* His TEKKEN 5 DR choice (tekken3_mokujin_draw), once a DR character is installed: DR's Mokujin
+     * draws among DR's fighters, and a native's DR moveset alone is not one. */
+    int dr=-1;
+    const char *dr_key;unsigned dr_moveset,dr_kin;
+    if(tekken3_dr_moveset(0,&dr_key,&dr_moveset,&dr_kin) && mokujin_pool(NULL) &&
+       natives[TEKKEN3_T3_MOKUJIN].count<MAX_ALT && (dr=source_of("dr"))>=0) {
+        unsigned at=natives[TEKKEN3_T3_MOKUJIN].count++;
+        snprintf(natives[TEKKEN3_T3_MOKUJIN].alt[at].key,sizeof natives[TEKKEN3_T3_MOKUJIN].alt[at].key,"mokujin");
+        natives[TEKKEN3_T3_MOKUJIN].alt[at].moveset=0;natives[TEKKEN3_T3_MOKUJIN].alt[at].source=dr;count++;
+    }
+    fprintf(stderr,"Native moves: %u other movesets for native fighters, %u source(s)%s%s\n",count,source_count,
+            natives[TEKKEN3_T3_MOKUJIN].count && natives[TEKKEN3_T3_MOKUJIN].alt[0].source==ttt1?", Mokujin's TTT1 draw":"",
+            dr>=0?", Mokujin's DR draw":"");
 }
 int tekken3_native_moves_available(unsigned id) {
     read_natives();
@@ -100,12 +171,10 @@ int tekken3_native_moves_available(unsigned id) {
  * attract's demo fight (B75, GH#130), two CPUs that draw as in Arcade. A
  * cinematic's scene loads in the demo's mode too: it forces its natives'
  * moves itself (tekken3_native_moves_force), nothing is drawn for it. */
-enum { DEMO=6, TEKKEN_BALL=7, TEKKEN_FORCE=8 };
-extern int tekken3_cine_pending(void);
-static int demo(void){return psx_mod_read_word(MODE)==DEMO && !tekken3_cine_pending();}
+static int demo(void){return tekken3_mode()==TEKKEN3_MODE_DEMO && !tekken3_cine_pending();}
 static int active(void) {
-    unsigned mode=psx_mod_read_word(MODE);
-    return mode<=PRACTICE || mode==TEKKEN_BALL || mode==TEKKEN_FORCE || demo();
+    unsigned mode=tekken3_mode();
+    return mode<=TEKKEN3_MODE_PRACTICE || mode==TEKKEN3_MODE_TEKKEN_BALL || mode==TEKKEN3_MODE_TEKKEN_FORCE || demo();
 }
 /* Test benches pick natives at the grid without a card:
  * TEKKEN3_NATIVE_MOVES=0 keeps them on T3 moves, =1 puts every native in
@@ -158,7 +227,7 @@ static unsigned char cpu_variant[2][NATIVES];
 enum { CPU_GUEST_IDS=64 };
 static unsigned char cpu_guest[2][CPU_GUEST_IDS];
 /* F37: the cabinet's variant 7, which no button gives: its random cell gives it to Xiaoyu
- * (model 85) one time in six (ttt-ps1 src/menus/8016AEFC.c, select_apply_costume_button:
+ * (model 85) one time in six (TTT1's code, 0x8016AEFC, select_apply_costume_button:
  * c == 7 && ai_rand_range(6) == 0). Tekken 3's only random pick of a player is Team Battle's
  * Random fill: a native it places draws it there with that chance (random_variant, the
  * variant plus one, 0 none, kept for the match); the CPU COSTUME draw counts it as one more
@@ -173,32 +242,32 @@ static void forget_picks(void) {
 /* The Arcade grid (Arcade, Time Attack, Survival, Practice, Tekken Force): screen 9,
  * player blocks at 0x8011864C + 0x7C * player (state, cursor's fighter). */
 static int arcade_grid(void) {
-    return psx_mod_read_word(SCREEN)==SELECT && psx_mod_read_word(0x8010ff4c)==0x27bdffd0 &&
-           psx_mod_read_half(PHASE)<=1;
+    return tekken3_screen()==TEKKEN3_SCREEN_SELECTOR && psx_mod_read_word(TEKKEN3_SELECTOR_OVERLAY)==TEKKEN3_SELECTOR_OVERLAY_CODE &&
+           tekken3_phase()<=1;
 }
 /* VS BATTLE SELECT: screen 10, a 7 x 3 grid, player blocks at 0x800B8D70 +
  * 172 * player: +0 state (3 choosing, 4 chosen, 12 handicap taken), +8
  * column, +12 row, +56 fighter * 4 + costume once chosen. The fighter
  * under the cursor is the grid table's (cell y * 7 + x). */
-enum { VS_BLOCKS=0x800b8d70, VS_STRIDE=172, VS_CHOOSING=3, QUICK_CPU=7, TEAM_SIZE=1, TEAM_MEMBERS=2 };
-extern unsigned tekken3_ttt1_grid_character(unsigned cell);
-            /* Hwoarang Dr.B Bryan Gon Gun-Jack Anna Eddy */
+enum { VS_BLOCKS=0x800b8d70u };
+enum { VS_STRIDE=172, VS_CHOOSING=3, QUICK_CPU=7, TEAM_SIZE=1, TEAM_MEMBERS=2 };
+            /* Hwoarang, Dr.B, Bryan, Gon, Gun-Jack, Anna, Eddy */
 /* TEKKEN BALL SELECT has the same layout: a human player chooses in state
  * 3, then the ball in 15; the CPU's block stays at 8. With QUICK SELECT
  * (GAME OPTION, 0x80097F10), the modes of the Arcade grid choose on this
  * grid too, mode unchanged: the player who joined in state 3, the other
  * block at 8. Square used to pick there with no card (B58, GH#7). The
  * Practice's dummy (mode 5) waits in state 7 once the player has chosen
- * (11), picked with the player's pad (grid_side_update, t3-ps1
- * src/chargement/800529C4.c): its card as on the Arcade grid (B128). */
+ * (11), picked with the player's pad (grid_side_update, the game's
+ * code at 0x800529C4): its card as on the Arcade grid (B128). */
 static int vs_grid_open(void) {
-    unsigned s=psx_mod_read_word(VS_BLOCKS),mode=psx_mod_read_word(MODE);
-    if(psx_mod_read_word(SCREEN)!=10)return 0;
+    unsigned s=psx_mod_read_word(VS_BLOCKS),mode=tekken3_mode();
+    if(tekken3_screen()!=TEKKEN3_SCREEN_VS_GRID)return 0;
     unsigned s2=psx_mod_read_word(VS_BLOCKS+VS_STRIDE);
-    if(mode==TEKKEN_BALL)return s==3 || s==15 || s2==3 || s2==15;
-    if(mode==PRACTICE && (s==QUICK_CPU || s2==QUICK_CPU))return 1;
-    if(mode!=1 && mode!=TEAM_BATTLE)return s==3 || s==4 || s2==3 || s2==4;
-    return mode==1 && (s==3 || s==4 || s==12);
+    if(mode==TEKKEN3_MODE_TEKKEN_BALL)return s==3 || s==15 || s2==3 || s2==15;
+    if(mode==TEKKEN3_MODE_PRACTICE && (s==QUICK_CPU || s2==QUICK_CPU))return 1;
+    if(mode!=TEKKEN3_MODE_VS && mode!=TEKKEN3_MODE_TEAM_BATTLE)return s==3 || s==4 || s2==3 || s2==4;
+    return mode==TEKKEN3_MODE_VS && (s==3 || s==4 || s==12);
 }
 /* TEAM BATTLE SELECT: the same screen and grid; each player sets the team
  * size (state 1), then picks its members (state 2), 10 once the team is
@@ -206,12 +275,12 @@ static int vs_grid_open(void) {
 enum { TEAM_FULL=10 };
 static int team_grid_open(void) {
     unsigned s=psx_mod_read_word(VS_BLOCKS);
-    return psx_mod_read_word(SCREEN)==10 && psx_mod_read_word(MODE)==TEAM_BATTLE && s>=1 && s<=TEAM_FULL;
+    return tekken3_screen()==TEKKEN3_SCREEN_VS_GRID && tekken3_mode()==TEKKEN3_MODE_TEAM_BATTLE && s>=1 && s<=TEAM_FULL;
 }
 static int grid10_open(void){return vs_grid_open() || team_grid_open();}
 static int selector_open(void){return arcade_grid() || grid10_open();}
 static unsigned cursor_character(unsigned p) {
-    if(!grid10_open())return psx_mod_read_word(0x80118668+p*0x7c);
+    if(!grid10_open())return psx_mod_read_word(TEKKEN3_SELECTOR_BLOCKS+0x1c+p*TEKKEN3_SELECTOR_BLOCK_SIZE);
     /* The grid's own table (tekken3_ttt1_roster.c): its Tag page holds the
      * guests in the same cells. */
     uint32_t block=VS_BLOCKS+p*VS_STRIDE;
@@ -221,7 +290,7 @@ static unsigned cursor_character(unsigned p) {
 /* Practice: once the player has chosen, the player's pad picks the CPU in
  * the other block, whose state is then 3 (src/tekken3_ttt1_roster.c): player
  * 2's block, or player 1's when player 2 started the Practice. */
-static unsigned state(unsigned p){return psx_mod_read_word(0x8011864c+p*0x7c);}
+static unsigned state(unsigned p){return psx_mod_read_word(TEKKEN3_SELECTOR_BLOCKS+p*TEKKEN3_SELECTOR_BLOCK_SIZE);}
 static int confirmed(unsigned p) {
     if(vs_grid_open()) {
         unsigned s=psx_mod_read_word(VS_BLOCKS+p*VS_STRIDE);
@@ -234,13 +303,13 @@ static int confirmed(unsigned p) {
  * the Arcade grid, 7 on QUICK SELECT's VS grid; the player is player 2 when
  * player 2 started the Practice, the dummy then in player 1's block (B170). */
 static unsigned driven_by(unsigned pad) {
-    if(vs_grid_open() && psx_mod_read_word(MODE)==PRACTICE &&
+    if(vs_grid_open() && tekken3_mode()==TEKKEN3_MODE_PRACTICE &&
        psx_mod_read_word(VS_BLOCKS+(pad^1)*VS_STRIDE)==QUICK_CPU)return pad^1;
     return !grid10_open() && pad<2 && confirmed(pad) && state(pad^1)==CHOOSING_CPU?pad^1:pad;
 }
 
-/* What the MOVESET card shows for slot p: -1 nothing, else 1 for the TTT1
- * moves, 0 for Tekken 3's. */
+/* What the MOVESET card shows for slot p: -1 nothing, else the choice
+ * (wants). */
 static int card_state(unsigned p) {
     if(p>1 || !card[p] || !active() || !selector_open())return -1;
     return wants(p);
@@ -279,8 +348,6 @@ static void record_key(unsigned p,uint16_t buttons,uint16_t edges) {
  * Practice's STAGE band is open, nor once the slot has chosen; square and
  * triangle together are Devil Jin's request, left alone. */
 enum { THIRD_COSTUME_KEYS=PAD_R1 };
-extern int tekken3_ttt1_native_rp_model(unsigned id);
-extern int tekken3_outfits_menu_player(void);
 static uint16_t taken[2];                   /* the raw keys being turned, per pad */
 static uint16_t turn_keys(unsigned p,uint16_t buttons,uint16_t edges) {
     uint16_t pressed=(uint16_t)~buttons;
@@ -289,7 +356,7 @@ static uint16_t turn_keys(unsigned p,uint16_t buttons,uint16_t edges) {
     if(press && active() && selector_open() && !tekken3_stage_select_open() && tekken3_outfits_menu_player()!=(int)p) {
         unsigned slot=driven_by(p),under=cursor_character(slot);
         if(!card[slot] && inject[slot]<=0 && !confirmed(slot) && under<NATIVES &&
-           (psx_mod_read_word(0x80097ef4)>>under&1) && tekken3_ttt1_native_rp_model(under)) {
+           (psx_mod_read_word(TEKKEN3_THIRD_COSTUMES)>>under&1) && tekken3_ttt1_native_rp_model(under)) {
             if(pressed&PAD_SQUARE)press&=(uint16_t)~PAD_TRIANGLE;
             if(press&THIRD_COSTUME_KEYS) {
                 pick_key[slot][under]=4;
@@ -325,7 +392,7 @@ static int key_variant(int k,unsigned costume) {
 static unsigned variant_costume(unsigned v){return v==4?2:v==1 || v==3?1:0;}
 static int same_name(unsigned id,unsigned a,unsigned b) {
     if(a==b || id>=NATIVES)return 1;
-    uint32_t da=psx_mod_read_word(0x80097d40+(id*4+a)*4),db=psx_mod_read_word(0x80097d40+(id*4+b)*4);
+    uint32_t da=psx_mod_read_word(TEKKEN3_FIGHTER_RECORDS+(id*4+a)*4),db=psx_mod_read_word(TEKKEN3_FIGHTER_RECORDS+(id*4+b)*4);
     if(da==db)return 1;
     if((da&0xffe00000u)!=0x80000000u || (db&0xffe00000u)!=0x80000000u)return 1;   /* not read: as before */
     uint32_t sa=psx_mod_read_word(da),sb=psx_mod_read_word(db);
@@ -341,8 +408,8 @@ static int variant_fits(unsigned id,unsigned v,unsigned costume) {
     return same_name(id,variant_costume(v),costume&3);
 }
 /* The same fighter in the same costume on both sides: the game gives the
- * second the other one (costume ^ 1, sel_costume_clash_fix, t3-ps1
- * textes_jeu/8004E8B4.c), Jin square against Jin triangle a kick costume.
+ * second the other one (costume ^ 1, sel_costume_clash_fix, the
+ * game's code at 0x8004E8B4), Jin square against Jin triangle a kick costume.
  * The model follows the key that picked it, unless the other side has that
  * very model: then the game's costume tells them apart. */
 static int cpu_drawn_variant(unsigned slot,unsigned id,unsigned costume);
@@ -350,13 +417,13 @@ static int t3_costume_variant(unsigned slot,unsigned id,unsigned costume);
 /* The model the other side shows for native id, when known without a draw: its key's, or
  * the CPU's draw already made; -1 when its native is another. */
 static int known_variant(unsigned slot,unsigned id) {
-    if(slot>1 || id>=NATIVES || psx_mod_read_half(0x800add5c+slot*2)!=id)return -1;
+    if(slot>1 || id>=NATIVES || psx_mod_read_half(TEKKEN3_FIGHTER_IDS+slot*2)!=id)return -1;
     if(pick_key[slot][id]<0 && cpu_variant[slot][id])return cpu_variant[slot][id]-1;
-    int t=pick_key[slot][id]<0?t3_costume_variant(slot,id,psx_mod_read_half(0x800add98+slot*2)):-1;
+    int t=pick_key[slot][id]<0?t3_costume_variant(slot,id,psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+slot*2)):-1;
     if(t>=0)return t;                            /* B183 */
-    if(pick_key[slot][id]<0 && random_variant[slot][id] && variant_fits(id,random_variant[slot][id]-1u,psx_mod_read_half(0x800add98+slot*2)))   /* B154's rule too */
+    if(pick_key[slot][id]<0 && random_variant[slot][id] && variant_fits(id,random_variant[slot][id]-1u,psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+slot*2)))   /* B154's rule too */
         return random_variant[slot][id]-1;
-    return key_variant(pick_key[slot][id],psx_mod_read_half(0x800add98+slot*2));
+    return key_variant(pick_key[slot][id],psx_mod_read_half(TEKKEN3_FIGHTER_COSTUMES+slot*2));
 }
 static int challenged_variant(unsigned slot,unsigned id);
 int tekken3_native_model_variant(unsigned slot,unsigned id,unsigned costume) {
@@ -384,18 +451,16 @@ int tekken3_native_model_variant(unsigned slot,unsigned id,unsigned costume) {
  * while a selector is open, her bit of the third-costume mask (0x80097EF4, bit 18) is hidden from
  * the game's selectors (and the cabinet's table, tekken3_ttt1_roster.c) and from ours (Start, R1,
  * triangle's turn), then given back, so the save keeps it. Without her TTT1 models: the game's. */
-extern int tekken3_ttt1_native_variant_file(unsigned id,unsigned v);
-enum { THIRD_COSTUMES=0x80097ef4, ANNA=18 };
 static void anna_third_costume(void) {
     static int hidden;
-    int hide=active() && selector_open() && tekken3_ttt1_native_variant_file(ANNA,0) &&
-             !tekken3_ttt1_native_variant_file(ANNA,4);
-    uint32_t w=psx_mod_read_word(THIRD_COSTUMES);
-    if(hide && w>>ANNA&1) {
-        psx_mod_write_word(THIRD_COSTUMES,w&~(1u<<ANNA));hidden=1;
+    int hide=active() && selector_open() && tekken3_ttt1_native_variant_file(TEKKEN3_T3_ANNA,0) &&
+             !tekken3_ttt1_native_variant_file(TEKKEN3_T3_ANNA,4);
+    uint32_t w=psx_mod_read_word(TEKKEN3_THIRD_COSTUMES);
+    if(hide && w>>TEKKEN3_T3_ANNA&1) {
+        psx_mod_write_word(TEKKEN3_THIRD_COSTUMES,w&~(1u<<TEKKEN3_T3_ANNA));hidden=1;
         fprintf(stderr,"Native models: Anna's third costume hidden at the selector (her TTT1 models)\n");
     } else if(!hide && hidden) {
-        psx_mod_write_word(THIRD_COSTUMES,w|1u<<ANNA);hidden=0;
+        psx_mod_write_word(TEKKEN3_THIRD_COSTUMES,w|1u<<TEKKEN3_T3_ANNA);hidden=0;
         fprintf(stderr,"Native models: Anna's third costume given back\n");
     }
 }
@@ -452,7 +517,7 @@ uint16_t tekken3_native_moves_input(int player,uint16_t buttons) {
     if(tekken3_stage_select_open())return buttons|hold[p];
     /* Start with Select held leaves the mode: the game's, not a pick. */
     int leaving=!(buttons&PAD_SELECT) && (edges&PAD_START);
-    if((uint16_t)~buttons&PAD_SQUARE && (uint16_t)~buttons&PAD_TRIANGLE)leaving=1;   /* Devil Jin */
+    if((uint16_t)~buttons&PAD_SQUARE && (uint16_t)~buttons&PAD_TRIANGLE && tekken3_devil_jin_egg())leaving=1;   /* Devil Jin */
     /* Start picks a costume only for a native with a third costume (its bit
      * in the unlock mask, 0x8010DAE0): the game ignores it for the others,
      * and so does the card. In Team Battle Start is never a pick: the game
@@ -460,7 +525,7 @@ uint16_t tekken3_native_moves_input(int player,uint16_t buttons) {
      * the third costume there. */
     uint16_t picks=edges&PICK;
     unsigned under=cursor_character(slot);
-    if(team_grid_open() || (under<NATIVES && !(psx_mod_read_word(0x80097ef4)>>(under&31)&1)))
+    if(team_grid_open() || (under<NATIVES && !(psx_mod_read_word(TEKKEN3_THIRD_COSTUMES)>>(under&31)&1)))
         picks&=(uint16_t)~PAD_START;
     if(!confirmed(slot) && picks && !leaving && tekken3_native_moves_available(under)) {
         uint16_t pick=picks;
@@ -481,13 +546,12 @@ static int cpu_slot(unsigned p);
  * (the CPU MOVESET row), once for the match too. Returns 1 when it fights
  * on its TTT1 moves, 0 on Tekken 3's (also when it has no TTT1 moves, or a
  * test bench decides). */
-extern int tekken3_ttt1_native_variant_file(unsigned id,unsigned v);
 enum { CPU_COSTUME_T3=0, CPU_COSTUME_TTT=1 };
 static int cpu_costume_setting(void);
 static uint64_t costume_state;
 /* F37: a human's native placed by Team Battle's Random fill, as the cabinet's random cell.
  * B169 (GH#215): under CPU COSTUME = TEKKEN TAG TOURNAMENT, its model is drawn as the cabinet's
- * random cell draws the costume button (ttt-ps1 src/menus/8016AEFC.c, select_apply_costume_button:
+ * random cell draws the costume button (TTT1's code, 0x8016AEFC, select_apply_costume_button:
  * ai_rand_range(5)), among the models it has files for, each with the same chance, the random
  * cell's own (Xiaoyu's 85) one more, as the CPU's draw; kept for the match. Under TEKKEN 3, the
  * team's costume (Tekken 3's Random), Xiaoyu's 85 one time in six (F37). */
@@ -597,7 +661,7 @@ static int draw_alternative(unsigned id) {
 }
 /* B190: a side that was human when its fight loaded stays the player's in that fight. During the
  * Continue countdown the game hands the loser's side to the CPU (0x800AE1F8 + 2 * player drops to
- * 0, t3-ps1 src/modes/80050428.c, fight phases 9-12) while the fight is still on screen, and its
+ * 0, the game's code at 0x80050428, fight phases 9-12) while the fight is still on screen, and its
  * set-up runs again: the CPU COSTUME draws (F36 for a guest, B167 for a native's model) then
  * re-dressed the player's own fighter in the middle of the fight, its model's memory rewritten
  * under the frame being drawn (GPU halted on a bad GP0 command, or the game stuck in state 0),
@@ -606,19 +670,19 @@ static int draw_alternative(unsigned id) {
  * again). A challenger (B171) is the other way round: the CPU's side turning human. */
 static unsigned char fight_human[2];
 static void note_fight_human(void) {
-    unsigned screen=psx_mod_read_word(SCREEN);
+    unsigned screen=tekken3_screen();
     for(unsigned p=0;p<2;p++)
-        if(screen==LOADING)fight_human[p]=psx_mod_read_half(0x800ae1f8+p*2)!=0;
-        else if(screen!=FIGHT)fight_human[p]=0;
+        if(screen==TEKKEN3_SCREEN_LOADING)fight_human[p]=psx_mod_read_half(TEKKEN3_HUMAN+p*2)!=0;
+        else if(screen!=TEKKEN3_SCREEN_FIGHT)fight_human[p]=0;
 }
 /* The demo's two sides are the CPU's whatever 0x800AE1F8 holds (the menus
  * leave player 2's at 1 there). */
 static int cpu_slot(unsigned p) {
-    unsigned mode=psx_mod_read_word(MODE);
+    unsigned mode=tekken3_mode();
     if(demo())return 1;
     note_fight_human();
     if(p<2 && fight_human[p])return 0;                  /* B190 */
-    return !psx_mod_read_half(0x800ae1f8+p*2) && (mode<PRACTICE || mode==TEKKEN_BALL);
+    return !psx_mod_read_half(TEKKEN3_HUMAN+p*2) && (mode<TEKKEN3_MODE_PRACTICE || mode==TEKKEN3_MODE_TEKKEN_BALL);
 }
 
 /* The CPU MOVESET row of GAME OPTION (src/tekken3_game_options.c), RANDOM
@@ -657,14 +721,12 @@ static void options_row(void) {
  * native on its TTT1 model. TEKKEN 3: its costume's (0 LP, 1 LK, 2 Start), the game's draw
  * (Arcade and Time Attack: every opponent in the player's punch or kick costume, Survival one
  * of the two). TEKKEN TAG TOURNAMENT (the default): one of its imported models, LP, LK, RP,
- * RK, Start, each with the same chance, as the cabinet's CPU (vs_teams_randomize, ttt-ps1
- * src/menus/8016AEFC.c: ai_rand_range(5) a member); only what is drawn changes, the game keeps
+ * RK, Start, each with the same chance, as the cabinet's CPU (vs_teams_randomize, TTT1's
+ * code at 0x8016AEFC: ai_rand_range(5) a member); only what is drawn changes, the game keeps
  * its costume. Not the one the other side shows of the same native, when known. Drawn once a
  * fight (a Continue keeps it, a Team Battle member keeps it for the match), in the modes where
  * the CPU has no card. TEKKEN3_CPU_COSTUME (tekken3 or ttt) overrides the menu (benches), the
  * draw follows TEKKEN3_CPU_MOVESET_SEED. The player's choice is kept beside the memory card. */
-extern int tekken3_ttt1_native_variant_file(unsigned id,unsigned v);
-extern int tekken3_guest_costumes_any(void);
 static int costume_setting=-1,costume_row=-1;
 /* A new fight's loading screen (not a Continue's: the same fight again) forgets the draws, but
  * in Team Battle, where they hold for the match (forget_picks at the grid). Whichever comes
@@ -674,9 +736,9 @@ static int continuing,costume_fight_seen;
  * loading screen) has made the new fight's forgetting already: its loading keeps the draws. */
 static int fight_set_up;
 static void costume_new_fight(void) {
-    if(!costume_fight_seen || psx_mod_read_word(SCREEN)!=LOADING)return;
+    if(!costume_fight_seen || tekken3_screen()!=TEKKEN3_SCREEN_LOADING)return;
     costume_fight_seen=0;
-    if(!continuing && psx_mod_read_word(MODE)!=TEAM_BATTLE){memset(cpu_variant,0,sizeof cpu_variant);memset(cpu_guest,0,sizeof cpu_guest);}
+    if(!continuing && tekken3_mode()!=TEKKEN3_MODE_TEAM_BATTLE){memset(cpu_variant,0,sizeof cpu_variant);memset(cpu_guest,0,sizeof cpu_guest);}
 }
 static void costume_path(char *out,size_t size) {
     char moves[4096];setting_path(moves,sizeof moves);out[0]=0;
@@ -705,12 +767,12 @@ static int cpu_draw(unsigned slot,unsigned id,unsigned costume,int set_up) {
      * the next opponent's (drawn at its loading screen; a Team Battle member in the fight, once
      * its actor is that fighter). Or at the fight's set-up (set_up, B167), where the CPU's
      * choice is the fight's. */
-    unsigned screen=psx_mod_read_word(SCREEN);
-    if(slot>1 || id>=NATIVES || (!set_up && screen!=LOADING && screen!=FIGHT) || !active() || !cpu_slot(slot) ||
+    unsigned screen=tekken3_screen();
+    if(slot>1 || id>=NATIVES || (!set_up && screen!=TEKKEN3_SCREEN_LOADING && screen!=TEKKEN3_SCREEN_FIGHT) || !active() || !cpu_slot(slot) ||
        cpu_costume_setting()!=CPU_COSTUME_TTT)return -1;
     costume_new_fight();
     if(cpu_variant[slot][id] && variant_fits(id,cpu_variant[slot][id]-1u,costume))return cpu_variant[slot][id]-1;
-    if(!set_up && screen==FIGHT && psx_mod_read_half(0x800a9240+slot*0x188c)!=id)return -1;
+    if(!set_up && screen==TEKKEN3_SCREEN_FIGHT && tekken3_actor_half(slot,TEKKEN3_ACTOR_ID)!=id)return -1;
     /* Only the models that name the fighter of the game's costume (B154):
      * Eddy's Start (Tiger) for Tiger alone, Kuma's LK and RK for Panda. */
     static const unsigned variants[6]={0,1,2,3,4,RANDOM_VARIANT};   /* F37: and the random cell's */
@@ -738,15 +800,14 @@ static int cpu_drawn_variant(unsigned slot,unsigned id,unsigned costume){return 
  * school uniforms, Eddy's Tiger); Anna's and Mokujin's are LP and LK (their RP / RK are TTT's;
  * Anna's RP 106 is Tekken 3's zebra, her third, which B188 hides at the selectors).
  * -1: no such model (Nina's Anna, Mokujin's third), the costume's model as before.
- * B188, the user's special rule: a CPU Anna wears Tekken 3's costume under TEKKEN TAG TOURNAMENT
+ * B188, a special rule (design choice): a CPU Anna wears Tekken 3's costume under TEKKEN TAG TOURNAMENT
  * too (red in the punch costume, blue in the kick one, the zebra in the third), no TTT draw. */
-enum { ANNA_ID=18, MOKUJIN_ID=15 };
 static int t3_costume_variant(unsigned slot,unsigned id,unsigned costume) {
     if(slot>1 || id>=NATIVES || !active() || !cpu_slot(slot) ||
-       (cpu_costume_setting()!=CPU_COSTUME_T3 && id!=ANNA_ID))return -1;
+       (cpu_costume_setting()!=CPU_COSTUME_T3 && id!=TEKKEN3_T3_ANNA))return -1;
     costume&=3;
-    unsigned v=costume>=2?4:id==ANNA_ID || id==MOKUJIN_ID?costume:costume+2;
-    if(costume>=2 && id==MOKUJIN_ID)return -1;
+    unsigned v=costume>=2?4:id==TEKKEN3_T3_ANNA || id==TEKKEN3_T3_MOKUJIN?costume:costume+2;
+    if(costume>=2 && id==TEKKEN3_T3_MOKUJIN)return -1;
     if(!variant_fits(id,v,costume) || !tekken3_ttt1_native_variant_file(id,v))return -1;
     return (int)v;
 }
@@ -757,7 +818,7 @@ static int t3_costume_variant(unsigned slot,unsigned id,unsigned costume) {
  * in `slot` wearing the game's `costume` (B154's rule), drawn now if not yet; -1 when there is no draw (a player, CPU COSTUME TEKKEN 3, no
  * TTT1 model). */
 void tekken3_cpu_costume_fight_set_up(void) {
-    if(!continuing && psx_mod_read_word(MODE)!=TEAM_BATTLE){memset(cpu_variant,0,sizeof cpu_variant);memset(cpu_guest,0,sizeof cpu_guest);}
+    if(!continuing && tekken3_mode()!=TEKKEN3_MODE_TEAM_BATTLE){memset(cpu_variant,0,sizeof cpu_variant);memset(cpu_guest,0,sizeof cpu_guest);}
     costume_fight_seen=0;fight_set_up=1;
 }
 int tekken3_cpu_native_variant(unsigned slot,unsigned id,unsigned costume) {
@@ -768,12 +829,12 @@ int tekken3_cpu_native_variant(unsigned slot,unsigned id,unsigned costume) {
  * model, with the same timing and memory; only its model's files change, the game keeps its
  * costume (tekken3_ttt1_mod.c). -1: the game's costume. */
 int tekken3_cpu_guest_costume(unsigned slot,unsigned id,unsigned have) {
-    unsigned screen=psx_mod_read_word(SCREEN);
-    if(slot>1 || id<NATIVES || id>=CPU_GUEST_IDS || (screen!=LOADING && screen!=FIGHT) || !active() ||
+    unsigned screen=tekken3_screen();
+    if(slot>1 || id<NATIVES || id>=CPU_GUEST_IDS || (screen!=TEKKEN3_SCREEN_LOADING && screen!=TEKKEN3_SCREEN_FIGHT) || !active() ||
        !cpu_slot(slot) || cpu_costume_setting()!=CPU_COSTUME_TTT)return -1;
     costume_new_fight();
     if(cpu_guest[slot][id])return cpu_guest[slot][id]-1;
-    if(screen==FIGHT && psx_mod_read_half(0x800a9240+slot*0x188c)!=id)return -1;
+    if(screen==TEKKEN3_SCREEN_FIGHT && tekken3_actor_half(slot,TEKKEN3_ACTOR_ID)!=id)return -1;
     unsigned list[3],n=0;
     for(unsigned c=0;c<3;c++)if(have>>c&1)list[n++]=c;
     if(n<2)return -1;                            /* one costume: nothing to draw */
@@ -789,9 +850,9 @@ int tekken3_cpu_guest_costume(unsigned slot,unsigned id,unsigned have) {
  * for the fighter in the fight holds until the selector forgets it (forget_picks), through the
  * fade to it (screen 1, where the game clears the actors). */
 static int challenged_variant(unsigned slot,unsigned id) {
-    unsigned screen=psx_mod_read_word(SCREEN);
+    unsigned screen=tekken3_screen();
     if(slot>1 || id>=NATIVES || !cpu_variant[slot][id] || cpu_slot(slot) || !active() ||
-       (screen!=FIGHT && screen!=1) || (screen==FIGHT && psx_mod_read_half(0x800a9240+slot*0x188c)!=id))return -1;
+       (screen!=TEKKEN3_SCREEN_FIGHT && screen!=1) || (screen==TEKKEN3_SCREEN_FIGHT && tekken3_actor_half(slot,TEKKEN3_ACTOR_ID)!=id))return -1;
     return cpu_variant[slot][id]-1;
 }
 static void costume_options_row(void) {
@@ -824,11 +885,36 @@ static void costume_options_row(void) {
  * and fought on other moves than its team's); any other (a guest) keeps
  * its own. */
 static int drawn_id[2]={-1,-1},drawn_alt[2],chosen_id[2]={-1,-1};
+/* F43: Mokujin's choice for the fight, 1 TTT1 (mokujin_drawn), 0 Tekken 3's draw. */
+static int mokujin_ttt[2];
+static int mokujin_dr[2],mokujin_kin[2]={-1,-1};
+/* Round start (0x8002A914, before Tekken 3's own draw): Mokujin on his DR
+ * choice draws a DR moveset, repeats allowed, and fights on it (mode 4,
+ * his own model). TEKKEN3_MOKUJIN_DR=<key> forces one (benches). Returns 1
+ * when his moves changed. */
+int tekken3_mokujin_draw(unsigned p) {
+    if(p>1 || !mokujin_dr[p] || tekken3_actor_half(p,TEKKEN3_ACTOR_ID)!=TEKKEN3_T3_MOKUJIN)return 0;
+    MokujinMoves pool[POOL_MAX];
+    unsigned n=mokujin_pool(pool),k;
+    if(!n)return 0;
+    cpu_choice_setting();                   /* seeds the draw */
+    k=(unsigned)tekken3_moveset_draw(n,&draw_state);
+    const char *forced=getenv("TEKKEN3_MOKUJIN_DR");
+    int eddy=forced && mokujin_has_eddy && !strcmp(forced,"eddy");
+    const char *split=mokujin_split;
+    for(unsigned i=0;forced && *forced && i<n;i++)if(!strcmp(pool[i].key,eddy && split?split:forced))k=i;
+    if(mokujin_has_eddy && split && !strcmp(pool[k].key,split) && (forced && *forced?eddy:tekken3_moveset_draw(2,&draw_state)))
+        pool[k]=mokujin_eddy;               /* that share: Eddy's moves half the time, as DR */
+    mokujin_kin[p]=(int)pool[k].kin;
+    fprintf(stderr,"Native moves: P%u Mokujin draws %s's DR moves at round start (%u choices)\n",p+1,pool[k].key,n);
+    return tekken3_native_moves_set(p,TEKKEN3_T3_MOKUJIN,pool[k].key,pool[k].moveset,pool[k].source);
+}
+int tekken3_mokujin_kin(unsigned p){return p<2 && mokujin_dr[p]?mokujin_kin[p]:-1;}
 static void choose(unsigned p,unsigned id) {
     read_natives();                         /* before any card opened: the CPU's draw, a bench */
     int alt=-1;
     if(bench()>=0)alt=bench()?bench_alternative(id):-1;
-    else if(id<NATIVES && cpu_slot(p) && psx_mod_read_word(MODE)==TEAM_BATTLE &&
+    else if(id<NATIVES && cpu_slot(p) && tekken3_mode()==TEKKEN3_MODE_TEAM_BATTLE &&
             picked[p][id]>=0 && picked[p][id]<=(int)natives[id].count)alt=picked[p][id]-1;
     else if(id<NATIVES && cpu_slot(p)) {
         if(drawn_id[p]!=(int)id) {
@@ -840,20 +926,32 @@ static void choose(unsigned p,unsigned id) {
         alt=drawn_alt[p];
     } else if(id<NATIVES && picked[p][id]>=1 && picked[p][id]<=(int)natives[id].count)alt=picked[p][id]-1;
     if(tekken3_devil_jin_requested(p))alt=-1;      /* his own moves */
+    /* Mokujin's moves come with each round's draw: among TTT1 moves (F43, mokujin_drawn) or, on his
+     * TEKKEN 5 DR choice, among the DR movesets (tekken3_mokujin_draw). */
+    int ttt=id==TEKKEN3_T3_MOKUJIN && active() && alt>=0 && !strcmp(sources[natives[id].alt[alt].source],"ttt1");
+    if(ttt && !mokujin_ttt[p])fprintf(stderr,"Native moves: P%u Mokujin draws among TTT1 moves\n",p+1);
+    mokujin_ttt[p]=ttt;
+    mokujin_dr[p]=id==TEKKEN3_T3_MOKUJIN && active() && alt>=0 && !ttt;mokujin_kin[p]=-1;
+    if(id==TEKKEN3_T3_MOKUJIN)alt=-1;
     if(active() && alt>=0)
         tekken3_native_moves_set(p,id,natives[id].alt[alt].key,natives[id].alt[alt].moveset,sources[natives[id].alt[alt].source]);
     else tekken3_native_moves_set(p,0,NULL,0,NULL);
     chosen_id[p]=(int)id;
 }
+/* 1 when the fighter player p fights with was taken with circle (kick
+ * costume, second button), 0 otherwise (the CPU, a draw, cross). */
+int tekken3_native_moves_circle(unsigned p) {
+    return p<2 && chosen_id[p]>=0 && chosen_id[p]<NATIVES && pick_key[p][chosen_id[p]]==3;
+}
 /* A fighter reloaded in the fight, without a loading screen (0x8002A40C:
  * True Ogre after Ogre's cutscene): the choice made for the one it replaces
- * is made again for it, before its moves load (TIPS.md section 58). */
+ * is made again for it, before its moves load. */
 /* A cinematic's native (a TTT ending: King beside Armor King) plays its
  * poses through the TTT1 decoder, on its TTT1 moves (mode 4), whatever the
  * fight chose for it: forced as its scene loads (src/tekken3_cine_scene.c). */
 int tekken3_native_moves_force(unsigned p,unsigned id) {
     read_natives();
-    if(p>1 || !tekken3_native_moves_available(id))return 0;
+    if(p>1 || id==TEKKEN3_T3_MOKUJIN || !tekken3_native_moves_available(id))return 0;
     chosen_id[p]=(int)id;                   /* the reload's choice, not made again */
     return tekken3_native_moves_set(p,id,natives[id].alt[0].key,natives[id].alt[0].moveset,sources[natives[id].alt[0].source]);
 }
@@ -862,13 +960,64 @@ void tekken3_native_moves_reload(unsigned p,unsigned id) {
     drawn_id[p]=-1;
     choose(p,id);
 }
+/* F43 (GH#251): Mokujin's round-start draw (0x8004F2DC, actor in a0), called
+ * once it has returned. Tekken 3 draws a stock fighter among the unlocked
+ * ones of mask 0x13FFF (Paul .. Heihachi, Gun Jack), each with the same
+ * chance, and gives Mokujin its moves key (actor +0x16, byte 9 of the
+ * fighter's record at 0x80097D40 + 16 * ID), from which the round loads that
+ * fighter's moves file. Mokujin on TTT1 moves draws among the same fighters
+ * and Anna (design choice, 2026-11-20: the cabinet's Tetsujin draws her too),
+ * those with TTT1 moves, each with the same chance: the key of the one drawn,
+ * whose file the round still loads (the reactions stay Tekken 3's), and that
+ * fighter's TTT1 moves on Mokujin's own model (mode 4), which the combat
+ * adapter builds as the round puts the fighters in their stance. A new draw
+ * each round, repeats allowed, as in both games. forced >= 0: that moves key
+ * (TEKKEN3_MOKUJIN_MOVESET, benches), on either moves. */
+enum { MOKUJIN_POOL=0x13fff, ANNA_BIT=1u<<18 };
+static int fighter_key(unsigned id) {
+    uint32_t record=psx_mod_read_word(TEKKEN3_FIGHTER_RECORDS+id*16);
+    return (record&0xffe00000u)==0x80000000u?(int)psx_mod_read_byte(record+9):-1;
+}
+static int ttt1_alternative(unsigned id) {
+    for(unsigned k=0;id<NATIVES && id!=TEKKEN3_T3_MOKUJIN && k<natives[id].count;k++)
+        if(!strcmp(sources[natives[id].alt[k].source],"ttt1"))return (int)k;
+    return -1;
+}
+void tekken3_native_moves_mokujin_drawn(uint32_t actor,int forced) {
+    if(forced>=0)psx_mod_write_half(actor+0x16,(uint16_t)forced);
+    int p=actor==TEKKEN3_ACTOR0?0:actor==TEKKEN3_ACTOR1?1:-1;
+    if(p<0 || psx_mod_read_half(actor+TEKKEN3_ACTOR_ID)!=TEKKEN3_T3_MOKUJIN)return;
+    read_natives();
+    unsigned id=NATIVES,n=0;
+    if(mokujin_ttt[p] && active()) {
+        if(forced>=0) {
+            for(unsigned i=0;i<NATIVES && id==NATIVES;i++)if(ttt1_alternative(i)>=0 && fighter_key(i)==forced)id=i;
+        } else {
+            unsigned pool[NATIVES];
+            uint32_t mask=psx_mod_read_word(TEKKEN3_UNLOCKED_FIGHTERS)&(MOKUJIN_POOL|ANNA_BIT);
+            for(unsigned i=0;i<NATIVES;i++)if(mask>>i&1 && ttt1_alternative(i)>=0 && fighter_key(i)>=0)pool[n++]=i;
+            cpu_choice_setting();                      /* seeds draw_state */
+            if(n)id=pool[tekken3_moveset_draw(n,&draw_state)];
+        }
+    }
+    if(id>=NATIVES) {
+        if(mokujin_ttt[p])fprintf(stderr,"Native moves: P%u Mokujin, no TTT1 moves for key %u: Tekken 3's\n",
+                                  p+1,psx_mod_read_half(actor+0x16));
+        tekken3_native_moves_set((unsigned)p,0,NULL,0,NULL);
+        return;
+    }
+    int k=ttt1_alternative(id);
+    psx_mod_write_half(actor+0x16,(uint16_t)fighter_key(id));
+    tekken3_native_moves_set((unsigned)p,TEKKEN3_T3_MOKUJIN,natives[id].alt[k].key,natives[id].alt[k].moveset,"ttt1");
+    fprintf(stderr,"Native moves: P%u Mokujin draws fighter %u (key %d) among %u, on its TTT1 moves\n",
+            p+1,id,fighter_key(id),forced>=0?1u:n);
+}
 /* Phase 20's reload (0x8002A40C: P1 in a0, P1's costume in a2, P2 in a3,
  * P2's costume at sp+20): the moves each fighter fights on, chosen again
  * for a new one (the TTT1 moveset the CPU drew for Ogre would stay on True
  * Ogre: Ogre's model with its textures). The player Ogre's cutscene made
  * the stage 9 boss (a guest) is followed as the fighter it reloads
  * (src/tekken3_ttt1_roster.c). */
-extern void tekken3_ogre_lift_reload(unsigned p1,unsigned c1,unsigned p2,unsigned c2);
 extern void __real_func_8002A40C(CPUState *cpu);
 void __wrap_func_8002A40C(CPUState *cpu) {
     if(cpu->pc==0 || cpu->pc==0x8002a40c) {
@@ -881,7 +1030,7 @@ void __wrap_func_8002A40C(CPUState *cpu) {
 
 /* The loading screen names the fighters (0x800ADD5C + 2 * player). */
 void tekken3_native_moves_tick(void) {
-    unsigned screen=psx_mod_read_word(SCREEN);
+    unsigned screen=tekken3_screen();
     note_fight_human();                                 /* B190 */
     /* A new visit of a selector starts without picks. */
     static int was_open;
@@ -898,24 +1047,24 @@ void tekken3_native_moves_tick(void) {
      * the menu) ends the match. */
     static int loading_seen;
     static uint16_t was_human[2];
-    if(screen!=FIGHT && screen!=LOADING && screen!=SELECT && screen!=1){continuing=0;was_human[0]=was_human[1]=0;}
-    if(screen==FIGHT && !fight_set_up)costume_fight_seen=1;
+    if(screen!=TEKKEN3_SCREEN_FIGHT && screen!=TEKKEN3_SCREEN_LOADING && screen!=TEKKEN3_SCREEN_SELECTOR && screen!=1){continuing=0;was_human[0]=was_human[1]=0;}
+    if(screen==TEKKEN3_SCREEN_FIGHT && !fight_set_up)costume_fight_seen=1;
     costume_new_fight();
-    if(screen==FIGHT)
+    if(screen==TEKKEN3_SCREEN_FIGHT)
         for(unsigned p=0;p<2;p++) {
-            uint16_t human=psx_mod_read_half(0x800ae1f8+p*2);
+            uint16_t human=psx_mod_read_half(TEKKEN3_HUMAN+p*2);
             if(was_human[p] && !human)continuing=1;
             was_human[p]=human;
         }
-    if(screen==LOADING)fight_set_up=0;
-    if(screen==LOADING && !loading_seen) {
+    if(screen==TEKKEN3_SCREEN_LOADING)fight_set_up=0;
+    if(screen==TEKKEN3_SCREEN_LOADING && !loading_seen) {
         if(!continuing)drawn_id[0]=drawn_id[1]=-1;
         continuing=0;
     }
-    loading_seen=screen==LOADING;
+    loading_seen=screen==TEKKEN3_SCREEN_LOADING;
     if(screen==OPTIONS){options_row();costume_options_row();}
-    if(screen==MENU) {
-        for(unsigned p=0;p<2;p++){want[p]=0;tekken3_native_moves_set(p,0,NULL,0,NULL);chosen_id[p]=-1;}
+    if(screen==TEKKEN3_SCREEN_MENU) {
+        for(unsigned p=0;p<2;p++){want[p]=0;mokujin_ttt[p]=0;mokujin_dr[p]=0;tekken3_native_moves_set(p,0,NULL,0,NULL);chosen_id[p]=-1;}
         forget_picks();memset(cpu_guest,0,sizeof cpu_guest);
         close_cards();
         return;
@@ -924,15 +1073,15 @@ void tekken3_native_moves_tick(void) {
      * guests on its own models: a native the demo put on its TTT1 moves
      * stayed that player's identity there, its name and files in place of
      * the cast guest's (B75). */
-    if(screen==EMBU)
+    if(screen==TEKKEN3_SCREEN_EMBU)
         for(unsigned p=0;p<2;p++){tekken3_native_moves_set(p,0,NULL,0,NULL);chosen_id[p]=-1;}
-    if(screen!=LOADING)return;
-    for(unsigned p=0;p<2;p++)choose(p,psx_mod_read_half(0x800add5c+p*2));
+    if(screen!=TEKKEN3_SCREEN_LOADING)return;
+    for(unsigned p=0;p<2;p++)choose(p,psx_mod_read_half(TEKKEN3_FIGHTER_IDS+p*2));
 }
 
 /* The MOVESET card, drawn by the game's GPU over the top of the portrait
- * of the player who chooses: a dark band, MOVESET small, then TEKKEN 3 or
- * TEKKEN TAG / TOURNAMENT in the selector's own title font (the letters of
+ * of the player who chooses: a dark band, MOVESET small, then TEKKEN 3,
+ * TEKKEN TAG / TOURNAMENT or TEKKEN 5 DR in the selector's own title font (the letters of
  * PRACTICE!), between two arrows that sway, all in the colour of that
  * player's cursor frame.
  *
@@ -1034,7 +1183,7 @@ static void card_packet(Packet *k,unsigned p,int choice,unsigned frame) {
     arrow(k,cx+CARD_W/2-4+sway,top+36,-1,c->arrow);
     text(k,"MOVESET",cx,top+4,1,2,c->tint);
     if(!strcmp(source,"ttt1")){text(k,"TEKKEN TAG",cx,top+18,3,4,c->tint);text(k,"TOURNAMENT",cx,top+36,3,4,c->tint);}
-    else if(!strcmp(source,"dr"))text(k,"TEKKEN 5 DR",cx,top+27,3,4,c->tint);   /* the user's name for it: one line */
+    else if(!strcmp(source,"dr"))text(k,"TEKKEN 5 DR",cx,top+27,3,4,c->tint);   /* its chosen name: one line */
     else if(!strcmp(source,"T3"))text(k,"TEKKEN 3",cx,top+27,3,4,c->tint);
     else {
         char label[24];snprintf(label,sizeof label,"%s",source);
@@ -1054,7 +1203,6 @@ static void card_packet(Packet *k,unsigned p,int choice,unsigned frame) {
  * open. */
 enum { PAGE_W=224, PAGE_H=38, PAGE_TOP=22, PAGE_UNDER_CARDS=CARD_TOP+CARD_H+4, PAGE_GRID_TOP=428, CENTRE_X=184,
        RIM=0xc8c8c8, BUTTON=0x202020, TRIGGER_W=22, TRIGGER_H=20 };
-extern int tekken3_ttt1_selector_page(void);
 static void flat(Packet *k,uint32_t colour,int x,int y,int w,int h) {
     room(k,3);put(k,0x60000000|colour);put(k,xy(x,y));put(k,xy(w,h));
 }
@@ -1081,41 +1229,42 @@ static int browsing(unsigned p) {
     if(card[p])return 0;
     /* Team Battle: the team size in state 1, then the members in state 2;
      * R2 / L2 switch the page in both. */
-    if(psx_mod_read_word(SCREEN)==10) {
+    if(tekken3_screen()==TEKKEN3_SCREEN_VS_GRID) {
         unsigned state=psx_mod_read_word(VS_BLOCKS+p*VS_STRIDE);
-        return psx_mod_read_word(MODE)==TEAM_BATTLE?state==TEAM_SIZE || state==TEAM_MEMBERS:state==VS_CHOOSING;
+        return tekken3_mode()==TEKKEN3_MODE_TEAM_BATTLE?state==TEAM_SIZE || state==TEAM_MEMBERS:state==VS_CHOOSING;
     }
     return arcade_grid() && cursor_character(p)!=ABSENT && !confirmed(p) &&
-           psx_mod_read_word(0x80118660+p*0x7c)!=ABSENT;
+           psx_mod_read_word(TEKKEN3_SELECTOR_BLOCKS+0x14+p*TEKKEN3_SELECTOR_BLOCK_SIZE)!=ABSENT;
 }
 static int page_state(void) {
     int page=tekken3_ttt1_selector_page();
-    if(psx_mod_read_word(SCREEN)==10 && (card[0] || card[1]))return -1;
+    if(tekken3_screen()==TEKKEN3_SCREEN_VS_GRID && (card[0] || card[1]))return -1;
     return page>=0 && (browsing(0) || browsing(1))?page:-1;
 }
 static void page_packet(Packet *k,int page) {
-    int grid=psx_mod_read_word(SCREEN)==10,cards=card_state(0)>=0 || card_state(1)>=0;
+    int grid=tekken3_screen()==TEKKEN3_SCREEN_VS_GRID,cards=card_state(0)>=0 || card_state(1)>=0;
     /* VS: a player who has chosen sets the handicap on a LIFE bar at the
      * bottom; the card goes up to the title while the other one browses. */
-    int handicap=vs_grid_open() && psx_mod_read_word(MODE)==1 && (psx_mod_read_word(VS_BLOCKS)!=VS_CHOOSING ||
+    int handicap=vs_grid_open() && tekken3_mode()==TEKKEN3_MODE_VS && (psx_mod_read_word(VS_BLOCKS)!=VS_CHOOSING ||
                                     psx_mod_read_word(VS_BLOCKS+VS_STRIDE)!=VS_CHOOSING);
     /* Team Battle: while a player sets the team size, its panel takes the
      * bottom: the card goes up to the title too. */
-    if(grid && psx_mod_read_word(MODE)==TEAM_BATTLE &&
+    if(grid && tekken3_mode()==TEKKEN3_MODE_TEAM_BATTLE &&
        (psx_mod_read_word(VS_BLOCKS)==TEAM_SIZE || psx_mod_read_word(VS_BLOCKS+VS_STRIDE)==TEAM_SIZE))handicap=1;
     int top=grid && !handicap?PAGE_GRID_TOP:grid || !cards?PAGE_TOP:PAGE_UNDER_CARDS,left=CENTRE_X-PAGE_W/2;
     room(k,4);
     put(k,0xe1000600|FONT_PAGE);                   /* semi-transparency B/2 + F/2 */
     put(k,0x62000000);put(k,xy(left,top));put(k,xy(PAGE_W,PAGE_H));
     text_in(k,"CHARACTER SELECT",CENTRE_X,top+3,1,2,0x808080,WHITE_CLUT);
-    text(k,page?"TEKKEN TAG TOURNAMENT":"TEKKEN 3",CENTRE_X,top+19,3,5,0x808080);
+    static const char *const titles[]={"TEKKEN 3","TEKKEN TAG TOURNAMENT","DARK RESURRECTION"};
+    text(k,titles[page<3?page:0],CENTRE_X,top+19,3,5,0x808080);
     trigger(k,left+6,top+PAGE_H-TRIGGER_H-2,"L2");
     trigger(k,left+PAGE_W-6-TRIGGER_W,top+PAGE_H-TRIGGER_H-2,"R2");
 }
 
 /* The STAGE SELECT band (F18, src/tekken3_stage_select.c), only while the
  * stage can be changed: a dark band as wide as the CHARACTER SELECT card,
- * STAGE SELECT on top (the user's, 2026-10-27: what the band is for), the
+ * STAGE SELECT on top (design choice, 2026-10-27: what the band is for), the
  * label (GAME, or the game) small and white, the value under it. VS BATTLE
  * SELECT: under the names, over the whole score (its digits and DRAW, y 335
  * to 380), three times darker, as TTT's PS2 SCENE line takes the middle. The

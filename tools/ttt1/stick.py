@@ -3,14 +3,14 @@
 dagger on Yoshimitsu's and Kunimitsu's (B177, GH#223).
 
 Tekken 3 PS1 draws Mokujin's sword as part 18 of his model, shown only while
-his moves key (+0x16) is 4 (fighter_mokujin_part18_show, t3-ps1
-src/fin/80035DEC.c). TTT1 has no such mesh: when a fighter of body 15
+his moves key (+0x16) is 4 (fighter_mokujin_part18_show, the
+game's code at 0x80035DEC). TTT1 has no such mesh: when a fighter of body 15
 (Mokujin, Tetsujin, Kinjin) fights with Yoshimitsu's moves (character / table
 0xF0004) or Kunimitsu's (0xF001A), it draws the weapon by code
-(fighter_quad_strip_f0004_init_maybe / _draw_maybe and their f001a twins,
-ttt-ps1 src/combat/80102A38.c, called by fighter_draw at every frame), opaque
-textured quads (0x2C, colour 0x808080) in the frame of a hand node, back
-faces culled, each at the order table entry of (z0 + z3) / 2:
+(one routine sets a quad strip up, another one draws it, called by fighter_draw
+at every frame: 0x801036E0 / 0x80103940 for 0xF0004, 0x80103BA4 / 0x80103E18
+for 0xF001A), opaque textured quads (0x2C, colour 0x808080) in the frame of a
+hand node, back faces culled, each at the order table entry of (z0 + z3) / 2:
 
   sword    20 points 0x80193BC4 (8 bytes each: x, y, z, pad), 18 quads 0x80193E3C,
            hand node +0xD98 (TTT1 row 20, T3 bone 10), moves key 4
@@ -85,7 +85,7 @@ def write(path, ram, slot, ps1_uv):
             got = [ps1_uv(mat >> 16, mat & 0xffff, u, v) for u, v in uv]
             materials.update(m for m, _ in got)
             uvs.append([e for _, e in got])
-        if len(materials) != 1: raise ValueError(f'arme : {len(materials)} materiaux apres rangement')
+        if len(materials) != 1: raise ValueError(f'weapon: {len(materials)} materials after packing')
         data += b'STK1' + struct.pack('<6H', points, count, materials.pop(), bone, key, 0)
         for i in range(points): data += ram[points_at + 8 * i:points_at + 8 * i + 6]
         for q in range(count):

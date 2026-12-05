@@ -2,6 +2,7 @@
  * See disc_sector_log.h. Costs one getenv until enabled, then a bit test per
  * sector read; the CD-ROM emulation runs on one thread. */
 #include "disc_sector_log.h"
+#include "crash_trace.h"   /* psx_on_exit */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,7 +63,7 @@ static int enabled(void) {
     snprintf(s_path, sizeof s_path, "%s", path);
     merge_saved();
     s_state = 1;
-    atexit(disc_sector_log_flush);
+    psx_on_exit(disc_sector_log_flush);
     fprintf(stdout, "psxrecomp: disc sector log: %s\n", s_path);
     return 1;
 }

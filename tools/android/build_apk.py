@@ -49,7 +49,9 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 import disc_pack  # noqa: E402
+from remove_tree import remove_tree  # noqa: E402  B191: folders Explorer marked read-only
 
 ROOT = Path(__file__).resolve().parents[2]
 ANDROID = ROOT / "android"
@@ -325,13 +327,13 @@ def compile_java(args, build_dir: Path, work: Path) -> Path:
                + sorted((ROOT / "psxrecomp/runtime/android/java").rglob("*.java"))
                + sorted((ANDROID / "java").rglob("*.java")))
     classes = work / "classes"
-    shutil.rmtree(classes, ignore_errors=True)
+    remove_tree(classes)
     classes.mkdir(parents=True)
     android_jar = args.platform / "android.jar"
     run([args.javac, "-encoding", "UTF-8", "-source", "11", "-target", "11",
          "-nowarn", "-Xlint:-options", "-classpath", android_jar, "-d", classes, *sources])
     dex = work / "dex"
-    shutil.rmtree(dex, ignore_errors=True)
+    remove_tree(dex)
     dex.mkdir()
     # One jar, not every .class: d8.bat runs through cmd.exe, whose command line
     # stops at 8191 characters (about 70 classes under a long Windows folder).
@@ -346,7 +348,7 @@ def compile_java(args, build_dir: Path, work: Path) -> Path:
 
 def stage_data(args, build_dir: Path, work: Path) -> Path:
     assets = work / "assets"
-    shutil.rmtree(assets, ignore_errors=True)
+    remove_tree(assets)
     data = assets / "data"
     data.mkdir(parents=True)
     for name in DATA_DIRS:
@@ -426,7 +428,7 @@ def compile_icon(args, work: Path) -> Path:
     except ImportError:
         raise SystemExit("--icon needs Pillow (python -m pip install pillow)")
     res = work / "res"
-    shutil.rmtree(res, ignore_errors=True)
+    remove_tree(res)
     with Image.open(args.icon) as source:
         source = source.convert("RGBA")
         for density, size in MIPMAPS.items():
@@ -596,7 +598,7 @@ def main() -> int:
     # 3 GB in all, not needed once the APK is made.
     if not args.keep_work:
         unsigned.unlink()
-        shutil.rmtree(assets, ignore_errors=True)
+        remove_tree(assets, best_effort=True)
     keystore, password = signing_key(args)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     run([tool(args.build_tools, "apksigner"), "sign", "--ks", keystore,

@@ -6,7 +6,7 @@
  * x 10 stages of 110-byte blocks, copied into the player's AI structure at
  * +568; the HARD / stage 10 block is also copied at +678. The arcade boards
  * carry the same blocks with more levels; tools/difficulty/import.py reads,
- * from the user's ROMs, the ones beyond the PS1 HARD into levels.bin.
+ * from the player's ROMs, the ones beyond the PS1 HARD into levels.bin.
  *
  * Menu. The GAME OPTION page is data in the options overlay: one 20-byte row
  * per setting (value address, name, label list, then a byte holding the
@@ -37,15 +37,17 @@
  * the menu can close.
  *
  * TEKKEN3_DIFFICULTY=<key> forces a level whatever the menu says (scripts).
- * Research and usage: DIFFICULTY.md.
  */
 #include "mod_plugins.h"
-#include "psx_sdl.h"
+#include "tekken3_game.h"
+#include "tekken3_bytes.h"
+#include "tekken3_files.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { TABLE = 0x800231AC, BLOCK = 110, STAGES = 10, ROWS = 3,
+enum { TABLE = 0x800231ACu };
+enum { BLOCK = 110, STAGES = 10, ROWS = 3,
        HEADER = 16, KEY = 24, LABEL = 64, ENTRY = KEY + LABEL + STAGES * BLOCK,
        MAX_EXTRA = 16 };
 /* Options menu (overlay) and the game's difficulty variables. */
@@ -57,8 +59,7 @@ enum { MENU_VALUE = 0x80097F06, GAME_VALUE = 0x800AE208,
 /* Practice overlay: its block, VS CPU's CPU DIFFICULTY and the code that
  * cycles (0x800B4E14 slti 3, 0x800B4E28 li 2) and draws it (0x800B5A20 /
  * 0x800B5A24 the row name, 0x800B5A38 / 0x800B5A40 the label list). */
-enum { MODE = 0x800AFA88, PRACTICE = 5,
-       PRACTICE_PTR = 0x800B8A2C, PRACTICE_BLOCK = 0x800B8B60, PRACTICE_CHOICE = PRACTICE_BLOCK + 0x7E,
+enum { PRACTICE_PTR = 0x800B8A2C, PRACTICE_BLOCK = 0x800B8B60, PRACTICE_CHOICE = PRACTICE_BLOCK + 0x7E,
        CYCLE_MAX = 0x800B4E14, CYCLE_WRAP = 0x800B4E28,
        NAME_HI = 0x800B5A20, NAME_LO = 0x800B5A24, LIST_HI = 0x800B5A38, LIST_LO = 0x800B5A40,
        PRACTICE_NAME = 0x800B085C,    /* "CPU DIFFICULTY" */
@@ -74,9 +75,6 @@ static uint32_t label_list;            /* guest copy of the menu's label list */
 static uint32_t practice_list;         /* the practice menu's list, short names */
 static int loaded, verified, refused, written;
 
-static unsigned read_u32(const unsigned char *p) {
-    return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24;
-}
 
 static void load(void) {
     loaded = 1;
@@ -87,23 +85,21 @@ static void load(void) {
         const char *base = SDL_GetBasePath();
         if (!base) return;
         snprintf(path, sizeof path, "%smods/difficulty/levels.bin", base);
-#if !defined(PSX_SDL3)
-        SDL_free((void *)base);
-#endif
+        tekken3_base_path_free(base);
     }
     FILE *f = fopen(path, "rb");
     if (!f) { fprintf(stderr, "Difficulty: %s missing, run tools/difficulty/import.py\n", path); return; }
     fseek(f, 0, SEEK_END); long size = ftell(f); fseek(f, 0, SEEK_SET);
     unsigned char *data = size > HEADER ? malloc((size_t)size) : NULL;
     if (!data || fread(data, 1, (size_t)size, f) != (size_t)size || memcmp(data, "T3DF", 4) ||
-        read_u32(data + 4) != 1 || read_u32(data + 12) != BLOCK ||
-        (unsigned long)size != HEADER + (unsigned long)read_u32(data + 8) * ENTRY) {
+        tekken3_rd32(data + 4) != 1 || tekken3_rd32(data + 12) != BLOCK ||
+        (unsigned long)size != HEADER + (unsigned long)tekken3_rd32(data + 8) * ENTRY) {
         fprintf(stderr, "Difficulty: %s is not a levels table\n", path);
         free(data); fclose(f); return;
     }
     fclose(f);
     static const char *rows[ROWS] = { "ps1-easy", "ps1-medium", "ps1-hard" };
-    unsigned n = read_u32(data + 8);
+    unsigned n = tekken3_rd32(data + 8);
     for (unsigned i = 0; i < n; i++) {
         const unsigned char *e = data + HEADER + i * ENTRY;
         int ref = -1;
@@ -230,7 +226,7 @@ static void patch_address(uint32_t hi, uint32_t lo, uint32_t target) {
  * plugin left it): widens VS CPU's CPU DIFFICULTY and returns its value,
  * else -1. */
 static int practice(void) {
-    if (psx_mod_read_word(MODE) != PRACTICE || psx_mod_read_word(PRACTICE_PTR) != PRACTICE_BLOCK) return -1;
+    if (tekken3_mode() != TEKKEN3_MODE_PRACTICE || psx_mod_read_word(PRACTICE_PTR) != PRACTICE_BLOCK) return -1;
     uint32_t max = psx_mod_read_word(CYCLE_MAX), wrap = psx_mod_read_word(CYCLE_WRAP);
     if ((max & 0xFFFF0000u) != 0x28420000u || (wrap & 0xFFFF0000u) != 0x24030000u) return -1;
     if (((max & 0xFFFF) != 3 || (wrap & 0xFFFF) != 2) &&

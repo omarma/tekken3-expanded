@@ -86,7 +86,7 @@ class Models:
         return self.disc.read(self.tb.lba + sector - SECTOR_SHIFT, size)
 
     def pack(self, n: int) -> bytes:
-        """Model n's effect file then its model file, contiguous as on the disc;
+        """The effect file of model n then its model file, contiguous as on the disc;
         refuses data that has no strips (another layout, another disc)."""
         fx = self.read(344 + 3 * n)
         data = fx + bytes(-len(fx) % 2048) + self.read(345 + 3 * n)

@@ -15,7 +15,7 @@ instead of 1.02).
 
 That was done once: the oracle also logs the driver's writes to the chip, and
 measure() keeps them in tools/data/ttt1_sfx_registers.json (numbers only), so
-the import replays them over the user's c352.bin (tools/ttt1/c352.py) and gets
+the import replays them over the local c352.bin (tools/ttt1/c352.py) and gets
 MAME's recording sample for sample, without MAME. A new sound: run the oracle
 with TTT1_REGS, then `sfx.py --measure <c352.bin> <folder>`. trim() cuts each
 request, build() keeps the character's own indexes (the moves conversion lists
@@ -49,7 +49,7 @@ GAIN = 7816 / 2287
 # every beam type, on the frame the move's active window opens.
 LASER = 1024
 # Tetsujin's name. Its sound profile (17) names no sound (half-word +16 is 0):
-# TTT1's select (8016F68C, ttt-ps1 src/menus/8016AEFC.c) asks code 15, variants
+# TTT1's select (8016F68C, in its code from 8016AEFC) asks code 15, variants
 # 0 and 7 (Tetsujin, golden Tetsujin), for driver sound 0x120 in slot 20
 # directly (8016F9FC: 8012536C(0x120, 0x14)), the others for the profile's
 # name (8016FA28). The driver plays 0x120 as three of its sample entries on one
@@ -180,11 +180,11 @@ def measure(rom: bytes, folder: Path) -> None:
     (the driver rewrites registers and asks for key-ons at every tick)."""
     import numpy as np
     table = json.loads(REGISTERS.read_text()) if REGISTERS.is_file() else dict(
-        _comment='Ecritures du pilote son TTT1 dans le C352 pour chaque son hors voix que l import '
-                 'utilise, relevees une fois dans MAME 0.289 (tools/ttt1_sfx_oracle.lua, TTT1_REGS) : '
-                 'index -> demande et fin (echantillons a 44100 Hz), depart (echantillons a 88200 Hz), '
-                 'registres non nuls au depart [registre, valeur], ecritures [ecart en echantillons, '
-                 'registre, valeur(, masque)]. Des nombres seulement, aucun echantillon.',
+        _comment='Writes of the TTT1 sound driver to the C352 for each non-voice sound the import '
+                 'uses, logged once in MAME 0.289 (tools/ttt1_sfx_oracle.lua, TTT1_REGS): '
+                 'index -> request and end (samples at 44100 Hz), start (samples at 88200 Hz), '
+                 'non-zero registers at the start [register, value], writes [gap in samples, '
+                 'register, value(, mask)]. Numbers only, no sample.',
         sounds={})
     for regs in sorted(folder.glob('*-regs.csv'), key=lambda p: int(p.name.split('-')[0])):
         stem = regs.name.split('-')[0]

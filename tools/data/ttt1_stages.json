@@ -1,5 +1,5 @@
 {
-  "_comment": "Decors de TTT1 arcade par numero (0x802434E4 ; archive 7 + n, tools/ttt1/extract.py stages.csv). Noms donnes par l'utilisateur le 2026-10-04 d'apres les captures MAME (decor force au point d'arret 80109C1C). 9 absent de l'Arcade et de la demo, tire en VS (TIPS § 108) ; 10 et 13 meme structure, couleurs de sommets et textures differentes (l'executable PS2 les nomme a l'inverse) ; 14 sans geometrie (fond vide).",
+  "_comment": "TTT1 arcade stages by number (0x802434E4; archive 7 + n, tools/ttt1/extract.py stages.csv). Names given on 2026-10-04 from the MAME captures (stage forced at breakpoint 80109C1C). 9 absent from Arcade and the demo, drawn in VS; 10 and 13 same structure, different vertex colours and textures (the PS2 executable names them the other way round); 14 without geometry (empty background).",
   "stages": ["Paul", "Law", "Yoshimitsu", "Xiaoyu", "Hwoarang", "Lei", "Ogre", "School", "Jin", "Nina",
              "Eddy-B", "King", "Heihachi", "Eddy-A", "Unknown"]
 }

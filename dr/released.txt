@@ -1,0 +1,7 @@
+# THE LIST OF THE RELEASED DR CONTENT, the only one (tools/dr_import_version.py): one line per character, its key
+# (a folder dr/<key>/) and the parts released, "moveset" and/or "model". The import makes these; the public export
+# carries their folders (and the DR page's roster files, dr/*/character.py), nothing else of dr/
+# (tools/release/export.py); tools/release/public_check.py fails on a part listed without its files.
+jin moveset
+deviljin moveset model
+paul moveset

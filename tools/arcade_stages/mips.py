@@ -3,8 +3,7 @@ program, run on the program's own bytes (no copy of its code here).
 
 Used for libmath's csqrt / csin (CORDIC, 0x8018F260 / 0x8018EEAC), which the
 stage 11 floor lights call at the stage load (0x8011F1B4): ported by hand
-they missed the game by one 5-bit step on 42 words of 7680 (TIPS section
-110); run as they are, they give the game's numbers. Integer instructions
+they missed the game by one 5-bit step on 42 words of 7680; run as they are, they give the game's numbers. Integer instructions
 only, with the load delay slot and the branch delay slot of the R3000; a
 call returns when it comes back to the return address it was given. Any
 instruction outside the subset stops the run (ValueError).

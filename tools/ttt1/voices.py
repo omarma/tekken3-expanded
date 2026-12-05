@@ -106,19 +106,19 @@ def measure(oracles) -> None:
     """Adds the IDs of oracle CSVs to the measured table; an ID measured
     twice must match."""
     table = json.loads(REGISTERS.read_text()) if REGISTERS.is_file() else dict(
-        _comment='Registres du C352 au key-on de chaque voix TTT1 que l import utilise, '
-                 'releves une fois dans MAME (tools/ttt1_voice_oracle.lua) : identifiant -> '
-                 '[frequence, banque, debut, fin, drapeaux]. Des nombres seulement, aucun echantillon.',
+        _comment='C352 registers at the key-on of each TTT1 voice the import uses, '
+                 'logged once in MAME (tools/ttt1_voice_oracle.lua): ID -> '
+                 '[frequency, bank, start, end, flags]. Numbers only, no sample.',
         voices={})
     for path in oracles:
         for sid, o in read_oracle(Path(path)).items():
             row, old = [o[k] for k in FIELDS], table['voices'].get(str(sid))
-            if old not in (None, row): raise SystemExit(f'{path}: ID {sid} {row}, deja mesure {old}')
+            if old not in (None, row): raise SystemExit(f'{path}: ID {sid} {row}, already measured {old}')
             table['voices'][str(sid)] = row
     rows = sorted(table['voices'].items(), key=lambda kv: int(kv[0]))
     REGISTERS.write_text('{\n "_comment": %s,\n "voices": {\n%s\n }\n}\n' % (
         json.dumps(table['_comment']), ',\n'.join(f'  "{i}": {json.dumps(v)}' for i, v in rows)))
-    print(f'{REGISTERS.name}: {len(table["voices"])} voix')
+    print(f'{REGISTERS.name}: {len(table["voices"])} voices')
 
 
 def build(ram: bytes, profile: int, sub: bytes, c352: bytes,

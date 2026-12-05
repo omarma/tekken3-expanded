@@ -64,7 +64,7 @@ def write(path, ram, slot, ps1_uv):
         got = [ps1_uv(mat >> 16, mat & 0xffff, u, v) for u, v in uv]
         materials.update(m for m, _ in got)
         uvs.append([e for _, e in got])
-    if len(materials) != 1: raise ValueError(f'poignee : {len(materials)} materiaux apres rangement')
+    if len(materials) != 1: raise ValueError(f'hilt: {len(materials)} materials after packing')
     data = bytearray(b'HLT1' + struct.pack('<4H', len(STYLES), COUNT, materials.pop(), 0))
     for moveset, points, bone in STYLES:
         data += struct.pack('<2H', moveset, bone)

@@ -1,45 +1,44 @@
 #!/usr/bin/env python3
-"""Carte de la RAM de Tekken : Dark Resurrection PSP (ULUS10139), adresses PSP.
+"""Map of the RAM of Tekken: Dark Resurrection PSP (ULUS10139), PSP addresses.
 
-Relevee sur la sauvegarde Practice Devil Jin contre Paul (2026-10-13), verifiee par
-des ecritures en jeu (tools/psp/dr_moveset_probe.py, TIPS.md section DR). Le moveset
-reprend les structures de Tekken 5 PS2 (tools/t5/t5_moveset.py), petit-boutiste ;
-l'en-tete a 37 alias par table au lieu de 36, d'ou la table des listes a +0x188.
+Read on a Practice save state (2026-10-13), checked by writes in game. The moveset
+reuses the structures of Tekken 5 PS2 (tools/t5/t5_moveset.py), little-endian;
+the header has 37 aliases per table instead of 36, hence the list table at +0x188.
 """
 import struct
 
-RAM_BASE = 0x08800000                       # RAM utilisateur, 24 Mo
+RAM_BASE = 0x08800000                       # user RAM, 24 MiB
 
-# Structure du joueur
-P1 = 0x08B75930                             # joueur 1 ; joueur 2 = P1 + PSIZE
+# Player structure
+P1 = 0x08B75930                             # player 1; player 2 = P1 + PSIZE
 PSIZE = 0x8D0
-MOTBIN = 0x50                               # adresse de l'en-tete du moveset (copies a +0x54, +0x58, +0xBC)
-CUR_MOVE = 0xC0                             # coup en cours (adresse de son enregistrement ; copie a +0xC4)
-MOVE_FRAME = 0xB0                           # image du coup, u32 = image x 4096 (copies non motrices : +0x96..+0xA4 u16, +0xA8/+0xAC float)
+MOTBIN = 0x50                               # address of the moveset header (copies at +0x54, +0x58, +0xBC)
+CUR_MOVE = 0xC0                             # current move (address of its record; copy at +0xC4)
+MOVE_FRAME = 0xB0                           # frame of the move, u32 = frame x 4096 (copies that drive nothing: +0x96..+0xA4 u16, +0xA8/+0xAC float)
 
-# En-tete du moveset
-NAMES = 0x08                                # 4 pointeurs : personnage, auteur, date, date complete
+# Moveset header
+NAMES = 0x08                                # 4 pointers: character, author, date, full date
 N_ALIAS = 37                                # T5 PS2 : 36
-ALIAS_ORIG = 0x18                           # alias d'origine (37 mots)
-ALIAS = 0xAC                                # alias courants (37 mots), ceux que lit 0x8000 + n
-TABLE = 0x188                               # (adresse, nombre) des 15 listes ; T5 PS2 : 0x180
+ALIAS_ORIG = 0x18                           # original aliases (37 words)
+ALIAS = 0xAC                                # current aliases (37 words), the ones 0x8000 + n reads
+TABLE = 0x188                               # (address, count) of the 15 lists; T5 PS2: 0x180
 LISTS = ['reactions', 'requirement', 'hitCondition', 'pushback', 'pushbackExtradata', 'cancel', 'groupCancel',
          'cancelExtradata', 'extraMoveProperty', 'moveBeginningProp', 'moveEndingProp', 'move', 'voiceclip',
          'inputSequence', 'input']
 
-# Enregistrements (comme T5 PS2)
-MOVE_SIZE = 76                              # +0 nom, +0x14 liste d'annulation, +0x24 duree, +0x44/+0x46 frappe
+# Records (as in T5 PS2)
+MOVE_SIZE = 76                              # +0 name, +0x14 cancel list, +0x24 length, +0x44/+0x46 active frames
 MOVE_CANCEL = 0x14
-CANCEL_SIZE = 24                            # commande, conditions, destination (+8), fenetre...
+CANCEL_SIZE = 24                            # command, requirements, destination (+8), window...
 CANCEL_DEST = 8
-STANCE_ALIAS = 1                            # alias 1 = garde debout
-REQ_SIZE = 4                                # condition u16, parametre u16
-REQ_END = 330                               # fin d'une liste de conditions ; T5 PS2 : 321 (numeros decales de 9)
-INPUT_SEQ_BASE = 0x8013                     # commande 0x8013 + i = sequence d'entrees i (comme T5 PS2)
+STANCE_ALIAS = 1                            # alias 1 = standing guard
+REQ_SIZE = 4                                # condition u16, parameter u16
+REQ_END = 330                               # end of a requirement list; T5 PS2: 321 (numbers shifted by 9)
+INPUT_SEQ_BASE = 0x8013                     # command 0x8013 + i = input sequence i (as in T5 PS2)
 
 
 class Moveset:
-    """Lecture d'un moveset DR par une fonction read(adresse, taille) (PPSSPP en direct ou relevé de RAM)."""
+    """Reads a DR moveset through a function read(address, size) (live PPSSPP or a RAM dump)."""
     def __init__(s, read, player=0):
         s.read = read
         s.player = P1 + player * PSIZE
@@ -59,14 +58,14 @@ class Moveset:
         return next(i for i in range(s.lists['move'][1]) if s.move_name(i) == name)
 
     def recovery(s, i):
-        """Adresse de l'entree 0x8000 (fin d'animation) de la liste d'annulation du coup i."""
+        """Address of the 0x8000 entry (end of animation) of move i's cancel list."""
         a = s.u32(s.move(i) + MOVE_CANCEL)
         for k in range(512):
             if s.u32(a + k * CANCEL_SIZE) == 0x8000: return a + k * CANCEL_SIZE
-        raise ValueError(f'coup {i} : pas d entree 0x8000')
+        raise ValueError(f'move {i}: no 0x8000 entry')
 
 
 def ram_reader(path):
-    """read() sur un relevé de RAM (ram.bin, 24 Mo depuis RAM_BASE)."""
+    """read() over a RAM dump (ram.bin, 24 MiB from RAM_BASE)."""
     data = open(path, 'rb').read()
     return lambda a, n: data[a - RAM_BASE:a - RAM_BASE + n]

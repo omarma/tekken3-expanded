@@ -13,7 +13,7 @@ On the PS2 each Mishima has his own strong-hit animation, and Unknown hers
 (a ghostly screaming face that comes apart in purple lightning; the same
 bytes in her two costumes, F33): 128 x 128 4-bit
 images, each with its own 16-colour palette (the colours fade from one to
-the next), one image a frame (the hit spark study, etude-hitspark-ps2).
+the next), one image a frame (the hit spark study).
 In TEKKEN.BIN the set is one run of 0x2100-byte GS uploads (image, then
 palette), which runs on across the table's file boundaries: it is read by
 its place in TEKKEN.BIN, not in one file. Its head (the set's table and the
@@ -28,7 +28,7 @@ palette), which keeps the PS2's one-texel lightning strokes; colours 8 -> 5
 bits with the STP bit (the PS1's additive mode blends only texels that have
 it), black transparent. The Mishima at most 32 images (the engine reads the
 frame from the game's UV, 2 x 16 cells): Heihachi's, Kazuya's and Devil's
-last, the palest, go. Unknown keeps her 34 (LONG, the user's wish, F33):
+last, the palest, go. Unknown keeps her 34 (LONG, design choice, F33):
 past the game's cells the engine takes the sprite's age. Angel's (on the PS2 the same as Devil's)
 is Devil's with gold palettes (ttt_laser_install.gold, as her laser).
 
@@ -62,7 +62,7 @@ SETS = {
                  '1d4eaecc4161eb85bbe3d36edec8c030f67eccd7574f7169d422f6fec08d5b81'),
     'Devil': (585, 0x166350, 37,
                  'bc2f87380aaeea62ad0be7e54747c05c762cf7d2624c50510116daa802994f69'),
-    # Unknown's costume 1 file (its data: file 693 of the F29 count, TIPS section 226); costume 2 has the same set.
+    # Unknown's costume 1 file (its data: file 693 of the F29 count); costume 2 has the same set.
     'Unknown': (615, 0x35b30, 34,
                 'eb5020561b9686337eb2b2e0ce9bd9b581f6781841bf7da60543b1ae53e3dc76'),
 }

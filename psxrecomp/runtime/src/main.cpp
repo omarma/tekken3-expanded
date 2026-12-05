@@ -2622,7 +2622,7 @@ static void netplay_soft_exit(const char *origin) {
         return;
     }
     shutdown_runtime();
-    std::exit(0);
+    psx_host_exit(0);
 }
 
 static void shutdown_runtime(void) {
@@ -5148,7 +5148,7 @@ static void netplay_barrier_admit(int override) {
  * Once used, port 2 stays connected and is released (all up) between
  * presses. */
 static void apply_p2_override_to_sio(void) {
-#ifndef PSX_NO_DEBUG_TOOLS
+#if !defined(PSX_NO_DEBUG_TOOLS) || defined(PSX_DEBUG_SERVER_LITE)
     static int active;
     int w = debug_server_get_input_override_p2();
     if (w < 0 && !active) return;
@@ -5699,7 +5699,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
                 }
                 psx_crash_trace_set_exit_origin("sdl_window_close");
                 shutdown_runtime();
-                std::exit(0);
+                psx_host_exit(0);
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED) {
                 refresh_player_devices();
             } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED) {
@@ -5836,7 +5836,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
                 if (pev.type == SDL_QUIT) {
                     psx_crash_trace_set_exit_origin("sdl_window_close");
                     shutdown_runtime();
-                    std::exit(0);
+                    psx_host_exit(0);
                 } else if (pev.type == SDL_KEYDOWN && !pev.key.repeat) {
 #if defined(PSX_SDL3)
                     const SDL_Keycode pkey = pev.key.key;
@@ -6683,7 +6683,7 @@ static void outfit_gallery_modal(void) {
         while (SDL_PollEvent(&ev)) {
             if (ev.type==SDL_QUIT) {
                 psx_crash_trace_set_exit_origin("skin_gallery_window_close");
-                shutdown_runtime(); std::exit(0);
+                shutdown_runtime(); psx_host_exit(0);
             }
             if (ev.type==SDL_CONTROLLERDEVICEADDED || ev.type==SDL_CONTROLLERDEVICEREMOVED) refresh_player_devices();
             if (ev.type==SDL_KEYDOWN && !ev.key.repeat) {
@@ -6732,7 +6732,7 @@ static void sdl_vblank_present(void) {
     if (tekken3_main_menu_quit_requested()) {
         psx_crash_trace_set_exit_origin("main_menu_quit");
         shutdown_runtime();
-        std::exit(0); /* atexit flushes memory cards and game options */
+        psx_host_exit(0); /* psx_on_exit flushes memory cards and game options */
     }
 #endif
     tekken3_outfits_tick();
@@ -12370,11 +12370,11 @@ session_reboot:
         memcard_init_slots(memcard_dir_str.c_str(), slots);
     }
     if (!rematch_session) {
-        std::atexit(memcard_flush_all);
+        psx_on_exit(memcard_flush_all);
         /* Persist the game's native OPTION settings on any exit path (belt-and-
          * suspenders; save-on-change already persists them live). No-op if not yet
          * armed, so it can't overwrite the saved file with boot defaults. */
-        std::atexit(game_options_save_now);
+        psx_on_exit(game_options_save_now);
 #if !defined(PSX_NO_DEBUG_TOOLS) || defined(PSX_DEBUG_SERVER_LITE)
         debug_server_init(debug_port);
 #else

@@ -4,18 +4,14 @@
  * that table, and the wrappers of the game's routines a cinematic draws,
  * films and records through. The old way (Ogre's cutscene played with our
  * script, clips added to the .jmv packs, environment variables from
- * cinematics.txt, TIPS.md sections 57, 68, 69) is gone: section 130. */
+ * cinematics.txt) is gone. */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_runtime.h"
+#include "tekken3_cine.h"
+#include "tekken3_ttt1_assets.h"
 #include <stdio.h>
 
-extern int tekken3_cine_engine_active(void);
-extern int tekken3_cine_engine_frame(void);
-extern int tekken3_cine_camera(int16_t eye[3],int16_t target[3]);
-extern void tekken3_cine_record_camera(const int32_t view[6]);
-extern void tekken3_cine_test_tick(void);
-extern void tekken3_cine_scene_tick(void);
-extern int tekken3_cine_scene_loading(void);
 /* A cinematic's frame while the engine plays one, -1 otherwise. */
 int tekken3_cine_frame(void) { return tekken3_cine_engine_active()?tekken3_cine_engine_frame():-1; }
 /* A cinematic playing, or its scene loading (its fighters' models and moves
@@ -26,8 +22,6 @@ int tekken3_cine_pending(void) { return tekken3_cine_engine_active() || tekken3_
  * 18, whose handler (0x8004FF74) queues the ending overlay and goes on to
  * the target at 0x80097F38. The trigger table first: an ending it plays
  * skips the handler (src/tekken3_cine_trigger.c, the credits after it). */
-extern int tekken3_cine_trigger_arcade_end(void);
-extern void tekken3_cine_trigger_tick(unsigned state);
 extern void __real_func_8004FF74(CPUState *cpu);
 void __wrap_func_8004FF74(CPUState *cpu) {
     if((cpu->pc==0 || cpu->pc==0x8004ff74) && tekken3_cine_trigger_arcade_end()) { cpu->pc=cpu->gpr[31]; return; }
@@ -50,7 +44,7 @@ void __wrap_func_8004FF74(CPUState *cpu) {
 extern void __real_func_8004E000(CPUState *cpu);
 void __wrap_func_8004E000(CPUState *cpu) {
     if((cpu->pc==0 || cpu->pc==0x8004e000) && tekken3_cine_engine_active()) {
-        uint32_t ot=psx_mod_read_word(psx_mod_read_word(0x800a8c54)+4);
+        uint32_t ot=psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT)+4);
         if(ot>=0x80000000u) cpu->gpr[4]=ot;
     }
     __real_func_8004E000(cpu);
@@ -65,8 +59,8 @@ void __wrap_func_8006D7CC(CPUState *cpu) {
     __real_func_8006D7CC(cpu);
     if((cpu->pc==0 || cpu->pc==0x8006d7cc) && tekken3_cine_engine_active()) {
         if(!cine_clear_tiles) cine_clear_tiles=psx_mod_alloc_gpu_dma_memory(32,16);
-        uint32_t ot=psx_mod_read_word(psx_mod_read_word(0x800a8c54)+4)+4092;
-        uint32_t tile=cine_clear_tiles+16*(psx_mod_read_word(0x800adefc)&1);
+        uint32_t ot=psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT)+4)+4092;
+        uint32_t tile=cine_clear_tiles+16*(psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1);
         if(cine_clear_tiles && ot>=0x80000000u) {
             psx_mod_write_word(tile+4,0x60000000u);              /* tile, black, opaque */
             psx_mod_write_word(tile+8,0);                        /* 0,0 */
@@ -102,16 +96,15 @@ void __wrap_func_80063EEC(CPUState *cpu) {
 
 /* Every frame (embu_tick, src/tekken3_ttt1_mod.c). */
 void tekken3_cine_hooks_tick(void) {
-    unsigned state=psx_mod_read_word(0x800ae204);
+    unsigned state=tekken3_screen();
     tekken3_cine_trigger_tick(state);
+    tekken3_cine_movie_tick(state);
     tekken3_cine_test_tick();
     tekken3_cine_scene_tick();
 }
 
 /* The TTT Cinematics feature: the trigger table mods/ttt-cinematics/
  * triggers.txt (tools/ttt_cinematics.py) beside the TTT1 catalogue. */
-extern const char *tekken3_ttt1_asset_root(void);
-extern int tekken3_cine_triggers_load(const char *dir);
 static void activate_cinematics(void) {
     static int done;
     const char *root=tekken3_ttt1_asset_root();
