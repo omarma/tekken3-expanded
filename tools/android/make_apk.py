@@ -212,6 +212,14 @@ def remove_tree(path, best_effort: bool = False) -> bool:
     return remove(path, best_effort=best_effort)
 
 
+def content(key: str) -> dict:
+    """An entry of tools/content_registry.json: a content the setup makes."""
+    if str(ROOT / "tools") not in sys.path:
+        sys.path.append(str(ROOT / "tools"))
+    import content_registry
+    return content_registry.entry(key)
+
+
 def long_path(path: Path) -> str:
     """Windows: the NDK's deepest files pass 260 characters under a long folder."""
     text = str(path.resolve())
@@ -463,8 +471,9 @@ def build(*, out: Path = DEFAULT_OUT, bios_test: bool = False, defines=(), say=r
     build_dir = ROOT / ("build-android-bios-test" if bios_test else "build-android")
     # The TTT1 guests: imported (workspace/, staged by the Android build
     # itself), or only in the PC build when the setup freed workspace/.
-    ttt1 = ((PC_BUILD / "mods/ttt1").is_dir()
-            or (ROOT / "workspace/ttt1-import/roster/guests.txt").is_file())
+    guests = content("ttt1")
+    ttt1 = ((PC_BUILD / guests["installed"]).is_dir()
+            or (ROOT / guests["made"] / guests["marker"]).is_file())
     command = [
         sys.executable, str(ROOT / "tools/android/build_apk.py"),
         "--ndk", str(tools["ndk"]),
@@ -496,9 +505,10 @@ def build(*, out: Path = DEFAULT_OUT, bios_test: bool = False, defines=(), say=r
         # from its last build, maybe before an update of the sources.
         # TTT Cinematics of an Android game set up alone (the PC game's are in
         # its mods/, below).
-        cinematics = ROOT / "workspace/ttt-cinematics"
-        if (cinematics / "triggers.txt").is_file():
-            command += ["--data", f"{cinematics}=mods/ttt-cinematics"]
+        entry = content("ttt-cinematics")
+        cinematics = ROOT / entry["android"]
+        if (cinematics / entry["marker"]).is_file():
+            command += ["--data", f"{cinematics}={entry['installed']}"]
         if (PC_BUILD / "mods").is_dir():
             command += ["--data-missing", f"{PC_BUILD / 'mods'}=mods"]
         # A phone GPU: render at the PS1's own resolution by default (the PC

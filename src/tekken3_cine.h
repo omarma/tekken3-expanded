@@ -33,6 +33,7 @@ int tekken3_cine_scene_of(int *arena,int *dark,char character[2][32],int costume
 int tekken3_cine_ttt_stage(void);
 const char *tekken3_cine_model(unsigned player,int *known);
 int tekken3_cine_hand(unsigned player,unsigned hand);
+const int16_t (*tekken3_cine_hand_shape(unsigned player,unsigned hand,unsigned *vertices))[3];
 int tekken3_cine_wings(unsigned player);
 int tekken3_cine_eyes(unsigned player);
 const char *tekken3_cine_effect(unsigned player);
@@ -74,7 +75,7 @@ void tekken3_cine_floor_before(void);
 void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2);
 
 /* src/tekken3_cine_near.c: the near plane of a cinematic's actors. */
-void tekken3_cine_near_begin(uint32_t packets);
+void tekken3_cine_near_begin(CPUState *cpu, uint32_t packets);
 int tekken3_cine_actor_near(uint32_t actor);
 
 /* src/tekken3_cine_swap.c: the files of the characters a cinematic swaps in. */

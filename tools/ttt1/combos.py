@@ -40,13 +40,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from movelist import PAGES, rows, MOTIONS
 import jmv
 
-MAX_COMBOS = 7                      # like the natives (2 to 7)
+MAX_COMBOS = 9                      # one digit of COMBO TYPE (COMBO_MAX in tekken3_ttt1_practice.c)
+FILL = 7                            # strings complete the 10 hit combos up to there (the natives have 2 to 7)
 MAX_INPUTS = 50                     # overlay buffer (0x800B8C10)
 MAX_MOVES = 48                      # 50 halfwords, count included, log right after
 BASE_ID = jmv.BASE_ID
 IDLE = 3                            # move number of the idle guard
 MAX_TRIALS = 30                     # fallback search (combo outside the graph)
 PRESS, GAP = 4, 12                  # frames per press, initial delay between two presses
+RUN_FRAMES = 24                     # neutral after a dash, for a move that only starts later in it
 
 # Pages whose moves the guest shares in TTT1 (movelist.PAGES); Devil also
 # has Kazuya's strings. Tetsujin copies a random character.
@@ -145,6 +147,26 @@ def stage_native(exe, key):
     donors.write_text('\n'.join(lines[:head] + [f'{name} {moveset}'] + lines[head:]) + '\n')
 
 
+# 10 hit combos: the start TTT's own command list names in words, as inputs, and the commands that
+# list starts otherwise than the wiki (page -> wiki's start, TTT's).
+STANCES = {'During Left Flamingo': 'f+3,', 'During Right Flamingo': 'f+4,'}
+# After the stance, the wait with which the next move starts at the same frame from either of his
+# stances (f+3 is 176 from one, 295 from the other): a second demonstration starts where the first
+# one left him.
+STANCE_WAIT = 18
+TTT_COMMANDS = {'lei': ('b+1, 2, 1, 3+4', '1, 2, 1, 3+4'), 'yoshimitsu': ('4, 4, 2, 2, 1', '4, 4, 2, 2, 1, 1'),
+                'jin': ('f, f+2, 1', 'f, f, N, 2, 1')}
+
+
+def ten_command(page, command):
+    """A 10 hit combo's command as parse() reads it: stance entered first (Hwoarang), [4~3] an
+    ordinary pair of presses (Eddy), N+4 a press with no direction (Law)."""
+    wiki, ttt = TTT_COMMANDS.get(page, ('', ''))
+    if command.startswith(wiki): command = ttt + command[len(wiki):]
+    for words, start in STANCES.items(): command = command.replace(words, start)
+    return re.sub(r'\bN\+', '', re.sub(r'\[([^\]]*)\]', r'\1', command))
+
+
 def candidates(key):
     """(name, command, announced moves): wiki combos, then move strings."""
     page = key.partition('@')[2] or key          # a donor has its character's page
@@ -154,7 +176,8 @@ def candidates(key):
         f = wiki_file(page)
         if not f.is_file(): continue
         text = f.read_text()
-        for title, cmd in re.findall(r'\[\[([^|\]]*Hit Combo[^|\]]*)\|([^\]]+)\]\]', text):
+        for title, cmd in re.findall(r'\[\[([^|\]]*Hit Combo[^|\]]*)\|(.+?)\]\]', text):
+            cmd = ten_command(page, cmd)
             steps = parse(cmd)
             if steps and cmd not in seen:
                 seen.add(cmd); tens.append((re.sub(r'\s*\(.*\)', '', title), cmd, steps))
@@ -205,7 +228,7 @@ class Graph:
         follow-up needs one, the held one (`held`) is taken, otherwise the
         first allowed. The same button can lead to several moves depending on
         the frame (Michelle 171: 216 early, 228 from frame 8)."""
-        pad, out = NUMPAD[direction], []
+        pad, out, forced = NUMPAD[direction], [], []
         # A transition-2 link on the same button keeps an early press
         # (frames 1..7 of Bruce's jab) and goes through a linking move to the
         # follow-up, which takes no new press from its start frame (measured:
@@ -228,14 +251,17 @@ class Graph:
             elif direction == 0:
                 keep = NUMPAD.get(held)
                 pick = keep if keep and allowed >> (keep - 1) & 1 else next(k for k in range(1, 10) if allowed >> (k - 1) & 1)
-                out.append((dest - BASE_ID, ws, lo, hi, GAME_DIR[pick]))
-        return out
+                forced.append((dest - BASE_ID, ws, lo, hi, GAME_DIR[pick]))
+        # A follow-up taken as written comes before one that needs a direction the command does not
+        # have (Jack-2 331: 1+2 -> 332, d+1+2 -> 340, two different 10 hit combos).
+        return out + forced
 
     def auto(self, move):
         """Follow-ups without a press (command 0x10 alone: no button, no
-        direction): (move, start frame). Jun 278 -> 236 on its own."""
+        direction): (move, start frame). Jun 278 -> 236 on its own. A move that only
+        leads to the next one (0xc000, no window: Jin 370 -> 371) counts too."""
         return [(dest - BASE_ID, hi) for cmd, cond, param, dest, tr, ws, lo, hi in self.links[move]
-                if cmd == 0x10 and not cond and dest >= BASE_ID]
+                if (cmd == 0x10 or cmd == 0xc000 and not (ws or lo or hi)) and not cond and dest >= BASE_ID]
 
 
 # Buttons of the game's input -> bits of an engine command (1, 2, 4, 8 = buttons 1..4).
@@ -299,7 +325,7 @@ def timeline(steps, gaps):
     k-th button press."""
     out, k = [(0, 0, 0)], 0
     for d, b, kind in steps:
-        if kind == 'N': out.append((0, 0, 2)); continue
+        if kind in ('N', 'run'): out.append((0, 0, RUN_FRAMES if kind == 'run' else 2)); continue
         if kind == 'tap': out += [(0, d, 2), (0, 0, 2)]; continue
         if kind in ('WS', 'FC'): out += [(0, 4, 12)] + ([(0, 0, 1)] if kind == 'WS' else [])
         # The direction alone first, 3 frames: a single one is not always enough at the start.
@@ -350,6 +376,7 @@ class Game:
         sys.path.insert(0, str(ROOT / 'psxrecomp/tools'))
         import debug_client
         self.client, self.work, self.p = debug_client, work, None
+        self.stances = bool(guest) and guest.endswith('hwoarang')
         if port: self.port = port; return
         work.mkdir(parents=True, exist_ok=True)
         shutil.copytree(saves_fixture(), work / 'saves', dirs_exist_ok=True)
@@ -462,6 +489,8 @@ def place(g, distance=700):
     # a direction sent too early is not taken (Stone Fists gave a jab).
     end = g.frame() + 120
     while g.u16(ACTOR[0] + 0xa0) != IDLE and g.frame() < end: g.wait_frames(4)
+    # Hwoarang keeps the stance a string leaves him in: 3+4 switches it back.
+    if g.stances and g.u16(ACTOR[0] + 0xa0) != IDLE: g.tap(held(PAD[3], PAD[4])); g.wait_frames(60)
     g.wait_frames(10)
 
 
@@ -596,6 +625,22 @@ def computed(p, graph, steps, log):
     first = logs[0]['move'] - p.base
     start = next((f for f, m in p.changes if m == first + p.base), None)
     found = chain(graph, first, steps)
+    # The second press can come before the first move is logged and turn it into its follow-up
+    # (Xiaoyu's u+4, 1: 157 -> 470), or the first move is no attack (Hwoarang's f+3, his stance):
+    # the string then starts from a move played before. Of the starts that have the whole string,
+    # the one whose moves this trial played the furthest.
+    def played(move, links):
+        seq, n = iter([m - p.base for f, m in p.changes]), 0
+        for m in [move] + [l[0] for l in links]:
+            if m not in seq: break
+            n += 1
+        return n
+    best = played(first, found[0]) if found else 0
+    for f, m in p.changes:
+        if start is None or f >= start or m < p.base: continue
+        other = chain(graph, m - p.base, steps)
+        if other and played(m - p.base, other[0]) > best:
+            best, first, start, found = played(m - p.base, other[0]), m - p.base, f, other
     if start is None or found is None:
         log(f'  outside the graph (first move {first})')
         for pads, moves in alternatives(graph, steps):
@@ -611,6 +656,8 @@ def computed(p, graph, steps, log):
             if auto:                                  # the follow-up starts on its own
                 s = seen_starts.get(k + 1, s + hi); continue
             press = max(s + min(max(ws, 1) + 1, max(lo, 1)), presses_at[-1] + PRESS + 1)
+            if len(presses_at) == 1 and p.g.stances and steps[0][0] == DIRS['f']:
+                press = max(press, pf0 + PRESS + STANCE_WAIT)
             presses_at.append(press)
             s = seen_starts.get(k + 1, max(s + hi, press + 1))
         gaps = [b - a - PRESS for a, b in zip(presses_at, presses_at[1:])] + [GAP]
@@ -723,13 +770,22 @@ def probe(key, port=None, only=None, exe=ROOT / 'build-opt-dbg/Tekken_3_Expanded
                     log(f'  trial from numpad direction {pads[0]}')
                     r = computed(p, graph, alt, log)
                     if r: how = f'depart pave {pads[0]}'; break
+                # After a dash, the move of the first button can wait (Heihachi's f, f, N, 2: from
+                # frame 21 of the run, another move before).
+                if not r and any(st[2] == 'N' for st in steps):
+                    log('  trial after a longer run')
+                    r = computed(p, graph, [(st[0], st[1], 'run') if st[2] == 'N' else st for st in steps], log)
+                    if r: how = 'run'
                 # The in-game search (fit) found nothing the graph had not already
                 # said, at ~7 min per combo: the wiki variants (combos.py wiki)
                 # replace it.
             result['combos'].append(dict(name=name, command=cmd, ten=(name, cmd, steps) in tens,
                                          gaps=r[0] if r else None, moves=r[1] if r else None, how=how,
                                          inputs=timeline(r[2], r[0]) if r else None))
-            if not native and not tag: (measured_file(key)).write_text(json.dumps(result, indent=1))
+            # In the candidates' order, so that measuring some again leaves the others in place.
+            order = [c[1] for c in tens + strings]
+            result['combos'].sort(key=lambda c: order.index(c['command']) if c['command'] in order else len(order))
+            if not native and not tag: (measured_file(key)).write_text(json.dumps(result, indent=1), newline='\n')
         g.shot('end.png')
         print(f'{key}: trials {Probe.trials} in {Probe.seconds:.0f} s', flush=True)
     finally:
@@ -810,7 +866,7 @@ def chosen(key):
     if dr_key(key): ok = [c for c in ok if c['ten']]
     tens = [c for c in ok if c['ten']]
     short = sorted((c for c in ok if not c['ten']), key=lambda c: len(c['moves']))
-    return (short[:max(2, MAX_COMBOS - len(tens))] + tens)[:MAX_COMBOS]
+    return (short[:max(2, FILL - len(tens))] + tens)[:MAX_COMBOS]
 
 
 def pack(key):
@@ -823,6 +879,26 @@ def pack(key):
                    b''.join(struct.pack('<BBH', b, d, n) for b, d, n in tl) +
                    b''.join(struct.pack('<H', m) for m in moves))
     return struct.pack('<H', len(out)) + b''.join(out), len(out)
+
+
+def refresh(roster):
+    """The combos packs a staged roster has, written again from the measured combos; returns the
+    names of those that changed. A moveset's pack has a copy under every name that fights with it:
+    the native's own (Xiaoyu for unknown@xiaoyu), Tetsujin's and Unknown's donors, and Unknown
+    herself for Jun's. One measured for a donor alone (tetsujin@roger) comes last."""
+    packs, changed = {}, []
+    for key in sorted((p.stem for p in OUT.glob('*.json') if p.stem != 'wiki'), key=lambda k: ('@' in k, k)):
+        guest, _, donor = key.partition('@')
+        name = (donor or guest).capitalize()
+        if guest == 'unknown': names = [name, f'Unknown@{name}']
+        elif donor: names = [f'{guest.capitalize()}@{name}']
+        else: names = [name, f'Tetsujin@{name}', f'Unknown@{name}'] + (['Unknown'] if key == 'jun' else [])
+        data = pack(key)[0]
+        packs.update({f'{n}-TTT1-combos.bin': data for n in names})
+    for name, data in sorted(packs.items()):
+        f = roster / name
+        if f.is_file() and f.read_bytes() != data: f.write_bytes(data); changed.append(name)
+    return changed
 
 
 def donors(guest, quiet=False):

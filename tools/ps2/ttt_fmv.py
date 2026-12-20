@@ -37,9 +37,9 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 # Unknown's ending on the USA disc (absolute sectors; TEKKEN.BIN starts at
 # 24), the sha256 of their 2 048-byte data, and the weave. Measured on
-# version 1.00; version 2.00 (Greatest Hits) is not checked (2026-12-04): if
-# its sectors differ, found() is False and the setup says the ending keeps the
-# game's movie.
+# version 1.00; version 2.00 (Greatest Hits) holds the same sectors (checked
+# 2026-12-06). On another disc found() is False and the setup says the ending
+# keeps the game's movie.
 FMV = (80684, 104556, '53136adcfe763315ef86e9c07179e019f7c5aa479b93ddb35630a373eaa0cd34')
 WEAVE_SOUND, WEAVE_PACKS, PACK = 7, 16, 8
 SOUND_BLOCKS = 158               # 7-sector blocks of sound, the rest leftovers

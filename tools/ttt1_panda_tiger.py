@@ -10,7 +10,7 @@ both. Its loading portraits are raw 8-bit TIMs in the banked ROM (39 456
 bytes each, 76 x 256 halfwords, from 0xDDECC8); Panda is the 31st, Tiger the
 36th. Each becomes an interface pack like a guest's (tools/ttt1/ui.py:
 portrait, selector and loading tiles cut from the portrait), which the
-runtime shows once the costume is confirmed (src/tekken3_ttt1_roster.c,
+runtime shows once the costume is confirmed (src/tekken3_ttt1_roster_shared.h,
 `alt_face`).
 
 Output: Panda-T3-ui.jui and Tiger-T3-ui.jui (with source PNGs), and their HD grid
@@ -30,7 +30,7 @@ PORTRAITS, PORTRAIT_SIZE, PORTRAIT_COUNT = 0xDDECC8, 39456, 38
 FACES = {'Panda': (30, (14, 18, 138, 178)),
          'Tiger': (35, (10, 64, 134, 224))}
 # Their tiles share a 128-wide strip of palettes with their grey copies
-# (src/tekken3_ttt1_roster.c, ALT_PALETTE_Y): 127 colours and transparent.
+# (src/tekken3_ttt1_tiles.c, ALT_PALETTE_Y): 127 colours and transparent.
 TILE_COLORS = 128
 
 

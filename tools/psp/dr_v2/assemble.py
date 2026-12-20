@@ -10,6 +10,7 @@ Every object is given one state in the coverage (cover): converted by a rule, th
 by a rule, to do (its rule is known and not written yet), or unknown.
 """
 import collections
+import re
 import struct
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(ROOT / 'tools'), str(ROOT / 'tools/ttt1')]
 import conditions as C
 import dr as DR
+import faces as FACES
 import jmv
 import others as OT
 import pack as P
@@ -38,7 +40,12 @@ LEVELS = {0x512: 0x412, 0x41f: 0x31f, 0x707: 0x607, 0x806: 0x706, 0xa00: 0x800}
 KINDS = {1: 1, 2: 2, 3: 3, 5: 4, 6: 5, 7: 6, 12: 7, 13: 8, 14: 9, 15: 10, 20: 11, 21: 12, 23: 1,
          # Kind 25 in DR, 13 in TTT1, is the engine's 12 (a low passes under during the move's frames in the
          # air); Devil Jin's flight is of that kind too.
-         25: 12}
+         25: 12,
+         # Kind 22 in DR is a label nothing reads: the kind is kept at the fighter's +0x185 as a move starts, and
+         # the seven places of DR's code that read it compare it with 14, 15, 18, 19, 23, 24, 25 and 26 only. TTT1
+         # has such a label too, its kind 12, on the same moves (a low drop kick's end on the floor, a seated
+         # stance's moves: 70 frames in both games); the engine keeps it as 14, which no rule of its own reads.
+         22: 14}
 # The flags word, bit by bit. 0x20 is the engine's combo count, 0x40 the victim following its
 # thrower; DR's bit 31 gives the engine's two root flags (the second one is set on 8 shared moves in 10).
 FLAGS = {0x1: 0x100, 0x2: 0x200, 0x4: 0x1000, 0x20: 0x40000, 0x40: 0x80000, 0x20000000: 0x40000000,
@@ -51,6 +58,12 @@ FLAGS = {0x1: 0x100, 0x2: 0x200, 0x4: 0x1000, 0x20: 0x40000, 0x40: 0x80000, 0x20
 # A DR reaction carries its flight in the clip; without the flag the camera stayed on the place and the
 # victim left the screen (b+4). TTT1 has it on 857 records of 989; every record made from DR has both.
 KEEPS_TRAVEL = 0x30000000
+# The flag of a victim that follows its thrower: a held fighter taken into a record with it is anchored again
+# at the change (transitions 33 and 34), the only place the engine reads it.
+FOLLOWS_THROWER = 0x80000
+# The pairing transition (the thrower's side of a throw), and the transitions that start a record from its
+# first frame.
+THROW_PAIR, RESTARTS = 33, (0, 6, 33, 34)
 # Hit points whose joint the converter has no row for, and the engine's bone the shared moves give them.
 POINT_BONES = {1: 1, 3: 2}
 # Provenance of a record made from a DR move: an address no TTT1 record has, inside the range the
@@ -74,7 +87,13 @@ SIDE_CELLS = set(range(5, 11))        # the cells of a hit from a side or from b
 NEAR, IN_AIR = 34, 289                # hit-list conditions: within a distance, the victim in the air
 # Hit points off DR's skeleton that stand in for a bone of it: 112 is the right foot's (bone 16), 111 the
 # left foot's (bone 20: Paul's f,f+3 and u/f+3, left kicks, alone on it; without it they had no limb).
-POINTS = {112: 16, 111: 20}
+# Game bones 23..26 have no joint in the model file (dr_pose.OS_JOINT): each is a point of a foot, on a bone
+# of DR's own hierarchy (parent pointer at bone + 0x80, read in PPSSPP: the same on two fighters): 23 on the
+# right foot (16), 24 on its toe (17), 25 on the left foot (20), 26 on its toe (21). They stand in for that
+# foot (the converter has no toe). Without them a dropkick's limbs foot -> shoulder lost the foot and hit
+# with the shoulder alone, far behind. Bone 22 (on the head, 263 to 274 in front of it: off the body, where
+# beams start) is left without a bone, as are the moves that name it.
+POINTS = {112: 16, 111: 20, 23: 16, 24: 16, 25: 20, 26: 20}
 # The timed properties of a move, by class: (state, rule). 'to do': the rule is known
 # and not written yet; 'tolerated': not read in DR's code, few uses, counted.
 DAMAGE_DEALT = 0x803B
@@ -89,6 +108,12 @@ BONE_EFFECTS = {0x801E: 8, 0x8019: 6, 0x801C: 7, 0x8020: 10}
 # 0x801B is 0x8019 with its bone in the value's high byte (Devil Jin's win B, 13 sparks on his hand; the
 # first chain read it so, dr_pack.py ceremony_sounds).
 BONE_HIGH = {0x801B: 0x8019}
+# DR's sparks on a bone (0x8019) outlast the 20 frames between two of them: Devil Jin's win pose D lights them every
+# 20 frames and DR shows them without a gap, two at once (pink in 279 of its 293 frames, four to six bolts on screen,
+# filmed 2026-12-19). The engine's strong-hit effect they become (property 6) plays DR's 18 images once, so a win or
+# intro pose lights it again 10 frames later.
+STRONG_EFFECT, RELIGHT = 6, (10,)
+POSE_NAME = re.compile(r'_(Win|Start)_')
 PLAIN_EFFECTS = {0x8009: 4, 0x8001: 1, 0x8002: 2, 0x8003: 3}
 PROPERTY_CLASSES = {}
 for _ids, _class in (
@@ -108,8 +133,13 @@ for _ids, _class in (
         ((0x8071, 0x8068, 0x8069, 0x807D), ('to do', '3.2 rotation')),
         ((0x809C, 0x807B), ('dropped', 'A2')),
         ((0x80EB,), ('dropped', 'A13')),
+        # Three flags of the fighter with no twin (read in DR's code): 0x807A is read by the floor routine of the
+        # feet alone (no height correction while it is set: a throw's victim), 0x80ED by the combo display (as
+        # 0x80EB), 0x807E by the contact between the two bodies alone (a contact is noted on the other fighter even
+        # without damage). The floor, the counter and the contacts are the engine's.
+        ((0x807A, 0x807E, 0x80ED), ('dropped', 'R181')),
         ((0x806F,), ('converted', 'R22')),
-        ((0x806C, 0x8076), ('to do', '3.2 throws')),
+        ((0x806C, 0x8076), ('to do', 'R192')),                                     # written in _properties
         ((0x8082,), ('to do', '3.2 counted turned')),
         ((0x8088, 0x808D), ('dropped', 'R33')),
         ((0x8041, 0x8065, 0x80B4, 0x80E3, 0x80E7, 0x80EA, 0x8162, 0x8168), ('dropped', 'A11')),
@@ -130,6 +160,9 @@ NOT_CAUGHT, NOT_CAUGHT_FLAG = 0x806F, 0x800
 # turn: Paul's st4_yE, the victim of Push Away, where TTT1 writes the same change with its transition 134). At
 # the move's first frame the engine's bit 7 of the transition into it does it; later in the move: to do.
 TURN_BY = 0x807D
+# A held pair (R192): 0x8076 the two bodies push each other again, 0x806C the two are no longer moved together
+# at the stage's limits.
+PAIR_PUSHES, PAIR_MOVES = 0x8076, 0x806C
 # A parry that is not a grab (DR's block poses, a move that goes on as another when touched early) ends
 # the attack it caught. The engine lets a caught attack hit again on its next active frame unless the
 # record entered says otherwise: bit 0x40 of its spare byte (ACTIVE's top byte, beside the strong-hit effect's bits: spark()).
@@ -150,15 +183,31 @@ COMES_IN, ROUND_STATE, MATCH_RESULT = 247, 242, 244
 ENTRANCES, NEXT_ROUNDS, WINS = (0, 2), 1, (0xd67, 0xd68, 0xd69, 0xd6a)
 # An entrance's last frames blend into the stance's first pose (the first chain's INTRO_SETTLE).
 SETTLE = 48
+# An entrance DR ends farther than this from the fighter's place (root distance of its last frame) is moved whole
+# onto the place first (R200): DR cuts to the other fighter before it ends, the engine keeps the camera on him.
+ENTRANCE_OFF_PLACE = 300
 NO_INPUT, HIT_LANDED, GOES_ON = 0x10, 1, 2      # an entry with no command; the engine's condition; the transition that keeps the frame
 GUARD_FROM = 0x8066                   # property: the reaction may guard from this frame
 # DR lights a move's beam with property 0x80AD and puts it out with 0x80AE. The engine draws and sweeps
 # a beam on a record whose first limb is the laser's (0x3F), the second byte its type: the trajectory measured
 # for that move (the character's DR_PACK LASERS, its beams in engine.json).
 BEAM_ON, BEAM_OFF, LASER_LIMB = 0x80AD, 0x80AE, 0x3F
-# Bit 25 of a DR command with no button and no direction: the buttons held to come into the move are
-# let go. The engine's condition 84: none of the buttons of its value is held.
-RELEASED, BUTTONS_UP = 0x0200, 84
+# The engine's condition 84: none of the buttons of its value is held.
+BUTTONS_UP = 84
+# Bits 24-27 of a DR command, read in DR's command test: the buttons 1 to 4 that are not held (a state, not the
+# moment they are let go: the fighter's input word has, beside the buttons just pressed and the buttons held,
+# the buttons not held), whatever the command's direction and its buttons pressed ask. The mask is the value of
+# the engine's condition 84. A command of one of these bits alone, with no button and no direction (a move held
+# on a button that goes on when the button is let go), is the same test and an entry with no command (R123).
+NOT_HELD = 0x0f00
+# The high half of a DR command at 0x4000 to 0x4003 is no button mask but four tests of their own (the same
+# code): no button just pressed, no button held, a button just pressed, a button held. 0x4001 is the only one
+# the 34 files use (two entries): the engine's condition 84 on the four buttons. The three others have no entry.
+NO_BUTTON_HELD, ALL_BUTTONS = 0x4001, 0xf
+# DR's turning mode 0x21, which the engine has not: the two entries of the 34 files that take it go on into the
+# moves of the charge (property CHARGE).
+CHARGE_MODE = 0x21
+SPEEDS = (DR.SPEED_SET, DR.SPEED_ADD, DR.SPEED_FLOOR)
 
 
 class Cover:
@@ -176,6 +225,23 @@ class Cover:
         if what == 'entry' and state != 'converted' and self.target is not None: self.missed[self.target].add((state, rule))
         if state in ('unknown', 'to do') or (state == 'dropped' and what == 'move'):
             self.items[(what, state, rule)].append((where, why))
+
+
+def rebase(poses, origin):
+    """The poses with their root counted from the root of pose `origin` (heading and distance over the floor:
+    channels 0 and 2); the height and the joints are kept."""
+    import math
+    turn = 65536 / (2 * math.pi)
+    place = lambda p: (p[2] * math.sin(p[0] / turn), p[2] * math.cos(p[0] / turn))
+    x0, z0 = place(origin)
+    out, heading = [], origin[0]
+    for p in poses:
+        x, z = place(p)
+        x, z = x - x0, z - z0
+        distance = round(math.hypot(x, z))
+        if distance: heading = round(math.atan2(x, z) * turn) & 0xffff
+        out.append([heading, p[1], min(distance, 0xffff), *p[3:]])
+    return out
 
 
 def settle(poses, to, frames):
@@ -203,13 +269,16 @@ class Assembly:
         self.me = profile.get('DR_CHARACTER')
         self.first_script = profile.get('MOVE_SCRIPTS')
         self.lasers = profile.get('LASERS', {})                 # DR move -> its beam's type
+        self.faces = FACES.table(key)                           # DR move -> its face expressions (faces.tsv)
         self.heading_turns = set(profile.get('HEADING_TURNS', ()))   # moves entered a half turn round (entry())
-        self._into = {}                                         # DR move -> the buttons that bring the fighter in
+        self._test_groups = {}                                  # DR move -> its entries' lists of tests (R186)
         self.m = m = DR.Moveset(self.who['NAME'])
         self.radical = S.referent_radical(m, self.who['RADICAL'], catalogue)
         self.ref = T.Referent(self.radical, catalogue)
         self.clips = DR.Clips(key, self.who['NAME'])
         self.clips.warm(range(len(m.moves)))     # converting the clips is most of a build: on several processes
+        # DR's playback speed baked into the clips and the frames, for a character whose profile says so.
+        if profile.get('PLAYBACK_SPEED'): m.bake_playback(self.clips)
         self.plan = S.plan_for(self.ref, m, self.clips)
         self.cover = Cover()
         self.pk = P.Pack(self.ref)
@@ -256,6 +325,7 @@ class Assembly:
             if end[0] == jmv.END and end[5]: end[5] = end[7] = len(rec.poses)
         if self.first_script is None: self.cover.add('sounds', 'to do', '3.2 sounds', key, 'no script ids for this character')
         else: self.pk.event_scripts, _ = SND.apply(self, self.first_script)
+        self._ends()
         self._chain_long()
         self._throw_exits()
         self._charges()
@@ -324,29 +394,117 @@ class Assembly:
             rec.words[jmv.RECOVERY] = (rec.words[jmv.RECOVERY] & 0xffff) | (-turn & 0xffff) << 16
             self.cover.add('move', 'converted', 'R108', rec.note, f'exit angle {-turn & 0xffff:#x}')
 
+    def _ends(self):
+        """R195. A record made from DR names as its end the record its end entry starts. The engine blends a
+        record's last frames into the first pose of the record named as its end (the low half of RECOVERY),
+        whatever its end entry then starts: named the stance, a throw's victim whose end goes to one of DR's own
+        lying states rose to the stance's height over its last frames and dropped again, and a fighter
+        punching from the mount stood up during each punch. DR writes the same move in a move's `rest` field
+        and in its end entry, and every record of the base names its end entry's record, whatever the entry's
+        transition; a base record was named already when `rest` was one of the character's aliases."""
+        for rec in self.rec_of.values():
+            if rec.end != STANCE or not rec.cancels: continue
+            end = rec.cancels[-1]
+            if end[0] != jmv.END or not isinstance(end[3], P.Rec): continue
+            rec.end = end[3]
+            self.cover.add('move', 'converted', 'R195', rec.note, f'ends on {end[3].note}')
+
     def _chain_long(self):
         """A DR move of more than 255 frames (the engine's frame count is a byte) is cut into records
-        chained by their end, the first carrying the move's list, hits and sounds, each next one only the
-        end entry (restarted at its frame 0: transition 6). Timed properties past the cut go with their
-        frames."""
+        chained by their end (R28), the first carrying the move's hits and sounds. R190: every entry, timed
+        property, timer and change of attributes goes on the record that holds its frames, counted from that
+        record's start (a window across a cut is shared); the end goes on the last record. The timed sounds
+        past the first record are already in scripts of their own (sounds.py, R198). Then every window
+        is clamped to the engine's byte."""
+        parts = {}
         for rec in list(self.pk.recs):
-            more, last, cut = getattr(rec, 'more', None), rec, 255
+            more = getattr(rec, 'more', None)
             rec.more = None
+            if not more: continue
+            whole, chain = rec.poses + more, [rec]
             while more:
                 w = list(rec.words)
                 w[jmv.ACTIVE] = 0
                 w[jmv.FRAMES] &= 0xff
-                nxt = P.Rec(w, more[:255], [list(last.cancels[-1])], [], [], rec.provenance, rec.clip_id, rec.layer,
-                            rec.source, 'R28', f'{rec.note}, from frame {cut}')
+                nxt = P.Rec(w, more[:255], [], getattr(rec, 'later_sounds', {}).get(len(chain), []), [],
+                            rec.provenance, rec.clip_id, rec.layer,
+                            rec.source, 'R28', f'{rec.note}, from frame {255 * len(chain)}')
                 nxt.row, nxt.near, nxt.threshold = 0, 0, 0
-                nxt.end = last.end
-                nxt.properties = [(f - 255, v) for f, v in last.properties if f > 255]
-                last.properties = [(f, v) for f, v in last.properties if f <= 255]
-                last.cancels[-1][3:5] = [nxt, 6]
-                last.end = nxt
                 self.pk.recs.append(nxt)
-                self.cover.add('move', 'converted', 'R28', rec.note, f'from frame {cut}')
-                last, more, cut = nxt, more[255:], cut + 255
+                self.cover.add('move', 'converted', 'R28', rec.note, f'from frame {255 * len(chain)}')
+                chain.append(nxt)
+                more = more[255:]
+            parts[rec] = (chain, whole)
+        for rec, (chain, _) in parts.items():
+            entries, end, properties, after = rec.cancels[:-1], rec.cancels[-1], rec.properties, rec.end
+            moved = 0
+            for k, part in enumerate(chain):
+                part.cancels = [x for e in entries if (x := self._part(e, k, chain))]
+                if k: moved += len(part.cancels)
+                # (a property that falls on the first frame of a next record: at its frame 2, R193)
+                part.properties = [(max(f - 255 * k, 2) if k else f, v) for f, v in properties
+                                   if 255 * k < f <= 255 * (k + 1) or (k == 0 and f <= 0)]
+                # The end: on the last record, its window counted from that record's start (DR closes an end's
+                # window at 255 whatever the move's length: up to the last frame).
+                frame = lambda f: min(max(f - 255 * k, 1), 255) if f else 0
+                last = [*end[:5], frame(end[5]), 255 if end[6] >= 255 else frame(end[6]), frame(end[7])]
+                part.cancels.append(last if part is chain[-1] else [*end[:3], chain[k + 1], 6, *end[5:]])
+                part.end = chain[k + 1] if part is not chain[-1] else after
+            if moved: self.cover.add('entry', 'converted', 'R190', rec.note, f'{moved} entries past frame 255')
+        for table in (self.pk.attribute_changes, self.pk.timers):
+            for n, (rec, at, *rest) in enumerate(table):
+                if rec in parts and at > 255:
+                    k = min((at - 1) // 255, len(parts[rec][0]) - 1)
+                    table[n] = (parts[rec][0][k], at - 255 * k, *rest)
+        # A pair that pushes from a frame on goes on doing so in the records that follow the cut.
+        for rec, at in list(self.pk.pair_pushes):
+            if rec not in parts: continue
+            chain = parts[rec][0]
+            k = min((at - 1) // 255, len(chain) - 1)
+            self.pk.pair_pushes.remove((rec, at))
+            self.pk.pair_pushes += [(chain[k], at - 255 * k)] + [(part, 1) for part in chain[k + 1:]]
+        # The two sides of a throw cut at the same frame: the thrower's next record is taken by the pairing
+        # transition (33) and its row names the victim's next record, so the pair stays held (the engine
+        # resets the hold on any other change). Neither side moves its anchor there (the flag that would
+        # re-anchor a held side is cleared), so their poses go on from the clip's origin as before the cut.
+        # Only a move the pack enters by the pairing transition: one the engine starts by itself (a win pose
+        # whose row names the loser's move) holds nobody, and the transition would pair the two there.
+        paired = set()
+        pairs = {id(e[3]) for rec in self.pk.recs for e in rec.cancels if e[4] & 0x3f == THROW_PAIR}
+        for rec, (chain, _) in parts.items():
+            row = rec.row if isinstance(rec.row, P.Row) else None
+            victim = row.victims[0] if row else None
+            if victim not in parts or id(rec) not in pairs: continue
+            other = parts[victim][0]
+            for k in range(1, min(len(chain), len(other))):
+                chain[k - 1].cancels[-1][4] = THROW_PAIR
+                chain[k].row = P.Row([other[k], *row.victims[1:]], row.fields)
+                for side in (chain[k], other[k]):
+                    side.words[jmv.FLAGS] &= ~FOLLOWS_THROWER
+                    paired.add(side)
+            self.cover.add('move', 'converted', 'R190', rec.note, f'held through the cut with {victim.note}')
+        # A record taken by the end of the one before (transition 6) is anchored where that one's root is
+        # (the records made from DR keep the travel): its root is counted from there, not from the clip's origin.
+        for rec, (chain, whole) in parts.items():
+            for k, part in enumerate(chain[1:], 1):
+                if part in paired: continue
+                part.poses = rebase(part.poses, whole[255 * k - 1])
+        for rec in self.pk.recs:
+            for e in rec.cancels:
+                if max(e[5:8]) > 255: e[5:8] = [min(x, 255) for x in e[5:8]]
+
+    @staticmethod
+    def _part(e, k, chain):
+        """The part of entry e (window in the frames of the whole move) on record k of its chain, or None."""
+        low, high, count = e[5:8]
+        first, last = 255 * k + 1, 255 * (k + 1)
+        if k and (high < first or low > last or not high): return None
+        if not k and low > last: return None
+        # An entry into the move itself that goes on from the frame it is at stays on this record; one that
+        # starts the move again goes to its first record.
+        target = chain[k] if e[3] is chain[0] and e[4] & 0x3f not in RESTARTS else e[3]
+        frame = lambda f: min(max(f - 255 * k, 1), 255) if f else 0
+        return [*e[:3], target, e[4], frame(max(low, first)) if low else 0, frame(min(high, last)), frame(count)]
 
     def half_turn_at_start(self, d):
         """True when DR move d turns its fighter a half turn on its first frame."""
@@ -416,17 +574,18 @@ class Assembly:
                 self._sequences[words] = command
         return self._sequences[words]
 
-    def command(self, c, name, source=None):
+    def command(self, c, name):
         """(the pack's command, None) or (None, why not)."""
         m = self.m
         low, high = c.command & 0xffff, c.command >> 16
         self.held = 0                    # the buttons the command wants held (the entry's condition takes them)
         self.released = 0                # the buttons the command wants let go (the same)
         if c.command == DR.END: return jmv.END, None
-        if high == RELEASED and not low:
-            self.released = self.buttons_into(source) if source is not None else 0
-            if not self.released: return None, 'buttons released, and no button brings the fighter in'
-            return NO_INPUT, None
+        if high == NO_BUTTON_HELD or high & NOT_HELD:
+            # Buttons not held: the test goes to the entry's condition, the rest of the command is read as usual.
+            self.released = ALL_BUTTONS if high == NO_BUTTON_HELD else (high & NOT_HELD) >> 8
+            high = 0 if high == NO_BUTTON_HELD else high & ~NOT_HELD
+            if low >= 0x8000: return None, f'command flags (0x{c.command:X})'
         if not high and low in (DR.DASH_FORWARD, DR.DASH_BACK): return 0xc000 + (low & 3), None
         if not high and low in (DR.SIDE_STEP_1, DR.SIDE_STEP_2): return None, 'A4'
         at, count = m.t['inputSequence']
@@ -448,6 +607,9 @@ class Assembly:
                     return None, f'sequence step with flags (0x{word:X})'
                 steps.append((buttons, KEYPAD.get(d, 5)))
             if not window: return None, 'sequence with no window'
+            # R189: the engine reads a sequence in its input history (INPUT_HISTORY frames); a longer DR window is
+            # cut to it.
+            if window > jmv.INPUT_HISTORY: self.cover.add('sequence window', 'converted', 'R189', name, f'{window} frames')
             command = self.sequence(steps, min(window, jmv.INPUT_HISTORY))
             if command: self.held = held
             return (command, None) if command else (None, 'sequence out of the input history')
@@ -458,28 +620,10 @@ class Assembly:
             return (low & 0x3fe) << 4 | 0x10, None
         if high & HELD or high & 0xff00 & ~(PRESSED | ANY): return None, f'command flags (0x{c.command:X})'
         if low & ~(0x3fe | EXACT): return None, f'direction bits 0x{low:X}'
+        if self.released and high & 15 & self.released: return None, f'command flags (0x{c.command:X})'
         buttons, directions = high & 15, (low & 0x3fe) << 4
         if not buttons: return directions | 0x10, None
         return buttons | directions | (0x10 if high & ANY else 0), None
-
-    def buttons_into(self, i, depth=4):
-        """The buttons pressed to come into DR move i, through the entries with no command that lead
-        to it (a gesture that goes on into the charge): the union of the buttons the ways in press (a way that
-        presses 1 out of a move entered on 2 holds both). 0 when no way in presses a button."""
-        if i in self._into: return self._into[i]
-        m, found, seen, todo = self.m, 0, {i}, [(i, 0)]
-        while todo:
-            d, n = todo.pop()
-            for s in range(len(m.moves)):
-                for c in m.cancels(s):
-                    if m.resolve(c.move) != d or s == d: continue
-                    if C.translate(c.conditions, self.me).state == 'dropped': continue
-                    low, high = c.command & 0xffff, c.command >> 16
-                    if c.command in (0, DR.END):
-                        if s not in seen and n < depth: seen.add(s); todo.append((s, n + 1))
-                    elif low < 0x8000 and high & 15: found |= high & 15
-        self._into[i] = found
-        return self._into[i]
 
     # ------------------------------------------------------------ destinations
 
@@ -689,9 +833,16 @@ class Assembly:
             cover.add('entry', 'to do', 'R23', where, f'-> {name}: variable test {v.variable}'); return None
         if d >= len(m.moves):
             cover.add('entry', 'unknown', '', where, f'destination {d}'); return None
-        command, why = self.command(c, name, source)
+        command, why = self.command(c, name)
         condition, parameter = v.condition, v.parameter
         if v.variable: condition, parameter = TIMER_AT_LEAST, v.variable[1]
+        groups = None
+        if v.tests and not v.variable:
+            # R186: a set of tests no condition of the engine covers is a list of the pack. Entries of one DR
+            # list that are the same entry but for one test are one entry, that test a group of the list.
+            groups = self.test_groups(source).get(id(c))
+            if groups is None:
+                cover.add('entry', 'converted', 'R186 in a group', where, f'-> {name}'); return None
         if self.held:
             # Buttons held: the entry beside it that takes the same buttons pressed, to the same move in the same
             # frames, stands for it. Without one the engine's test of buttons held (88) takes the entry's
@@ -734,9 +885,12 @@ class Assembly:
             cover.add('entry', 'dropped', 'R30', where, f'-> {name}: only sets turning mode 0x{c.word & 0x3f:X}'); return None
         if kind is None and c.word & 0x3f == SIDE_WALK:
             cover.add('entry', 'dropped', 'A12', where, f'-> {name}'); return None
+        if kind is None and c.word & 0x3f == CHARGE_MODE and any(pid == CHARGE for _, pid, _ in m.properties(d)):
+            # The charge is the base's: its TTT1 record, dressed by DR's animation when it is the same motion.
+            cover.add('entry', 'dropped', 'R184', where, f'-> {name}: the charge is the one of the base'); return None
         if kind is None:
             cover.add('entry', 'unknown', 'R30', where, f'-> {name}: transition word 0x{c.word:X} ({how})'); return None
-        low, high, count = c.start, min(c.end, 255), c.frame
+        low, high, count = c.start, c.end, c.frame
         if v.counter:                                                               # the move's frame counter
             test, n = v.counter
             if test == 92: high = min(high, max(n - 1, 1))
@@ -761,9 +915,67 @@ class Assembly:
         # passes over the opponent and keeps its heading: DR keeps the flight's turning mode, the engine has not it)
         # is entered a half turn round, the character's own list (DR_PACK HEADING_TURNS, read in DR's Command List).
         # One half turn when both say so.
-        if (d != m.stance and d not in self.base_of and self.half_turn_at_start(d)) or m.names[d] in self.heading_turns:
+        # R191: DR's half turn at the first frame is a turn of the fighter only where the hips are half round
+        # between the pose left and the pose taken; elsewhere it is the heading DR's walls read (R188).
+        turn = d != m.stance and d not in self.base_of and self.half_turn_at_start(d)
+        if turn:
+            hips = self.hips_turn(source, c, d)
+            turn = hips is not None and abs(abs(hips) - 180) <= 45
+            cover.add('entry turn', 'converted' if turn else 'dropped', 'R191', where,
+                      f'-> {name}: hips ' + ('not measured' if hips is None else f'{hips:+.1f} degrees'))
+        if turn or m.names[d] in self.heading_turns:
             kind ^= 0x80
-        return [command, condition << 8, parameter, self.target(d), kind, min(low, 255), high, min(count, 255)]
+        if groups is not None:
+            if groups not in self.pk.condition_lists: self.pk.condition_lists.append(groups)
+            parameter = self.pk.condition_lists.index(groups)
+        # The window as DR gives it: _chain_long puts it on the record that holds its frames, then clamps.
+        return [command, condition << 8, parameter, self.target(d), kind, low, high, count]
+
+    def test_groups(self, source):
+        """For the entries of DR move `source` that take the engine's list of tests (R186): id(entry) -> the
+        groups of its list, a tuple of sorted tuples of (condition, parameter). Entries that are one entry but
+        for one test (same command, destination, transition, window, options and properties, and nothing
+        between them but entries to that destination by that command and transition) share a list where that
+        test is a group of their tests: the first of them is in the result, the others are not."""
+        if source not in self._test_groups:
+            m, out = self.m, {}
+            entries = m.cancels(source)
+            tests = [C.translate(x.conditions, self.me) for x in entries]
+            tests = [v.tests if v.state == 'kept' and not v.variable else () for v in tests]
+            way = lambda x: (x.command, m.resolve(x.move), x.word)
+            shape = lambda x: way(x) + (x.start, x.end, x.frame, x.options, tuple(x.properties))
+            taken = set()
+            for i, c in enumerate(entries):
+                if not tests[i] or i in taken: continue
+                best = []
+                for t in tests[i]:
+                    rest = sorted(x for x in tests[i] if x != t)
+                    twins = []
+                    for k in range(i + 1, len(entries)):
+                        if way(entries[k]) != way(c): break
+                        if k in taken or shape(entries[k]) != shape(c) or len(tests[k]) != len(tests[i]): continue
+                        other = [x for x in tests[k] if x not in rest]
+                        if len(other) == 1 and sorted(rest + other) == sorted(tests[k]): twins.append((k, other[0]))
+                    if twins and len(twins) + 1 > len(best): best = [(i, t)] + twins
+                taken.update(k for k, _ in best)
+                alternatives = tuple(sorted({t for _, t in best}))
+                out[id(c)] = tuple(sorted([(x,) for x in tests[i] if not best or x != best[0][1]]
+                                          + ([alternatives] if best else [])))
+            self._test_groups[source] = out
+        return self._test_groups[source]
+
+    def hips_turn(self, source, c, d):
+        """The turn of the hips, in degrees, from the pose DR move `source` plays as entry c leaves it (its last
+        pose for the end entry, the frame of the change otherwise) to the first pose of move d."""
+        import math
+        X = self.clips.X
+        try: a, b = self.clips.poses(source), self.clips.poses(d)
+        except Exception: return None
+        if not a or not b: return None
+        at = len(a) if c.command == DR.END else min(max(c.frame or c.start, 1), len(a))
+        A, B = X.ttt1_world(a[at - 1])[0], X.ttt1_world(b[0])[0]
+        R = B @ A.T
+        return math.degrees(math.atan2(R[0, 2] - R[2, 0], R[0, 0] + R[2, 2]))
 
     def guards(self, i, rec):
         """A reaction that may guard from frame n takes the engine's entry for it, on frame n - 1."""
@@ -794,6 +1006,9 @@ class Assembly:
             end = [jmv.END, 0, 0, STANCE, 6, 0, 0, 0]
         rec.cancels = self.guards(i, rec) + entries + [end]
         self._properties(i, rec)
+        if self.m.names[i] in self.faces:
+            rec.properties += FACES.properties(self.faces[self.m.names[i]], self.m.moves[i].frames)
+            self.cover.add('property', 'converted', 'face expressions', self.m.names[i])
 
     def _properties(self, i, rec):
         """The move's timed properties, each by its class (PROPERTY_CLASSES)."""
@@ -813,6 +1028,23 @@ class Assembly:
                 self.pk.timers.append((rec, at, value & 0x7fff, int(pid == TIMER_SET_OTHER)))
                 self.cover.add('property', 'converted', 'R23 timer')
                 continue
+            if pid == PAIR_PUSHES:
+                # R192. DR marks, each frame, the two fighters of a held pair, and bodies so marked do not push
+                # each other; this property, "every frame from n on", drops the mark of both while the throw
+                # goes on. The engine has the same mark: the pack's PUSH rows drop it from that frame on.
+                form, at = frame & 0xe000, max(frame & 0x1fff, 1)
+                if form != 0x4000 or value != 1: self.cover.add('property', 'to do', 'R192', name, f'0x{pid:X} at 0x{frame:X} = {value}')
+                elif at > self.m.moves[i].frames: self.cover.add('property', 'dropped', 'R192', name, f'from frame {at}, past the end of the move')
+                else:
+                    self.pk.pair_pushes.append((rec, at))
+                    self.cover.add('property', 'converted', 'R192')
+                continue
+            if pid == PAIR_MOVES:
+                # R192. DR's flag "the two of a pair are moved together at the stage's limits", put out at a
+                # frame. The engine moves a pair together only where its play area ends, which an ordinary
+                # fight never reaches (its stages have no wall): nothing to put out.
+                self.cover.add('property', 'dropped', 'R192', '', f'0x{pid:X}')
+                continue
             if pid in (BEAM_ON, BEAM_OFF):
                 # The beam is the engine's, over the record's active frames (or the frames its type
                 # gives), so only the lighting says something: the record's limbs become the laser's.
@@ -824,7 +1056,12 @@ class Assembly:
                 continue
             if pid in (DAMAGE_DEALT, DAMAGE_TAKEN):
                 # Scripted damage to the opponent: the engine's property 11 at the same frame; to oneself: 12.
-                rec.properties.append((frame if 0 < frame < 0x8000 else 1, (11 if pid == DAMAGE_DEALT else 12) << 8 | value & 0xff))
+                # R193: the engine plays a timed property on the frame that passes it, never on a record's
+                # first frame (its frame before is the last one of the record left): a damage of frame 1 is
+                # written at frame 2.
+                at = frame if 0 < frame < 0x8000 else 1
+                if at < 2: self.cover.add('property', 'converted', 'R193', name, 'damage of frame 1 at frame 2')
+                rec.properties.append((max(at, 2), (11 if pid == DAMAGE_DEALT else 12) << 8 | value & 0xff))
                 self.cover.add('property', 'converted', '3.2 damage')
                 continue
             if pid in BONE_HIGH and 0 < frame < 0x8000: pid, value = BONE_HIGH[pid], value >> 8
@@ -837,15 +1074,26 @@ class Assembly:
                 if pid in PLAIN_EFFECTS: rec.properties.append((frame, PLAIN_EFFECTS[pid] << 8))
                 else:
                     bone = POINT_BONES[value] if value in POINT_BONES else self.clips.bone(POINTS.get(value, value))
-                    rec.properties.append((frame, BONE_EFFECTS[pid] << 8 | bone & 0xff))
+                    prop = BONE_EFFECTS[pid] << 8 | bone & 0xff
+                    rec.properties.append((frame, prop))
+                    if BONE_EFFECTS[pid] == STRONG_EFFECT and POSE_NAME.search(name):
+                        rec.properties += [(frame + k, prop) for k in RELIGHT if frame + k < self.m.moves[i].frames]
                 self.cover.add('property', 'converted', '3.2 effects')
                 continue
             if pid == TURN_BY:
-                # A turn: at the first frame by the transition into the move; a turn by 0 is no turn; a turn later in
-                # the move is not written.
+                # A turn: at the first frame by the transition into the move; a turn by 0 is no turn; a half turn
+                # later in the move is not written. Any other angle is no turn of the fighter: DR keeps there the
+                # heading its response to a wall reads (the way a thrown body flies), and the engine has no wall.
                 if not value & 0xffff: self.cover.add('property', 'dropped', 'R106', name, 'a turn by 0')
                 elif value & 0xffff == 0x8000 and (frame & 0x3fff) <= 1: self.cover.add('property', 'converted', 'R106')
-                else: self.cover.add('property', 'to do', 'R106', name, f'a turn by 0x{value & 0xffff:X} at frame {frame & 0x3fff}')
+                elif value & 0xffff == 0x8000:
+                    self.cover.add('property', 'to do', 'R106', name, f'a turn by 0x{value & 0xffff:X} at frame {frame & 0x3fff}')
+                else: self.cover.add('property', 'dropped', 'R188', name, f'the heading the walls read, 0x{value & 0xffff:X}')
+                continue
+            if pid in SPEEDS and (i in self.m.baked or i in self.m.unbaked):
+                # The playback speed: baked into the record's clip and frames (dr.py bake_playback), or waiting.
+                if i in self.m.baked: self.cover.add('property', 'converted', 'R25')
+                else: self.cover.add('property', 'to do', 'R25', name, f'0x{pid:X}: {self.m.unbaked[i]}')
                 continue
             state, rule = PROPERTY_CLASSES.get(pid, ('unknown', ''))
             self.cover.add('property', state, rule, name if state in ('unknown', 'to do') else '', f'0x{pid:X}')
@@ -980,7 +1228,7 @@ class Assembly:
                     v = C.translate(c.conditions, self.me)
                     t = m.resolve(c.move)
                     if v.state != 'kept' or t >= len(m.moves) or TR.kind(c.word)[0] is None: continue
-                    command, _ = self.command(c, m.names[t], d)
+                    command, _ = self.command(c, m.names[t])
                     if command is None or self.held or self.released: continue
                     theirs.setdefault((command, v.condition, min(c.start, 255), min(c.end, 255)), t)
                     theirs.setdefault((command, v.condition), t)
@@ -1032,6 +1280,12 @@ class Assembly:
             # to the other fighter before an entrance ends (its end entry at 150 of Devil Jin's 176 frames); the
             # engine's 16-frame tail blend alone snapped the fighter into his guard as the fight began (a joint
             # turned 153 degrees). The first chain did the same (dr_pack.py INTRO_SETTLE).
+            # R200: an entrance ending over a thousand units off its place is moved whole so its last frame is
+            # on it; SETTLE alone pulled the fighter back in a spiral over its 48 frames (heading and distance
+            # blended channel by channel). The entrances ending on their place or near it are left as they are.
+            if rec.poses[-1][2] > ENTRANCE_OFF_PLACE:
+                self.cover.add('round pose', 'converted', 'R200', rec.note, f'moved {rec.poses[-1][2]} units onto the place')
+                rec.poses = rebase(rec.poses, rec.poses[-1])
             rec.poses = settle(rec.poses, self.stance.poses[0], SETTLE)
             self.entrances.append(rec)
             self.cover.add('round pose', 'converted', 'R112', rec.note, f'its last {SETTLE} frames into the stance')

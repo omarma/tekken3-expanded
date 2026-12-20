@@ -62,6 +62,8 @@ class Pack:
         self.air_cards = []                 # (attack record, reaction record or None, vertical speed, push curve or None)
         self.attribute_changes = []         # (record, frame, attributes)
         self.timers = []                    # (record, frame, value, 1 for the other fighter's timer)
+        self.condition_lists = []           # a list: its groups, each a tuple of (condition, parameter)
+        self.pair_pushes = []               # (record, frame): the bodies of a held pair push each other from that frame on
 
     # ------------------------------------------------------------ from the referent
 
@@ -189,6 +191,21 @@ class Pack:
         if self.timers:
             chunk(b'TIMR', b''.join(struct.pack('<4H', r.number, frame, value, other)
                                     for r, frame, value, other in sorted(self.timers, key=lambda x: (x[0].number, x[1]))))
+        if self.condition_lists:
+            halves = []
+            for groups in self.condition_lists:
+                halves.append(len(groups))
+                for tests in groups: halves += [len(tests)] + [x for test in tests for x in test]
+            if len(self.condition_lists) > 64 or len(halves) > 1024 or any(
+                    not 0 < len(groups) <= 8 or any(not 0 < len(tests) <= 8 for tests in groups)
+                    for groups in self.condition_lists):
+                raise ValueError('the lists of tests pass the runtime limits (64 lists, 8 groups, 8 tests a group)')
+            chunk(b'CNDL', struct.pack(f'<{len(halves)}H', *halves))
+        if self.pair_pushes:
+            rows = {}
+            for r, frame in self.pair_pushes: rows[r.number] = min(frame, rows.get(r.number, frame))
+            if len(rows) > 512: raise ValueError('more records with a pair that pushes than the runtime reads (512)')
+            chunk(b'PUSH', b''.join(struct.pack('<HH', number, frame) for number, frame in sorted(rows.items())))
         struct.pack_into('<8I', tables, 0, T.TABLES_MAGIC, T.TABLES_VERSION, len(tables), len(rx) // T.ROW, len(self.push),
                          len(counters) // 4, 0, 0)
         return combat, bytes(tables)

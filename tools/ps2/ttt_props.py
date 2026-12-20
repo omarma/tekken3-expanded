@@ -11,8 +11,9 @@ hand node 38 of the captures) or, when b & 0x4000, at the fixed matrix the
 task builds at 0x8D7D00 (Ganryu's: rotation x -0.349 rad, then y 0.785 rad,
 then translation (0, 0, 1500), in the captures' world frame).
 
-Stage objects. The program's descriptor of stage s, at 0x520EC0 + 16 s:
-u32 table, u32 count. The table holds (u32 count, u32 address) pairs, the
+Stage objects. The program's descriptor of stage s, at 0x520EC0 + 16 s in
+version 1.00 (2.00 adds 256 bytes before it, as before the TEKKEN.BIN table:
+0x100 further): u32 table, u32 count. The table holds (u32 count, u32 address) pairs, the
 second one the stage's objects, 64 bytes each: the low half of word 0 is the
 object's mesh in the stage's object packet. Ganryu's bouquet: stage 3,
 object 19, mesh 11.
@@ -69,30 +70,44 @@ class PropError(ValueError):
 
 
 class Program:
-    """SLUS_200.01 read at its program addresses (USA 1.00 and 2.00 load the
-    same sections at the same addresses)."""
-    SECTIONS = ((0x340000, 0x1000, 0xD55BC), (0x415600, 0xD6600, 0xE0800), (0x4FB780, 0x1BC780, 0xF9828))
+    """SLUS_200.01 read at its program addresses, by its ELF loadable segments."""
 
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, shift: int = 0):
         self.data = data
+        self.shift = shift          # how much further the version's data lies than 1.00's
+        if data[:4] != b'ELF':
+            raise PropError('the program is not an ELF file')
+        phoff, = struct.unpack_from('<I', data, 0x1C)
+        size, count = struct.unpack_from('<HH', data, 0x2A)
+        self.segments = []
+        for k in range(count):
+            kind, offset, va, _, filesz = struct.unpack_from('<5I', data, phoff + k * size)
+            if kind == 1 and filesz:
+                self.segments.append((va, offset, min(filesz, len(data) - offset)))
 
     def w(self, a: int, n: int = 1):
-        for va, o, size in self.SECTIONS:
-            if va <= a < va + size:
+        for va, o, size in self.segments:
+            if va <= a and a + 4 * n <= va + size:
                 return struct.unpack_from(f'<{n}I', self.data, a - va + o)
         raise PropError(f'{a:#x} is not in the program')
 
 
 def program(disc: T.Disc) -> Program:
-    return Program(disc.file(T.BOOT))
+    """The program, with its version's shift from 1.00 (the TEKKEN.BIN table's)."""
+    tables = {version: at for version, at, _ in T.TABLES}
+    version = T.TekkenBin(disc).version
+    return Program(disc.file(T.BOOT), tables[version] - tables['1.00'])
 
 
 def stage_mesh(elf: Program, stage: int, obj: int) -> tuple[int, int]:
     """(mesh index in the stage's object packet, number of meshes the stage declares)."""
-    table, count = elf.w(STAGE_OBJECTS + 16 * stage, 2)
+    table, count = elf.w(STAGE_OBJECTS + elf.shift + 16 * stage, 2)
     pairs = []
     for k in range(8):
-        n, at = elf.w(table + 8 * k, 2)
+        try:
+            n, at = elf.w(table + 8 * k, 2)
+        except PropError:
+            raise PropError(f'stage {stage}: no object table at {STAGE_OBJECTS + elf.shift + 16 * stage:#x}') from None
         if not n:
             break
         pairs.append((n, at))

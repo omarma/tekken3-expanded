@@ -66,7 +66,7 @@
  * The arena is the game's at 0x800ADC84 (copy 0x800AFAA2), the music at
  * 0x800ADD08 (copy 0x800AFAA3), both set by 0x8004F3B0 from the deciding
  * fighter's record: written again every VBlank until the fight, as the
- * guests' (src/tekken3_ttt1_roster.c, which writes the same).
+ * guests' (src/tekken3_ttt1_fight_setup.c, which writes the same).
  * The choice is kept beside the memory card in stage-select.txt, a line per
  * mode ("vs ttt-5", "practice t3-random") and the row ("select on"). Benches: TEKKEN3_STAGE_SELECT
  * ("vs=t3-9,practice=random") overrides it, TEKKEN3_STAGE_SELECT_SEED fixes
@@ -85,8 +85,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#define LOG_MODULE "Stage select"
+#include "tekken3_log.h"
 
-enum { MUSIC = 0x800add08u, MUSIC_COPY = 0x800afaa3u, VS_BLOCKS = 0x800b8d70u };
 enum { VS_STRIDE = 172, VS_CHOOSING = 3, VS_HANDICAP = 4, VS_DONE = 12,
        QUICK_CPU = 7, QUICK_DONE = 11,
        CHOOSING = 1, CHOOSING_CPU = 3, ABSENT = 22,
@@ -228,7 +229,7 @@ static void ready(void) {
         : (uint64_t)time(NULL) * 1000003u + (uint64_t)clock() + (uint64_t)(uintptr_t)&draw_state);
     int stages = 0;
     for (int i = 0; i < entry_count; i++) stages += entries[i].arena >= 0;
-    fprintf(stderr, "Stage select: %d stages (TTT's %s), VS %s, Practice %s, STAGE SELECT %s%s\n", stages,
+    LOG_INFO("%d stages (TTT's %s), VS %s, Practice %s, STAGE SELECT %s%s", stages,
             entries[entry_count - 1].game == GAME_TTT ? "in" : "out", entries[chosen[LINE_VS]].word,
             entries[chosen[LINE_PRACTICE]].word, enabled ? "ON" : "OFF", forced ? " (TEKKEN3_STAGE_SELECT)" : "");
 }
@@ -252,7 +253,7 @@ void tekken3_stage_select_fight(unsigned mode) {
     fight = entries[i]; fight_mode = (int)mode; arena_pending = 1;
     char music[24] = "the stage's music";
     if (fight.music >= 0) snprintf(music, sizeof music, "music 0x%02X", fight.music);
-    fprintf(stderr, "Stage select: %s fight on %s (arena %d, %s%s)\n", mode == TEKKEN3_MODE_VS ? "VS" : "Practice",
+    LOG_INFO("%s fight on %s (arena %d, %s%s)", mode == TEKKEN3_MODE_VS ? "VS" : "Practice",
             fight.full, fight.arena, music, i != chosen[line] ? ", RANDOM" : "");
 }
 int tekken3_stage_select_choice(unsigned mode, int *source, int *ttt_stage, int *arena) {
@@ -265,7 +266,7 @@ int tekken3_stage_select_music(void) { return fight_mode >= 0 ? fight.music : -1
 
 /* ---- The selectors ---- */
 
-static unsigned vs_state(unsigned p) { return psx_mod_read_word(VS_BLOCKS + p * VS_STRIDE); }
+static unsigned vs_state(unsigned p) { return psx_mod_read_word(TEKKEN3_VS_GRID_BLOCKS + p * VS_STRIDE); }
 static int vs_open(void) {
     if (tekken3_screen() != TEKKEN3_SCREEN_VS_GRID || tekken3_mode() != TEKKEN3_MODE_VS) return 0;
     unsigned s = vs_state(0);
@@ -316,7 +317,7 @@ static int dummy_pad(void) { int pad = practice_dummy(); return pad >= 0 ? pad :
  * grid's cell (block +8 column, +12 row; its Tag page holds the guests). */
 static unsigned dummy_under(int pad) {
     if (practice_dummy() >= 0) return psx_mod_read_word(TEKKEN3_SELECTOR_BLOCKS + (unsigned)(pad ^ 1) * TEKKEN3_SELECTOR_BLOCK_SIZE + 0x1c);
-    uint32_t block = VS_BLOCKS + (unsigned)(pad ^ 1) * VS_STRIDE;
+    uint32_t block = TEKKEN3_VS_GRID_BLOCKS + (unsigned)(pad ^ 1) * VS_STRIDE;
     unsigned x = psx_mod_read_word(block + 8), y = psx_mod_read_word(block + 12);
     return x < 7 && y < 4 ? tekken3_ttt1_grid_character(y * 7 + x) : ABSENT;
 }
@@ -340,11 +341,11 @@ static void step(int line, int by, unsigned player) {
             for (int j = first + 1; j < n && entries[j].game == game; j++)
                 if (entries[j].arena == e->arena && (e->source == TEKKEN3_STAGE_TTT || entries[j].stage == e->arena))
                     { i = j; break; }
-        fprintf(stderr, "Stage select: P%u sets the %s game to %s (%s)\n", player + 1, line ? "Practice" : "VS",
+        LOG_INFO("P%u sets the %s game to %s (%s)", player + 1, line ? "Practice" : "VS",
                 game_names[game], entries[i].full);
     } else {
         do i = (i + by + n) % n; while (entries[i].game != e->game);
-        fprintf(stderr, "Stage select: P%u sets the %s stage to %s\n", player + 1, line ? "Practice" : "VS",
+        LOG_INFO("P%u sets the %s stage to %s", player + 1, line ? "Practice" : "VS",
                 entries[i].full);
     }
     chosen[line] = i;
@@ -375,12 +376,12 @@ uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
             else if (edges & PAD_UP) *stage = 0;
             else if (edges & (PAD_CROSS | PAD_START)) {
                 target = waiting; vs_inject = INJECT_POLLS; waiting = -1; vs_hold[0] = vs_hold[1] = BAND_KEYS;
-                fprintf(stderr, "Stage select: P%u takes %s for VS, the handicap of P%d goes to the game\n", p + 1,
+                LOG_INFO("P%u takes %s for VS, the handicap of P%d goes to the game", p + 1,
                         entries[chosen[LINE_VS]].full, target + 1);
             } else if ((edges & (PAD_CIRCLE | PAD_SELECT)) && *stage) *stage = 0;
             else if ((edges & (PAD_CIRCLE | PAD_SELECT)) && p == (unsigned)waiting) {
                 waiting = -1; vs_hold[0] = vs_hold[1] = BAND_KEYS;
-                fprintf(stderr, "Stage select: VS, back to P%u's handicap\n", p + 1);
+                LOG_INFO("VS, back to P%u's handicap", p + 1);
             }
             return 0xffff;                   /* the grid stays still */
         }
@@ -389,7 +390,7 @@ uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
             if (done_by_now(p ^ 1)) {        /* the last one: both choose the stage */
                 take = (uint16_t)(edges & TAKES & -(edges & TAKES));
                 waiting = (int)p; vs_hold[p] = BAND_KEYS; on_stage[LINE_VS] = 0;
-                fprintf(stderr, "Stage select: VS, P%u done last, the handicap waits on the STAGE band\n", p + 1);
+                LOG_INFO("VS, P%u done last, the handicap waits on the STAGE band", p + 1);
                 return 0xffff;
             }
             passed[p] = vblanks;
@@ -408,11 +409,11 @@ uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
         else if (edges & PAD_UP) *stage = 0;
         else if (edges & (PAD_CROSS | PAD_START)) {
             injecting = band; inject = INJECT_POLLS; band = 0; hold = BAND_KEYS;
-            fprintf(stderr, "Stage select: Practice takes %s\n", entries[chosen[LINE_PRACTICE]].full);
+            LOG_INFO("Practice takes %s", entries[chosen[LINE_PRACTICE]].full);
         } else if ((edges & (PAD_CIRCLE | PAD_SELECT)) && *stage) *stage = 0;
         else if (edges & (PAD_CIRCLE | PAD_SELECT)) {
             band = 0; hold = BAND_KEYS;
-            fprintf(stderr, "Stage select: Practice, back to the grid\n");
+            LOG_INFO("Practice, back to the grid");
         }
         return 0xffff;                   /* the grid stays still */
     }
@@ -428,7 +429,7 @@ uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
     if (picks && !leaving) {
         band = (uint16_t)(picks & -picks);
         hold = BAND_KEYS; on_stage[LINE_PRACTICE] = 0;
-        fprintf(stderr, "Stage select: Practice, the dummy's pick waits on the STAGE band\n");
+        LOG_INFO("Practice, the dummy's pick waits on the STAGE band");
         return 0xffff;
     }
     return buttons | hold;
@@ -478,7 +479,7 @@ static void menu(void) {
     if (v >= 0 && v != row_value) {
         row_value = enabled = v;
         save();
-        fprintf(stderr, "Stage select: STAGE SELECT set to %s\n", enabled ? "ON" : "OFF");
+        LOG_INFO("STAGE SELECT set to %s", enabled ? "ON" : "OFF");
     }
 }
 
@@ -493,13 +494,13 @@ static void tick(void) {
     if (psx_mod_read_half(TEKKEN3_ARENA) != (uint16_t)fight.arena) psx_mod_write_half(TEKKEN3_ARENA, (uint16_t)fight.arena);
     if (psx_mod_read_byte(TEKKEN3_ARENA_COPY) != (uint8_t)fight.arena) psx_mod_write_byte(TEKKEN3_ARENA_COPY, (uint8_t)fight.arena);
     if (fight.music < 0) return;
-    if (psx_mod_read_half(MUSIC) != (uint16_t)fight.music) psx_mod_write_half(MUSIC, (uint16_t)fight.music);
-    if (psx_mod_read_byte(MUSIC_COPY) != (uint8_t)fight.music) psx_mod_write_byte(MUSIC_COPY, (uint8_t)fight.music);
+    if (psx_mod_read_half(TEKKEN3_MUSIC) != (uint16_t)fight.music) psx_mod_write_half(TEKKEN3_MUSIC, (uint16_t)fight.music);
+    if (psx_mod_read_byte(TEKKEN3_MUSIC_COPY) != (uint8_t)fight.music) psx_mod_write_byte(TEKKEN3_MUSIC_COPY, (uint8_t)fight.music);
 }
 
 static void activate(void) {
     on = 1;
-    fprintf(stderr, "Stage select: on\n");
+    LOG_INFO("on");
 }
 
 PSX_MOD_CONSTRUCTOR(tekken3_register_stage_select) {

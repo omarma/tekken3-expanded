@@ -1,8 +1,13 @@
 @echo off
 rem Tekken 3 Expanded on Windows: first setup, then play.
-rem Needs Python 3.10 to 3.15 from python.org (with the py launcher and Tk):
-rem tools\requirements-import.txt pins Pillow and numpy wheels for those only.
 cd /d "%~dp0"
+rem The release brings its own Python, with Tk, Pillow and numpy (runtime\python).
+if exist "runtime\python\pythonw.exe" (
+    start "" "runtime\python\pythonw.exe" launcher\easy_launcher.py --setup %*
+    exit /b 0
+)
+rem A source build needs Python 3.10 to 3.15 from python.org (with the py launcher and Tk):
+rem tools\requirements-import.txt pins Pillow and numpy wheels for those only.
 set "supported=import sys; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 15))"
 rem A venv made with another Python (newer, or one since uninstalled) is made again.
 if exist ".setup\venv\Scripts\python.exe" (

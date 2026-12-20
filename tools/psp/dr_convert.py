@@ -22,7 +22,9 @@ world (a constant basis C); its local rotation is then its parent's frame
 inverted times its own, written as the runtime reads it (Rz(z) Ry(-y) Rx(-x),
 16-bit angles). calibrate fits C and the per-row offsets on the moves the
 balance sheet calls identical (same frames in DR and TTT1): the fighter's DR
-and TTT1 clips of those moves are the same motion, re-encoded. TTT1's pose k
+and TTT1 clips of those moves are the same motion, re-encoded. A character
+whose profile says so (FIT_ON 'common') is fitted on the animations of
+COMMON_PAIRS instead, the same pairs for every character. TTT1's pose k
 is DR's frame k (frame 0: the animation's base pose), measured: one frame
 either way fits 2 to 3 degrees worse.
 
@@ -59,6 +61,21 @@ ROW_JOINT = {0: 1, 1: 3, 19: 6, 3: 4, 11: 7, 12: 8, 13: 9, 14: 10, 15: 11, 16: 1
 SWAP_ARMS = {11: 15, 12: 16, 13: 17, 14: 18}
 SWAP_LEGS = {5: 8, 6: 9, 7: 10}
 KNEES = {16: 29, 19: 30}               # joint the file hangs the shin on: joint the animation turns
+# What a character's animations are fitted on: 'sheet' (the default), the moves its balance sheet calls
+# identical; 'common', the animations of COMMON_PAIRS, for a character whose identical moves are too few or
+# are not the same motion (a profile's DR_CONVERT section, tools/dr_profile.py fill()).
+FIT_ON = {}
+# Eight animations every DR moveset holds under the same name, each beside the TTT1 record of a logical number
+# (the arcade's alias table, the same roles in every TTT1 pack: the tables' SRCA chunk). Measured on the 72 TTT1
+# packs of the import: six of these seven records are the same clip to the byte in every pack, the seventh
+# (0x44) in 65 of them. The pairs are fixed, no fit is needed to choose them; a pair whose lengths differ is
+# left out (samples()), and calibrate() stops when one stays further than COMMON_TOLERANCE degrees under the
+# fit they make (a character whose TTT1 record at that number is a motion of its own).
+COMMON_PAIRS = (('dwDWN_00U', 0xcf), ('Co_AOzen', 0xf1), ('Co_UTzen', 0xfb), ('sJUMP_00_', 0xb5),
+                ('motOrigin', 0xb5), ('Co_newUkCD', 0x1275), ('dwMOV_L0R', 0xd7), ('sDASH_00B', 0x44))
+COMMON_TOLERANCE = 3.0
+import dr_profile
+dr_profile.fill('dr_convert', globals())
 
 
 def s16(v): return ((int(v) + 32768) % 65536) - 32768
@@ -209,6 +226,39 @@ def identical_pairs(name, pack_dir=None):
             if r['status'] == 'identical' and r['DR move'] in by_name and r['TTT1 move'] in by_addr], dr, ttt1
 
 
+def fit_on(name):
+    """What a character's animations are fitted on: 'sheet' or 'common' (FIT_ON)."""
+    on = FIT_ON.get(name, 'sheet')
+    if on not in ('sheet', 'common'): raise SystemExit(f'{name}: FIT_ON {on!r}, not sheet or common')
+    return on
+
+
+def logical_records(ttt1):
+    """TTT1 logical number -> pack record, from the SRCA chunk of the pack's tables (the address of each
+    logical number's move; a record's address is its meta word 1)."""
+    t = ttt1.tables
+    o = 32 + ttt1.rx_rows * 42 + struct.unpack_from('<I', t, 16)[0] + struct.unpack_from('<I', t, 20)[0] * 4
+    by_addr = {ttt1.meta(i)[1]: i for i in range(ttt1.count)}
+    while o + 8 <= len(t):
+        tag, ln = t[o:o + 4], struct.unpack_from('<I', t, o + 4)[0]
+        if tag == b'SRCA':
+            return {n: by_addr[a] for n, a in enumerate(struct.unpack_from(f'<{ln // 4}I', t, o + 8)) if a in by_addr}
+        o += 8 + ln
+    return {}
+
+
+def common_pairs(name, pack_dir=None):
+    """(animation, DR move, TTT1 record) for the animations of COMMON_PAIRS."""
+    import move_sheet as MS
+    dr_name, key, radical = fighter(name)
+    dr = MS.DR(dr_name); ttt1 = MS.TTT1(key, Path(pack_dir) if pack_dir else MS.main_pack_dir(), radical)
+    by_name = {m['name']: m['index'] for m in dr.m.moves}
+    by_number = logical_records(ttt1)
+    missing = [f'{n} / 0x{l:X}' for n, l in COMMON_PAIRS if n not in by_name or l not in by_number]
+    if missing: raise SystemExit(f'{name}: common pairs missing ({", ".join(missing)})')
+    return [(n, by_name[n], by_number[l]) for n, l in COMMON_PAIRS], dr, ttt1
+
+
 def ttt1_clip(ttt1, rec):
     """Poses (57 channels) of a TTT1 pack record."""
     clip = ttt1.rec(rec)[0]
@@ -217,16 +267,16 @@ def ttt1_clip(ttt1, rec):
     return [struct.unpack_from('<57H', ttt1.pack, clip + 8 + 114 * k) for k in range(n)]
 
 
-def samples(name, limit=None, pack_dir=None):
-    """Frames of the identical moves, DR world frames beside TTT1's; kept in WORK (computing DR's pose
-    to the bit takes minutes)."""
+def samples(name, limit=None, pack_dir=None, on='sheet'):
+    """Frames of the identical moves (on 'sheet') or of the common pairs (on 'common'), DR world frames beside
+    TTT1's; kept in WORK (computing DR's pose to the bit takes minutes)."""
     import pickle
     rev = POSE_REV
-    cache = WORK / f'samples-{name}-{limit or "all"}.pkl'
+    cache = WORK / (f'samples-{name}-{limit or "all"}.pkl' if on == 'sheet' else f'samples-{name}-{on}-{limit or "all"}.pkl')
     if cache.is_file():
         saved = pickle.loads(cache.read_bytes())
         if saved.get('pose') == rev: return saved['samples']
-    pairs, dr, ttt1 = identical_pairs(name, pack_dir)
+    pairs, dr, ttt1 = (identical_pairs if on == 'sheet' else common_pairs)(name, pack_dir)
     ch = DRChar(fighter(name)[0])
     out = []
     for cmd, mi, ri in pairs[:limit]:
@@ -343,8 +393,9 @@ def fit_all(S, joints, workers=None, iters=40):
 
 
 def calibrate(name, limit=None, pack_dir=None):
-    S = samples(name, limit, pack_dir)
-    print(f'{len(S)} frames')
+    on = fit_on(name)
+    S = samples(name, limit, pack_dir, on)
+    print(f'{len(S)} frames' + (' of the common pairs' if on == 'common' else ''))
     results, joints, swaps = [], [], list(itertools.product((False, True), repeat=2))
     for arms, legs in swaps:
         rj = dict(ROW_JOINT)
@@ -362,9 +413,19 @@ def calibrate(name, limit=None, pack_dir=None):
     print(f'root: distance x{root["distance"][0]:.3f} {root["distance"][1]:+.0f} (median error {root["distance_error"]:.0f}), '
           f'height x{root["height"][0]:.3f} {root["height"][1]:+.0f} (median error {root["height_error"]:.0f}), '
           f'heading median error {root["heading_error"]:.0f} units')
+    if on == 'common':
+        # Each pair checked under the fit it made: a DR animation that is not its TTT1 record's motion stays far.
+        far = []
+        for n in dict.fromkeys(x['cmd'] for x in S):
+            got = float(np.median([np.median([angle((C @ x['Wd'][rj[r]] @ Q[r]).T @ x['Wt'][r]) for r in ROWS])
+                                   for x in S if x['cmd'] == n]))
+            print(f'  {n}: median {got:.1f}°')
+            if got > COMMON_TOLERANCE: far.append(f'{n} {got:.1f}°')
+        if far: raise SystemExit(f'{name}: common pairs further than {COMMON_TOLERANCE}° under their fit: {", ".join(far)}')
     cal = dict(char=name, pose=POSE_REV,
                row_joint={str(r): j for r, j in rj.items()}, C=C.tolist(), Q={str(r): Q[r].tolist() for r in ROWS},
                error_deg={str(r): err[r] for r in ROWS}, frames=len(S), root=root)
+    if on != 'sheet': cal['fit_on'] = on
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / f'calibration-{name}.json').write_text(json.dumps(cal, indent=1))
     print(f'-> {WORK / f"calibration-{name}.json"}')

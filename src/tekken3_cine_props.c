@@ -36,13 +36,15 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_wolf.h"
 #include "tekken3_ttt1_ps2_weapons.h"
+#include "tekken3_arcade_hud.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Cine props"
+#include "tekken3_log.h"
 
 enum { FORMAT = 1, PROPS_MAX = 4, POINTS_MAX = 512, POLYGONS_MAX = 256, PALETTES_MAX = 16,
-       ACTOR0 = TEKKEN3_ACTOR0,               /* not read: with the negative limits it keeps this enum 64-bit */
        TRIS_MAX = 2048, TRI_BYTES = 32, NEAR = 48, SPLIT_PX = 48, SPLIT_DEPTH = 4,
        GUARD_X0 = -600, GUARD_X1 = 1000, GUARD_Y0 = -500, GUARD_Y1 = 1000 };
 #define SPLIT_RATIO 1.15
@@ -63,9 +65,6 @@ static struct {
     uint32_t packets;
 } pack;
 static struct { int chosen; unsigned generation; } place;
-
-extern int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_arcade_hud_high_vram_used(int x, int y, int w, int h);
 
 
 static int parse(const unsigned char *b, long size) {
@@ -112,7 +111,7 @@ static void load(void) {
     char path[4096];
     if (snprintf(path, sizeof path, "%s/ttt-props.bin", tekken3_ps2_effects_dir()) >= (int)sizeof path) return;
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "Cine props: no %s (the setup makes it from the TTT PS2 disc)\n", path); return; }
+    if (!f) { LOG_WARNING("no %s (the setup makes it from the TTT PS2 disc)", path); return; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -120,11 +119,11 @@ static void load(void) {
     int good = pack.file && fread(pack.file, 1, (size_t)n, f) == (size_t)n && parse(pack.file, n);
     fclose(f);
     if (!good) {
-        fprintf(stderr, "Cine props: %s unreadable or of another format\n", path);
+        LOG_WARNING("%s unreadable or of another format", path);
         free(pack.file); pack.file = NULL; pack.count = 0;
         return;
     }
-    fprintf(stderr, "Cine props: %s read, %d prop(s)\n", path, pack.count);
+    LOG_INFO("%s read, %d prop(s)", path, pack.count);
 }
 
 static Prop *find(const char *name) {
@@ -175,13 +174,13 @@ static int choose(void) {
                 if (!clash) { p->clut_x = (uint16_t)x; p->clut_y = (uint16_t)y; cfound = 1; }
             }
         if (!found || !cfound) {
-            fprintf(stderr, "Cine props: no room for %s's %ux%u image or its palettes in the upper VRAM half beside this stage\n",
+            LOG_WARNING("no room for %s's %ux%u image or its palettes in the upper VRAM half beside this stage",
                     p->name, p->w, p->h);
             return 0;
         }
     }
     place.chosen = 1;
-    fprintf(stderr, "Cine props: images placed in the upper VRAM half (%s at %u, %u, palettes at %u, %u)\n",
+    LOG_INFO("images placed in the upper VRAM half (%s at %u, %u, palettes at %u, %u)",
             pack.prop[0].name, pack.prop[0].x, pack.prop[0].y, pack.prop[0].clut_x, pack.prop[0].clut_y);
     return 1;
 }
@@ -370,7 +369,7 @@ void tekken3_cine_props_actor(unsigned pl, const uint32_t *ctrl, uint32_t ot) {
     Prop *p = find(s->name);
     static int told_missing;
     if (!p) {
-        if (!told_missing++) fprintf(stderr, "Cine props: no prop \"%s\" in the pack, not drawn\n", s->name);
+        if (!told_missing++) LOG_WARNING("no prop \"%s\" in the pack, not drawn", s->name);
         return;
     }
     if (!psx_mod_gpu_high_vram_ready() || !choose()) return;
@@ -378,7 +377,7 @@ void tekken3_cine_props_actor(unsigned pl, const uint32_t *ctrl, uint32_t ot) {
         uint32_t a = psx_mod_alloc_gpu_dma_memory(4 * TRIS_MAX * TRI_BYTES, 16);
         if (!a || !psx_mod_gpu_high_vram_source(a, 4 * TRIS_MAX * TRI_BYTES)) {
             static int told;
-            if (!told++) fprintf(stderr, "Cine props: no GPU-DMA packet memory or upper-half source left\n");
+            if (!told++) LOG_WARNING("no GPU-DMA packet memory or upper-half source left");
             return;
         }
         pack.packets = a;
@@ -464,7 +463,7 @@ void tekken3_cine_props_actor(unsigned pl, const uint32_t *ctrl, uint32_t ot) {
         if (n == 4) { Vtx w[3] = {v[1], v[3], v[2]}; clip_poly(w, 3); }
     }
     static int told_full;
-    if (emit.full && !told_full++) fprintf(stderr, "Cine props: more than %d triangles in a frame, the rest left out\n", TRIS_MAX);
+    if (emit.full && !told_full++) LOG_WARNING("more than %d triangles in a frame, the rest left out", TRIS_MAX);
 }
 
 /* The upper half asked for when the pack is there (TTT Stages asks for it too). */
@@ -474,7 +473,7 @@ static void props_activate(void) {
     FILE *f = fopen(path, "rb");
     if (!f) return;
     fclose(f);
-    if (!psx_mod_gpu_high_vram_enable()) fprintf(stderr, "Cine props: no upper VRAM half, the props will not be drawn\n");
+    if (!psx_mod_gpu_high_vram_enable()) LOG_WARNING("no upper VRAM half, the props will not be drawn");
 }
 
 PSX_MOD_CONSTRUCTOR(register_cine_props) {

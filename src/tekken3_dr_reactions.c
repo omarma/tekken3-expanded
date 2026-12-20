@@ -4,13 +4,17 @@
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "tekken3_game.h"
+#include "tekken3_context.h"
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_dr_reactions.h"
 #include "tekken3_ttt1_combat.h"
+#include "tekken3_player.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "DR reaction end"
+#include "tekken3_log.h"
 
 /* DR's own reactions on a victim in the air (review of 2026-10-31): <prefix>-air.txt beside
  * a DR pack (tools/psp/dr_pack.py AIR_OWN), lines "attack reaction", both records of the pack. DR gives a
@@ -68,7 +72,7 @@ int tekken3_dr_ground_record(unsigned p,unsigned record) {
         grounds[p].generation=generation;grounds[p].attempted=1;
         const char *root=tekken3_ttt1_asset_root(),*prefix=tekken3_guest_moves_prefix_for(p);
         char path[4096];
-        FILE *f=root && prefix && strstr(prefix,"-DR") && snprintf(path,sizeof path,"%s/%s-ground.txt",root,prefix)<(int)sizeof path?fopen(path,"r"):NULL;
+        FILE *f=root && prefix && tekken3_player(p)->kept_dr && snprintf(path,sizeof path,"%s/%s-ground.txt",root,prefix)<(int)sizeof path?fopen(path,"r"):NULL;
         if(f) {
             unsigned r,kind;
             while(fscanf(f,"%u %u",&r,&kind)==2)if(r<4096 && kind>=1 && kind<=2)grounds[p].on[r]=(unsigned char)kind;
@@ -94,7 +98,6 @@ int tekken3_dr_ground_record(unsigned p,unsigned record) {
  * recorded frame's record back, the victim seemed to leave a DR reaction at each cut and was turned half
  * round by it (Devil Jin's laser K.O., 2026-11-25). */
 enum { POSE_BLEND_HOLD=0x800a8d6cu };
-enum { REPLAY_FIRST=1, REPLAY_LAST=6 };
 static struct {int on_reaction,yaw,valid,facing;uint32_t record;} reaction_ends[2];
 static int body_yaw(uint32_t actor) {
     uint32_t a=actor+0x908+12*68,b=actor+0x908+15*68;
@@ -104,14 +107,13 @@ static int body_yaw(uint32_t actor) {
 }
 void tekken3_dr_reaction_end_step(unsigned state) {
     for(unsigned p=0;p<2;p++) {
-        uint32_t replay=psx_mod_read_word(TEKKEN3_REPLAY_STATE);
-        if(state==TEKKEN3_SCREEN_FIGHT && (psx_mod_read_word(POSE_BLEND_HOLD) || (replay>=REPLAY_FIRST && replay<=REPLAY_LAST))) {
+        if(state==TEKKEN3_SCREEN_FIGHT && (psx_mod_read_word(POSE_BLEND_HOLD) || tekken3_context()->replay)) {
             memset(&reaction_ends[p],0,sizeof reaction_ends[p]);continue;
         }
         uint32_t them=tekken3_actor(p^1);
         const char *prefix=tekken3_guest_moves_prefix_for(p);
         uint32_t record=psx_mod_read_word(them+0x54);
-        int index=state==TEKKEN3_SCREEN_FIGHT && prefix && strstr(prefix,"-DR")?tekken3_ttt1_record_index(p,record):-1,on=index>=0;
+        int index=state==TEKKEN3_SCREEN_FIGHT && prefix && tekken3_player(p)->kept_dr?tekken3_ttt1_record_index(p,record):-1,on=index>=0;
         int yaw=state==TEKKEN3_SCREEN_FIGHT?body_yaw(them):0x7fffffff;
         /* The same on DR's floor (tekken3_dr_ground_record): the victim now stays on the pack's lying
          * states and get-ups, whose animations lie as Tekken 3's do (feet to the attacker), and went
@@ -127,7 +129,7 @@ void tekken3_dr_reaction_end_step(unsigned state) {
                 psx_mod_write_half(them+0x2c,(uint16_t)(psx_mod_read_half(them+0x2c)+turn));
                 psx_mod_write_half(them+0x0e,(uint16_t)(psx_mod_read_half(them+0x0e)+turn));
                 reaction_ends[p].facing=on || tekken3_ttt1_pack_v2(p)?0:90;
-                if(getenv("TEKKEN3_DR_REACTION_END_LOG"))fprintf(stderr,"DR reaction end: P%u turned %d\n",(p^1)+1,(int)(int16_t)turn);
+                LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u turned %d",(p^1)+1,(int)(int16_t)turn);
             }
             if(!on && !tekken3_ttt1_pack_v2(p))reaction_ends[p].facing=90;
         }

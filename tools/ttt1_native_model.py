@@ -13,7 +13,7 @@ written as <Name>-Native-TTT1-arcade-P<v + 1>.{3dm,relocs,tim,face,acc} in
 of the button (VARIANT); a native's random_select slot (Xiaoyu's 85, no
 button: the random cell's variant 7) as P8 (F37). Two buttons on one slot (Mokujin) convert it once.
 The runtime draws the native with the model of the button that picked it,
-its own moves, sounds and effects kept (src/tekken3_ttt1_mod.c,
+its own moves, sounds and effects kept (src/tekken3_ttt1_native_models.c,
 native_model_entry). --key converts one button only; --slot replaces its
 slot (tests).
 

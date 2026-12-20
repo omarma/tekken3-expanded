@@ -23,12 +23,18 @@ static void activate_fight_camera(void)
         wide_fights_enabled = strcmp(option, "false") != 0 && strcmp(option, "0") != 0;
 }
 
+static uint32_t fit_focal(uint32_t focal, uint32_t camera_index)
+{
+    return tekken3_fight_focal_policy(focal, wide_fights_enabled,
+        psx_mod_widescreen_x_margin(), psx_mod_read_word(0x800AFA88u),
+        camera_index);
+}
+
 uint32_t tekken3_fight_camera_focal(CPUState* cpu)
 {
-    return tekken3_fight_focal_policy(cpu->gpr[18], wide_fights_enabled,
-        psx_mod_widescreen_x_margin(), psx_mod_read_word(0x800AFA88u),
-        cpu->gpr[12]);
+    return fit_focal(cpu->gpr[18], cpu->gpr[12]);
 }
+uint32_t tekken3_fight_camera_fit(uint32_t focal) { return fit_focal(focal, 0); }
 
 PSX_MOD_CONSTRUCTOR(register_fight_camera)
 {

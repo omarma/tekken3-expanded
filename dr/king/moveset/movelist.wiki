@@ -1,0 +1,1041 @@
+'''King II/Tekken 5: Dark Resurrection Movelist''' is a list of all of the moves that [[King II]] can perform in ''[[Tekken 5: Dark Resurrection]]''.
+
+==Movelist==
+
+===Throws===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Winding Nut]]
+!1+3 (or f+1+3)
+!Front
+!35
+!1
+|-
+![[Suplex]]
+!2+4 (or f+2+4)
+!Front
+!35
+!2
+|-
+![[Argentina Backbreaker]]
+!1+3 (or 2+4)
+!Left
+!40
+!1
+|-
+![[Knee Crusher]]
+!1+3 (or 2+4)
+!Right
+!42
+!2
+|-
+![[Half Boston Crab]]
+!1+3 (or f+1+3)
+!Back
+!60
+!
+|-
+![[Cobra Twist]]
+!2+4 (or f+2+4)
+!Back
+!60
+!
+|-
+![[Stretch Buster]]
+!b, f+1+2
+!Back
+!75
+!
+|-
+![[Knee Bash]]
+!d/f+2+3
+!Front
+!40
+!2
+|-
+![[Figure Four Leg Lock]]
+!d/b+1+2
+!Front
+!40
+!1+2
+|-
+![[Tombstone Pile Driver|Tombstone Piledriver]]
+!d/b, f+2+4
+!Front
+!52
+!2
+|-
+![[Pile Driver]]
+!d,d/f, f+1
+!Front
+!30
+!1
+|-
+![[Double Arm Face Buster]]
+!During Pile Driver 1+2, 1+2
+!Front
+!35
+!2
+|-
+![[Boston Crab]]
+!During Pile Driver 1+2, 3, 4, 1+2
+!Front
+!30
+!1+2
+|-
+![[Muscle Buster]]
+!d, d/b, b+1+2
+!Front
+!50
+!1+2
+|-
+![[Giant Swing]]
+!f,b, d/b, d, d/f, f+1
+!Front
+!65
+!1
+|-
+![[Tomahawk]]
+!f, f, f+2+4
+!Front
+!40
+!1+2
+|-
+![[Clothesline Press]]
+!FC+d/b, d, d/b+1+2
+!Front
+!45
+!1+2
+|-
+![[Ultimate Tackle]]
+!FC+1+2
+!Front
+!5
+!2
+|-
+![[Ultimate Punch]]
+!During tackle 2, 1, 2, 1,2 
+!Front
+!30
+!1 or 2
+|-
+![[Cross Arm Lock]]
+!During tackle 1+2
+!Front
+!25
+!1+2
+|-
+![[Arm Twist]]
+!During Cross Arm Lock 1+2
+!Front
+!10
+!
+|-
+![[Leg Cross Hold]]
+!During tackle 3+4
+!Front
+!20
+!1+2
+|-
+![[Stretch Combo]]
+!During Leg Cross Hold 1+2 hold
+!Front
+!55
+!1+2
+|-
+![[Jumping Powerbomb|Jumping Power Bomb]]
+!(Crouching opponent) d+1+3
+!Front
+!45
+!1
+|-
+![[V Driver]]
+!(Crouching opponent) d+2+4
+!Front
+!45
+!2
+|-
+![[Arm Whip]]
+!Synchro with opponent's punch b+1+3
+!Parry
+!25
+!
+|-
+![[Spinning Heel Hold|Double Heel Hold]]
+!Synchro with opponent's left kick b+2+4
+!Parry
+!25
+!
+|-
+![[Leg Screw]]
+!Synchro with opponent's right kick b+2+4
+!Parry
+!25
+!
+|}
+
+===Throws in the air===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Mid-Air Leg Cross Hold]]
+!Opponent in the air 1+3 (or f+1+3)
+!Air Throw
+!15
+!
+|-
+![[Mid-Air Leg Screw]]
+!Opponent in the air 2+4 (or f+2+4)
+!Air Throw
+!15
+!
+|-
+![[Aerial Jaguar Bomb]]
+!Opponent in the air f, b, d/b, d, d/f, f+1
+!Air Throw
+!22
+!
+|-
+![[Running Jaguar Bomb]]
+!Opponent in the air f, f, f+2+4
+!Air Throw
+!30
+!
+|-
+![[Double Heel Hold (King)|Double Heel Hold]]
+!Opponent in the air d+1+3 (or d+2+4)
+!Air Throw
+!12
+!
+|-
+![[Flapjack]]
+!During Double Heel Hold 1+2, 1+2
+!Air Throw
+!18
+!1
+|-
+![[Giant Swing]]
+!During Double Heel Hold 2, 1, 3, 4
+!Air Throw
+!42
+!2
+|}
+
+===Ground Catch===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Swing Away]]
+!(Opponent on the back) feet side d/b+1+3 (or d/b+2+4)
+!Front
+!30
+!1 or 2
+|-
+![[Head Bomber]]
+!(Opponent on the back) feet side d/b+1+3
+!Front
+!33
+!1
+|-
+![[Figure Four Leg Lock]]
+!(Opponent on the back) feet side d/b+2+4
+!Front
+!33
+!2
+|-
+![[Shoulder Cracker]]
+!(Opponent on the back) head side d/b+1+3 (or d/b+2+4)
+!Front
+!28
+!1 or 2
+|-
+![[Turn Over]]
+!(Opponent on the back) on the opponent's side d/b+1+3 (or d/b+2+4)
+!Front
+!-
+!1 or 2
+|-
+![[Half Boston Crab]]
+!(Opponent facing the ground) feet side d/b+1+3 (or d/b+2+4)
+!Front
+!30
+!1 or 2
+|-
+![[Wing Tearer]]
+!(Opponent facing the ground) head side d/b+1+3 (or d/b+2+4)
+!Front
+!32
+!1 or 2
+|-
+![[Camel Clutch (King)|Camel Clutch]]
+!(Opponent facing down) from the left d/b+1+3 (or d/b+2+4)
+!Front
+!35
+!1 or 2
+|-
+![[Bow & Arrow Stretch Hold]]
+!(Opponent facing the ground) from the right d/b+1+3 (or d/b+2+4)
+!Front
+!37
+!1 or 2
+|}
+
+===Throws during [[Throw Away]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Throw Away]]
+!b+1+2
+!Front
+!-
+!1+2
+|-
+![[Throw Away Feint]]
+!b+1+2, 1+3
+!Front
+!-
+!1
+|-
+![[Throw Away Knockdown]]
+!b+1+2, 2+4
+!Front
+!8
+!2
+|-
+![[Throw and Destroy]]
+!b+1+2, 3+4
+!Front
+!10
+!3+4
+|-
+![[Turn Around]]
+!b+1+2, 1+2
+!Front
+!-
+!1+2
+|}
+
+===[[Standing Heel Hold Combo]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Standing Heel Hold (King)|Standing Heel Hold]]
+!f, N, d, d/f+2+3
+!Front
+!25
+!2
+|-
+![[Indian Death Lock]]
+!During Standing Heel Hold 1+2, 1, 3, 1+2
+!Front
+!25
+!1+2
+|-
+![[King's Bridge]]
+!During Indian Death Lock 1, 3, 4, 1+2, 3+4
+!Front
+!45
+!
+|-
+![[S.T.F.|S.T.F.]]
+!During Standing Heel Hold 1, 2, 3, 1+2
+!Front
+!35
+!1
+|-
+![[Scorpion Death Lock]]
+!During Standing Heel Hold 1+2, 3, 1, 1+3
+!Front
+!40
+!2
+|}
+
+===[[Arm Breaker Combo]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Arm Breaker]]
+!f, N, d, d/f+1+4
+!Front
+!20
+!1
+|-
+![[Triple Arm Breaker]]
+!During Arm Breaker 1+2, 1+2
+!Front
+!50
+!1
+|-
+![[Head Jammer]]
+!During Arm Breaker 1+2, 4, 2+4
+!Front
+!20
+!2
+|-
+![[Struggle Combination]]
+!During Head Jammer 4, 3, 4, 3+4, 1+2
+!Front
+!25
+!
+|-
+![[Chicken Wing Face Lock]]
+!During Arm Breaker 2, 1, 1+2+3
+!Front
+!20
+!1+2
+|-
+![[Dragon Sleeper Finish]]
+!During Chicken Wing Face Lock 2, 1, 3, 1+2+4, 1+2+4
+!Front
+!30
+!1
+|-
+![[Rolling Death Cradle]]
+!During Chicken Wing Face Lock 1+3, 3+4, 2+4, 1+2, 1+2+3
+!Front
+!110
+!2
+|}
+
+===[[Reverse Arm Slam Combo]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Reverse Arm Slam]]
+!f, d/f+1+3 (or 2+4)
+!Front
+!22
+!1 or 2
+|-
+![[Backdrop (King)|Backdrop]]
+!During Reverse Arm Slam 2, 1, 1+2
+!Front
+!15
+!1
+|-
+![[German Suplex]]
+!During Backdrop 3+4, 1+2
+!Front
+!15
+!1
+|-
+![[Power Bomb (King)|Power Bomb]]
+!During German Suplex 1, 2, 3+4
+!Front
+!22
+!
+|-
+![[Giant Swing]]
+!During Power Bomb 2, 1, 3, 4
+!Front
+!25
+!1
+|-
+![[Muscle Buster]]
+!During Power Bomb 3, 1, 2, 3+4, 1+2+3+4
+!Front
+!30
+!2
+|}
+
+===[[Reverse Special Stretch Bomb Combo]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Reverse Special Stretch Bomb]]
+!d, d/f+2+4
+!Front
+!25
+!2
+|-
+![[Reverse Special Stretch Bomb]]
+!Crouching opponent d/f, d/f+1+3 (or 2+4)
+!Front
+!25
+!1 or 2
+|-
+![[Reverse Special Stretch Bomb]]
+!SS+2+4
+!Front
+!25
+!1+2
+|-
+![[Cannonball Buster]]
+!During Reverse Special Stretch Bomb 2, 2, 1+2
+!Front
+!15
+!
+|-
+![[Manhattan Drop]]
+!During Cannonball Buster 3+4, 1+2, 1+2+4
+!Front
+!15
+!2
+|-
+![[Victory Bomb]]
+!During Manhattan Drop 1, 2, 3+4, 1+2
+!Front
+!18
+!
+|-
+![[Giant Swing]]
+!During Victory Bomb 2, 1, 3, 4
+!Front
+!25
+!1
+|-
+![[Muscle Buster]]
+!During Victory Bomb 3, 1, 2, 3+4, 1+2+3+4
+!Front
+!30
+!2
+|}
+
+===[[Mexican Magma Drive|Mexican Magma Drive 1]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Cobra Clutch]]
+!3+4, 1+4 (or 3+4, 2+3)
+!Front
+!20
+!1 or 2
+|-
+![[Flinging Half Nelson]]
+!During Cobra Clutch 2+4, 1+2, 1+2
+!Front
+!25
+!1
+|-
+![[Sleeper]]
+!During Cobra Clutch 3+4, 3+4, 1+2
+!Front
+!15
+!2
+|-
+![[Triple Trouble]]
+!During Sleeper 1, 1, 1+2
+!Front
+!55
+!1
+|-
+![[Human Necktie]]
+!During Sleeper 3, 4, 1+2, 3+4
+!Front
+!23
+!2
+|}
+
+===[[Mexican Magma Drive 2]]===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Cobra Clutch]]
+!3+4, 1+4 (or 3+4, 2+3)
+!Front
+!20
+!1 or 2
+|-
+![[Cobra Twist]]
+!During Cobra Clutch 1, 4, 2, 3
+!Front
+!12
+!
+|-
+![[Reverse DDT (King)|Reverse DDT]]
+!During Cobra Twist 2, 1, 1+3 (or 2, 1, 2+4)
+!Front
+!13
+!1 or 2
+|-
+![[Reverse Special Stretch Bomb]]
+!During Reverse DDT 1+2, 1, 2, 1+2+3 (or 1+2, 1, 2, 1+2+4)
+!Front
+!16
+!1 or 2
+|-
+![[Samurai Rock]]
+!During Reverse DDT 2, 3, 1, 1+2
+!Front
+!24
+!1+2
+|-
+![[Backdrop (King)|Backdrop]]
+!During Reverse Special Stretch Bomb 3+4, 1+2
+!Front
+!15
+!
+|-
+![[Sol Naciente]]
+!During Backdrop 1+2, 4, 1+2, 1+2+3
+!Front
+!27
+!1+2
+|-
+![[Burning Hammer (King)|Burning Hammer]]
+!During Backdrop 1+2, 3, 4, 1+3 (or 1+2, 3, 4, 2+4)
+!Front
+!18
+!1 or 2
+|-
+![[Screwdriver]]
+!During Burning Hammer 2+4, 3+4, 1+3, 1+2, 1+2+3 (or 2+4, 3+4, 1+3, 1+2, 1+2+4)
+!Front
+!32
+!1 or 2
+|}
+
+===Attacks===
+{| class="wikitable sortable" id="moves" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Move Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Hit Range
+|-
+![[Palm Attack]]
+!1, 2
+!6, 15
+!High, high
+|-
+![[Palm Strike to Head Jammer]]
+!1, 2, 2+4
+!6, 15, 30
+!High, high, throw
+|-
+![[Palm Strike to V Driver|Palm Strike to Jumping Power Bomb]]
+!1, 2, d+2+4
+!6, 15, 45
+!High, high, throw
+|-
+![[Palm Attack to Uppercut]]
+!1, 2, 1
+!6, 15, 10
+!High, high, mid
+|-
+![[Palm Upper to Suplex]]
+!1, 2, 1, 2+4
+!6, 15, 10, 40
+!High, high, mid, throw
+|-
+![[Palm Upper to Jumping Power Bomb]]
+!1, 2, 1, d+2+4
+!6, 15, 10, 45
+!High, high, mid, throw
+|-
+![[Jab Uppercut]]
+!2, 1
+!10, 12
+!High, mid
+|-
+![[Head Spinner (King)|Head Spinner]]
+!1+2, 1
+!18, 21
+!Mid, mid
+|-
+![[Brutal Sting]]
+!1+2, 3
+!18, 25
+!Mid, high
+|-
+![[Jaguar Step]]
+!3+4
+!-
+!-
+|-
+![[Jaguar Step to Hook]]
+!3+4, 1
+!21
+!High
+|-
+![[Jaguar Step to Elbow]]
+!3+4, 2
+!15
+!Mid
+|-
+![[Jaguar Step to Sobat]]
+!3+4, 3
+!23
+!Mid
+|-
+![[Jaguar Step to High Kick]]
+!3+4, 4
+!35
+!High
+|-
+![[Jaguar Step to Mid Kick]]
+!3+4, d/+4
+!30
+!Mid
+|-
+![[Moonsault Body Press]]
+!1+4
+!25
+!!
+|-
+![[Supercharger|Ki Charge]]
+!1+2+3+4
+!-
+!-
+|-
+![[Striking Elbow Rush]]
+!f+2, 2, 1
+!14, 16, 23
+!High, high, high
+|-
+![[Rolling Elbow Rush]]
+!f+2, 2, 2
+!14, 16, 21
+!High, high, mid
+|-
+![[Front Kick (King)|Front Kick]]
+!f+3
+!18
+!Mid
+|-
+![[Front Kick to DDT]]
+!f+3 while attacking from the front 1+2
+!18, 20
+!Mid, throw
+|-
+![[Rolling Sobat]]
+!f+4
+!23
+!Mid
+|-
+![[Shadow Lariat]]
+!f+1+2
+!25
+!High
+|-
+![[Jaguar Lariat]]
+!F+1+2 (hold)
+!50
+!!
+|-
+![[Exploder]]
+!f (or f, f)+3+4
+!25
+!High
+|-
+![[Body Check]]
+!f+1+4
+!21
+!Mid
+|-
+![[Shoulder Tackle (King)|Shoulder Tackle]]
+!f+2+3
+!40
+!Mid
+|-
+![[Elbow Sting]]
+!d/f+1, 2
+!15, 12
+!Mid, mid
+|-
+![[Smashing Hook]]
+!d/f+2
+!12
+!Mid
+|-
+![[Double Hook Disaster]]
+!d/f+2, 1
+!12, 18
+!Mid, high
+|-
+![[Lasso Kick]]
+!d/f+3, 4
+!17, 21
+!Mid, high
+|-
+![[Low Kick (King)|Low Kick]]
+!d/f+4
+!15
+!Low
+|-
+![[Frankensteiner]]
+!d/f+3+4
+!15, 30
+!High, throw
+|-
+![[Jab Uppercut (d+1)|Jab Uppercut]]
+!d+1, N, 2
+!5,13
+!Mid, mid
+|-
+![[Corporate Elbow]]
+!d+1+2
+!21
+!Mid
+|-
+![[Stagger Kick]]
+!d+3+4, 4, 4
+!14, 7, 7
+!Low, low, low
+|-
+![[Stagger Kick|Stagger Kicks]]
+!During Counterattack d+3+4, 4, 4, 4
+!16, 7, 5, 4, 3
+!Low, low, low, low, low
+|-
+![[Stagger Kick Spinning Uppercut]]
+!During Stagger Kick 2
+!14,10
+!Low, mid
+|-
+![[Crouching Low Kick]]
+!d/b+3
+!17
+!Low
+|-
+![[Low Drop Kick]]
+!d/b+4
+!16
+!Low
+|-
+![[Quick Hook (King)|Quick Hook]]
+!b+1
+!13
+!High
+|-
+![[Sidewinder]]
+!b+2
+!16
+!High
+|-
+![[Knockout Punch|Straight Arrow]]
+!b+2 hold
+!30
+!High
+|-
+![[Straight Arrow to V Driver]]
+!b+2 hold, d+2+4
+!30,45
+!High, throw
+|-
+![[Toll Kick]]
+!b+3
+!23
+!High
+|-
+![[Disgraceful Kick]]
+!b+4
+!20
+!High
+|-
+![[Water Parting Chop]]
+!u/b+1
+!30
+!High
+|-
+![[Falling Heel Kick]]
+!u/f+3
+!25
+!Mid
+|-
+![[Capital Punishment]]
+!u/f+1+2
+!35
+!Mid
+|-
+![[Burning Knuckle]]
+!u/f+1+2 hold
+!45
+!!
+|-
+![[Neck Cutter Kick]]
+!u/f+3+4
+!28
+!High
+|-
+![[High Elbow Drop]]
+!u/f (or u or u/b)+2
+!35
+!Mid
+|-
+![[Stomach Smash]]
+!f, f, N, 2
+!6
+!Low
+|-
+![[Hi-Jack Back Breaker|Hi-Jack Backbreaker]]
+!During Counterattack 1+2
+!7, 35
+!Low, throw
+|-
+![[Jaguar Driver]]
+!During Counterattack 1+2,u,d,N,3+4
+!7, 50
+!Low, throw
+|-
+![[Lay Off]]
+!f, f, N, 1+2
+!-
+!Mid
+|-
+![[Jaguar Hook|Jaguar Straight]]
+!f, f+1
+!23
+!High
+|-
+![[Rolling Elbow]]
+!f, f+2
+!20
+!Mid
+|-
+![[Clothesline Combo]]
+!f, f+2, 1
+!20, 25
+!Mid, high
+|-
+![[Konvict Kick]]
+!f, f+4
+!24
+!Mid
+|-
+![[Konvict Kick to DDT]]
+!During Counterattack f,f+4
+!28, 20
+!Mid, throw
+|-
+![[Flying Cross Chop (King)|Flying Cross Chop]]
+!f, f+1+2
+!15
+!High
+|-
+![[Diving Body Press]]
+!f, f+2+3
+!30
+!Mid
+|-
+![[Jumping Knee (Armor King and King)|Jumping Knee]]
+!f, N, d, d/f+4
+!37
+!Mid
+|-
+![[Black Bomb]]
+!f, N, d, d/f+1+2
+!28
+!Mid
+|-
+![[Running Exploder]]
+!f, f, f+3+4
+!40
+!Mid
+|-
+![[Crouching Uppercut (King)|Crouching Uppercut]]
+!WS+2
+!20
+!Mid
+|-
+![[Snap Uppercut (King)|Snap Uppercut]]
+!WS+1+2
+!18
+!Mid
+|-
+![[Leg Breaker]]
+!FC+d/f+1
+!21
+!Low
+|-
+![[Body Blow (King)|Body Blow]]
+!FC+d/f+2
+!21
+!Mid
+|-
+![[Jaguar Thrust]]
+!SS+2
+!22
+!Mid
+|-
+![[Deadly Boomerang]]
+!SS3+4
+!54
+!High
+|-
+![[Blind Kick]]
+!Back to opponent 3
+!15
+!Mid
+|-
+![[Blind Kick to Neck Breaker]]
+!During the Blind Kick 1+2 attack
+!15, 20
+!Mid, throw
+|-
+![[Atomic Blaster]]
+!Back to opponent 1+2
+!50
+!!
+|-
+|}
+
+==10 Hit Combo==
+{| class="wikitable sortable" id="10 hit combo" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Hit Range
+|-
+![[10 Hit Combo 1 (King)|1, 2, 1, 1, 2, 4, 4, 4, 1, 3]]
+!86
+!hhmmmlllmm
+|-
+![[10 Hit Combo 2 (King)|1, 2, 1, 1, 2, 4, 4, 4, 1, 1]]
+!81
+!hhmmmlllmm
+|-
+![[10 Hit Combo 3 (King)|1, 2, 1, 1, 3, 3, 4, 4, 1, 3]]
+!93
+!hhmmhmllmm
+|-
+![[10 Hit Combo 4 (King)|1, 2, 1, 1, 3, 3, 4, 4, 1, 1]]
+!88
+!hhmmhmllmm
+|-
+![[10 Hit Combo 5 (King)|1, 2, 1, 1, 3, 3, 4, 3, 2, 1+2]]
+!101
+!hhmmhmlll
+|}
+[[Category:Moves Lists]]
+[[Category:King Moves]]
+[[Category:Tekken 5: DR Moves Lists]]

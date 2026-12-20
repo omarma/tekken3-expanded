@@ -153,6 +153,13 @@ def full(key, out, catalogue=None):
         on = dict(moves={a.m.names[i]: dict(record=r.number) for i, r in a.rec_of.items()})
         made = dr_camera.pack(out / f'{name}-DR-camera.txt', on, tracks, ROOT / 'dr' / key / 'moveset' / 'sheet.tsv', log=lambda *_: None)
         print(f'{name}: {made} camera tracks')
+    # DR's win pose cameras (each pose's animated shot), read from the ISO's ceremony bank; the engine plays them
+    # over the round's end camera while the winner is in a DR win pose.
+    import win_cameras
+    (out / f'{name}-DR-win-camera.txt').unlink(missing_ok=True)
+    back = dr_profile.profile(key, 'moveset').get('WIN_CAMERA', {}).get('BACK')
+    wins = win_cameras.write(a, out / f'{name}-DR-win-camera.txt', log=lambda *_: None, back=back)
+    if wins: print(f'{name}: {wins} win pose cameras')
     # The character's own strong-hit effect, DR's images (the runtime plays it while the fighter is on
     # this pack of moves).
     import effects
@@ -197,7 +204,8 @@ def full(key, out, catalogue=None):
     states = collections.Counter()
     for (what, state, rule), n in counts: states[state] += n
     print(f'{name}: {len(a.pk.recs)} records ({len(a.rec_of)} from DR), {len(combat)} bytes; ' + ', '.join(f'{s} {n}' for s, n in sorted(states.items())) + f' -> {out}')
-    if effect: print(f'{name}: strong-hit effect, {effect[1]} images from the {effect[0]} of DR')
+    if effect: print(f'{name}: strong-hit effect, {effect[1]} images from the {effect[0]} of DR' +
+                     (f', on {effect[2]} turned squares' if effect[2] > 1 else ''))
     return a
 
 

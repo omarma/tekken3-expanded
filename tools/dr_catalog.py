@@ -3,12 +3,12 @@
     python tools/dr_catalog.py <roster>
 
 The game reads dr-characters.txt in the TTT1 catalogue
-(src/tekken3_ttt1_roster.c): one line a DR character, "<key> <TTT1 moveset>
+(src/tekken3_ttt1_catalog.c): one line a DR character, "<key> <TTT1 moveset>
 <arena> <hands> <radical>", in the order of CHARACTERS below, which gives the
 IDs (41, 42...). Every character of the DR page is listed: the ones this
 import makes (tools/dr_import_version.py CHARACTERS, from dr/released.txt)
 when their <Radical>-DR-* pack is complete (PACK, and the interface files in
-the format the game checks, load_ui in src/tekken3_ttt1_roster.c: the game
+the format the game checks, load_ui in src/tekken3_ttt1_catalog.c: the game
 leaves a character out when its interface fails, but a missing combat file
 would only show in a fight); the others, not released, with their screen
 images alone and "locked" at the end of the line, "<key> - - - <radical>

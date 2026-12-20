@@ -1,0 +1,10 @@
+# The face expressions of the win and intro poses (tools/psp/dr_v2/faces.py): DR move, first and last frame of the
+# move, the expression of the costume's .face. Measured on DR's animated face 2026-12-19; talking left as it is.
+# 1 pain, 2 eyes closed, 3 cry, 4 smirk
+Pl_Start_A	73	111	2
+Pl_Win_A	157	191	3	# the cry within his words
+Pl_Win_D	51	67	2
+Pl_Win_E	151	163	2
+Pl_Win_G	111	176	3	# cries
+Pl_Win_G	265	311	2
+Pl_Win_H_n	237	275	3	# a cry (its face animation starts at frame 225)

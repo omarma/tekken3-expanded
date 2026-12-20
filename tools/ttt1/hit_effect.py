@@ -17,7 +17,7 @@ image k at column k % 2 and row k // 2; palette at (16 * player, 503)).
 Only the first image's palette keeps the semi-transparency bit, as in the
 original packs. T3 plays the whole pack, one image per frame, and fades the
 last 10 out itself like TTT1; its length comes from a per-character table
-(22 or 30, src/tekken3_ttt1_roster.c, effect_headers): the pack has the
+(22 or 30, src/tekken3_ttt1_fight_setup.c, tekken3_roster_effect_headers): the pack has the
 length of the TTT1 effect, image for image.
 """
 import struct
@@ -98,7 +98,7 @@ HFX_PALETTE_FADE = 1                             # flag: fade through the palett
 
 def hfx_pack(vram_bytes, player=0, count=T3_FRAMES, order=None, palette=None):
     """64 x 64 pack (F12): the TTT1 images as they are, which the runtime
-    puts in upper VRAM (src/tekken3_ttt1_combat.c, hit_effect_64) instead of
+    puts in upper VRAM (src/tekken3_hit_effects.c, hit_effect_64) instead of
     the 32 x 32 of the T3 pack, which stays the fallback. Little-endian:
 
       char[4] 'HFX6', u16 version 1, u16 images n, u16 side (64),

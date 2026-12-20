@@ -12,12 +12,17 @@ same rules as the first chain's:
 - the swing: DR's, a marked sound, last (the runtime plays it in place of the engine's whoosh);
 - the timed sounds of the other fighter (property 0x815B: a throw's victim): a sample goes on the
   record's own script (who plays a sample does not matter); a cry goes on the script of the record
-  the victim plays, at the same frame, so that it is said in the victim's voice;
+  the victim plays, at the same frame, so that it is said in the victim's voice; a K.O. cry asked of
+  the other fighter as well (R197);
 - a voice line (property 0x815E at a frame, 0xccnn: line nn of the container of DR character cc, the
   character's own number: Jin 0x09nn, Paul 0x00nn; 0x80DD beside it is the same line's number in
   the game): the pack's sound LINE + nn started there and stopped on the pose's last frame (not at
   DR's 0x80DE); the high byte is the container's (the character's), and a 0x815E DR does not fire
   at its frame (0x8000 | n) is said at the frame of 0x80DD.
+
+A move of more than 255 frames is cut into records (R28): each timed sound, voice line and cry of the
+other fighter goes on the record that holds its frame, counted from that record's start, in an event
+script of its own (R198, as R190 does for entries and timed properties).
 
 A record's list holds three entries at most (the engine reads three). Without a table for the
 character, the records keep no sound and the coverage says so.
@@ -65,6 +70,16 @@ def victim(a, move):
     return found.pop() if len(found) == 1 else None
 
 
+CRIES = (2, 3, 4)                    # attack, hurt and K.O. cries: said in the voice of who plays the record
+
+
+def pieces_of(rec):
+    """The last frame a timed sound may take on each record a move is cut into (R28): the first record's
+    poses, then 255 frames a record."""
+    more = getattr(rec, 'more', None) or []
+    return [max(len(rec.poses) - 1, 1)] + [max(len(more[i:i + 255]) - 1, 1) for i in range(0, len(more), 255)]
+
+
 def apply(assembly, first_script):
     """Gives every record made from a DR move its sounds; returns the event scripts made ({id: entries})
     and the timed codes the table has no sound for."""
@@ -82,7 +97,7 @@ def apply(assembly, first_script):
     holder = {v: move for move, v in held.items() if v is not None}
     for move in a.rec_of:
         for frame, pid, value in m.properties(move):
-            if pid != OTHER or frame & 0x8000 or value >> 12 not in (2, 3): continue
+            if pid != OTHER or frame & 0x8000 or value >> 12 not in CRIES: continue
             v = held[move] if held[move] is not None else holder.get(move)       # the victim's move, or the thrower's
             if v is None: a.cover.add('sounds', 'to do', 'R82', m.names[move], f"the other's cry {value:#06x}: no record the other fighter plays")
             else: theirs[v].append((frame, value))
@@ -100,7 +115,7 @@ def apply(assembly, first_script):
             if impact is None:
                 impact = next(n for top, n in rules['impact']['kick' if kick else 'punch'] if damage <= top)
             if impact: new.append(mark(7, impact))
-        events = []
+        raw = []                                 # (frame in the whole move, entry without its frame)
         props, last = m.properties(move), max(len(rec.poses) - 1, 1)
         for frame, pid, value in props:
             if pid == LINE and frame & 0x8000:
@@ -110,7 +125,6 @@ def apply(assembly, first_script):
                 if not said: continue
                 frame = said[0]
             if frame & 0x8000: continue
-            at = min(max(1, frame), last)
             if pid == LINE:
                 # The high byte is the character's line container (Jin 9, Devil Jin 0x1D, Paul 0); it is
                 # the DR character's number for Jin and Paul, not for Devil Jin (26): not tested.
@@ -121,24 +135,36 @@ def apply(assembly, first_script):
                 # same line after 2.6 s; the line ends before the pose does.
                 n = value & 0xff
                 line = MS.MARK | (MS.SND.LINE + n)
-                events.append(at | 1 << 12 | (1 << 12 | line) << 16)
-                if not getattr(rec, 'more', None): events.append(last | 1 << 12 | line << 16)
+                raw.append((frame, 1 << 12 | (1 << 12 | line) << 16))
+                if not getattr(rec, 'more', None): raw.append((last, 1 << 12 | line << 16))
                 a.lines[n] = LINE_LEVEL
                 continue
-            if pid not in (TIMED, OTHER) or (pid == OTHER and (not value or value >> 12 in (2, 3))): continue
+            if pid not in (TIMED, OTHER) or (pid == OTHER and (not value or value >> 12 in CRIES)): continue
             code = value >> 12
             timed = table['timed'].get(f'{value:#06x}') or (f'c{value & 0xfff}' if code in (1, 6, 7) else None)
-            if code in (2, 3): events.append(at | 1 << 12 | value << 16)
-            elif timed in index: events.append(at | 1 << 12 | mark(7, timed) << 16)
+            if code in (2, 3): raw.append((frame, 1 << 12 | value << 16))
+            elif timed in index: raw.append((frame, 1 << 12 | mark(7, timed) << 16))
             else: left[f'{value:#06x}'] += 1
-        events += [min(max(1, f), last) | 1 << 12 | v << 16 for f, v in theirs.get(move, ())]
-        if not attack and not events and cry is None: continue
+        raw += [(f, 1 << 12 | v << 16) for f, v in theirs.get(move, ())]
+        pieces = pieces_of(rec)
+        events, later = [], collections.defaultdict(list)
+        for frame, entry in raw:
+            k = min(max(frame - 1, 0) // 255, len(pieces) - 1)
+            at = min(max(1, frame - 255 * k), pieces[k])
+            (later[k] if k else events).append(at | entry)
+        rec.later_sounds = {}
+        if not attack and not events and not later and cry is None: continue
         if events:
             if cry is not None: events.append(1 | 1 << 12 | cry << 16)
             sid = first_script + len(scripts)
             scripts[sid] = sorted(events, key=lambda x: x & 0xfff) + [0]
             new.append(SCRIPT | sid)
         elif cry is not None: new.insert(0, cry)
+        for k, entries in sorted(later.items()):
+            sid = first_script + len(scripts)
+            scripts[sid] = sorted(entries, key=lambda x: x & 0xfff) + [0]
+            rec.later_sounds[k] = [SCRIPT | sid]
+            a.cover.add('sounds', 'converted', 'R198', m.names[move], f'{len(entries)} timed sounds on its record {k + 1}')
         if attack:
             new.append(mark(6, own.get('swing') or rules['swing']['kick' if kick else 'punch']))
         rec.sounds = new[:3]

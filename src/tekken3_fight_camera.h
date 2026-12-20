@@ -18,5 +18,8 @@ static inline uint32_t tekken3_fight_focal_policy(uint32_t focal, int enabled,
 }
 
 uint32_t tekken3_fight_camera_focal(CPUState* cpu);
+/* The same for the combat view (camera 0) at projection focal, the option, the
+ * margin and the mode of the moment: what its distance is fitted with. */
+uint32_t tekken3_fight_camera_fit(uint32_t focal);
 void tekken3_fight_camera_capture_yaw(CPUState* cpu);
 int32_t tekken3_fight_camera_yaw(void);

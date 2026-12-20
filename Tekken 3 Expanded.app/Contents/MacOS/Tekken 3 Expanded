@@ -1,0 +1,29 @@
+#!/bin/bash
+# Tekken 3 Expanded on macOS: the program players start (the release ships it).
+# No option, or only --setup and --settings: the game once it is set up, else
+# the setup (Setup Tekken 3.command). Any other option: the command line
+# without a window, launcher/headless.py (README, "Command line").
+cd "$(dirname "$0")/../../.." || exit 1
+case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x86_64 ;; esac
+# A release downloaded with a browser is quarantined: once this app may open,
+# so may the Python beside it (Gatekeeper would stop it unsigned).
+if xattr -p com.apple.quarantine "runtime/python-$arch/bin/python3" >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine runtime 2>/dev/null
+fi
+python=""
+for p in "runtime/python-$arch/bin/python3" .setup/venv/bin/python; do
+    [ -x "$p" ] && { python=$p; break; }
+done
+window=1
+for a in "$@"; do
+    case "$a" in --setup|--settings|-psn_*) ;; *) window=0 ;; esac
+done
+if [ $window -eq 0 ]; then
+    [ -n "$python" ] || { echo "Tekken 3 Expanded: its Python is missing from this folder (runtime/python-$arch). Extract the whole release ZIP again."; exit 1; }
+    exec "$python" -I -u launcher/headless.py "$@"
+fi
+if [ -n "$python" ] && [[ " $* " != *" --setup "* ]] \
+   && "$python" -I -c 'import sys; sys.path.insert(0, "launcher"); import setup_backend as b; sys.exit(not b.ready())' 2>/dev/null; then
+    exec "$python" -I -c 'import sys; sys.path.insert(0, "launcher"); import setup_backend as b; b.launch_game(settings="--settings" in sys.argv[1:])' "$@"
+fi
+exec open "Setup Tekken 3.command"

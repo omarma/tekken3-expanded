@@ -20,7 +20,7 @@
  * ("random", or "game": the card's value).
  *
  * The draw: from 0x8004F3B0, which picks each fight's arena and music (TTT1
- * Characters' wrapper, src/tekken3_ttt1_roster.c), one draw per fight
+ * Characters' wrapper, src/tekken3_ttt1_fight_setup.c), one draw per fight
  * between REMIXED and ARCADE with the host's generator, as the CPU draws its
  * moveset. A Continue (a human side handed to the CPU in the fight)
  * fights the same fight again and keeps it. The draw lives in
@@ -37,6 +37,7 @@
 #include "memcard.h"
 #include "mod_plugins.h"
 #include "tekken3_game.h"
+#include "tekken3_context.h"
 #include "tekken3_moveset_draw.h"
 #include "tekken3_round_music.h"
 #include <stdint.h>
@@ -44,9 +45,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#define LOG_MODULE "BGM SELECT"
+#include "tekken3_log.h"
 
-enum { MUSIC_OPTION = 0x80097f05u, ROWS = 0x800b908cu,
-       FIRST_VALUE = 0x80097f06u, LAST_VALUE = 0x80097f04u,
+enum { MUSIC_OPTION = 0x80097f05u,
        ENTRIES = 0x80024fd0u, MUSIC_PLAY = 0x8006ae14u };
 enum { GAME_ROWS = 9, ROW_SIZE = 20 };
 enum { REMIXED = TEKKEN3_BGM_REMIXED, ARCADE = TEKKEN3_BGM_ARCADE, SILENT = TEKKEN3_BGM_SILENT, RANDOM, VALUES };
@@ -58,7 +60,6 @@ static uint64_t draw_state;
 static uint32_t mem;                     /* +0 the row's value, +1 the fight's draw (0 none, 1 + version) */
 static uint32_t label_list;
 static int shown = -1;                   /* the row's value last seen */
-static int continuing;
 static unsigned fights, events;          /* draws; draws and Continues (the log) */
 
 static void setting_path(char *out, size_t size) {
@@ -88,7 +89,7 @@ static void read_setting(void) {
     const char *seed = getenv("TEKKEN3_BGM_SEED");
     tekken3_moveset_seed(&draw_state, seed && *seed ? strtoull(seed, NULL, 0)
         : (uint64_t)time(NULL) * 1000003u + (uint64_t)clock() + (uint64_t)(uintptr_t)&draw_state);
-    if (random_on) fprintf(stderr, "BGM SELECT: RANDOM%s\n", forced ? " (TEKKEN3_BGM_SELECT)" : "");
+    if (random_on) LOG_INFO("RANDOM%s", forced ? " (TEKKEN3_BGM_SELECT)" : "");
 }
 
 static unsigned card_value(void) {
@@ -111,11 +112,11 @@ static int name_is(uint32_t a, const char *s) {
  * last rows the difficulty and the speaker (as tekken3_game_options.c), the
  * row's value the game's byte or ours. */
 static uint32_t bgm_row(void) {
-    if (psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_OPTIONS || psx_mod_read_word(ROWS) != FIRST_VALUE ||
-        psx_mod_read_word(ROWS + (GAME_ROWS - 1) * ROW_SIZE) != LAST_VALUE)
+    if (psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_OPTIONS || psx_mod_read_word(TEKKEN3_OPTIONS_ROWS) != TEKKEN3_OPTION_DIFFICULTY ||
+        psx_mod_read_word(TEKKEN3_OPTIONS_ROWS + (GAME_ROWS - 1) * ROW_SIZE) != TEKKEN3_OPTION_SPEAKER)
         return 0;
     for (unsigned i = 0; i < GAME_ROWS; i++) {
-        uint32_t row = ROWS + i * ROW_SIZE, value = psx_mod_read_word(row);
+        uint32_t row = TEKKEN3_OPTIONS_ROWS + i * ROW_SIZE, value = psx_mod_read_word(row);
         if ((value == MUSIC_OPTION || value == mem) && name_is(psx_mod_read_word(row + 4), "BGM SELECT")) return row;
     }
     return 0;
@@ -146,7 +147,7 @@ static void menu(void) {
         random_on = v == RANDOM;
         if (!forced) save();
         psx_mod_write_byte(MUSIC_OPTION, (uint8_t)(random_on ? REMIXED : v));
-        fprintf(stderr, "BGM SELECT: set to %s\n", labels[v]);
+        LOG_INFO("set to %s", labels[v]);
     }
     unsigned want = random_on ? RANDOM : card_value();
     if (v != want) psx_mod_write_byte(mem, (uint8_t)want);
@@ -159,20 +160,19 @@ static void draw(const char *when) {
     unsigned v = tekken3_moveset_draw(2, &draw_state) ? ARCADE : REMIXED;
     psx_mod_write_byte(mem + 1, (uint8_t)(1 + v));
     events++;
-    fprintf(stderr, "BGM SELECT: RANDOM, fight %u%s -> %s\n", ++fights, when, labels[v]);
+    LOG_INFO("RANDOM, fight %u%s -> %s", ++fights, when, labels[v]);
 }
 
 void tekken3_bgm_select_fight(void) {
     read_setting();
     if (!mem) return;
     unsigned drawn = psx_mod_read_byte(mem + 1);
-    if (continuing && drawn) {
-        continuing = 0;
-        if (random_on) fprintf(stderr, "BGM SELECT: Continue, the same fight keeps %s\n", labels[drawn - 1]);
+    /* A Continue (tekken3_context.h): the same fight again. */
+    if (tekken3_context()->continuing && drawn) {
+        if (random_on) LOG_INFO("Continue, the same fight keeps %s", labels[drawn - 1]);
         events++;
         return;
     }
-    continuing = 0;
     if (!random_on) { if (drawn) psx_mod_write_byte(mem + 1, 0); return; }
     draw("");
 }
@@ -197,25 +197,10 @@ void tekken3_bgm_select_tick(void) {
      * with the other mods' first allocations: save states find it again. */
     if (!mem) {
         if (!(mem = psx_mod_alloc_guest_memory(4, 4))) return;
-        fprintf(stderr, "BGM SELECT: the fight's draw kept at 0x%08X\n", mem + 1);
+        LOG_INFO("the fight's draw kept at 0x%08X", mem + 1);
     }
     read_setting();
     menu();
-    /* A Continue: in the fight, a human side handed to the CPU (as
-     * src/tekken3_stage_source.c). Any screen but the fight, the loading
-     * screen, the selector or screen 1 ends the match. */
-    static uint16_t was_human[2];
-    unsigned screen = psx_mod_read_half(TEKKEN3_SCREEN);
-    if (screen != TEKKEN3_SCREEN_FIGHT && screen != TEKKEN3_SCREEN_LOADING && screen != TEKKEN3_SCREEN_SELECTOR &&
-        screen != 1) {
-        continuing = 0; was_human[0] = was_human[1] = 0;
-    }
-    if (screen == TEKKEN3_SCREEN_FIGHT)
-        for (unsigned p = 0; p < 2; p++) {
-            uint16_t human = psx_mod_read_half(TEKKEN3_HUMAN + p * 2);
-            if (was_human[p] && !human) continuing = 1;
-            was_human[p] = human;
-        }
 }
 
 /* music_play(n, loop): with RANDOM, in a fight, the fight's version in
@@ -232,7 +217,7 @@ void __wrap_func_8006AE14(CPUState *cpu) {
         static unsigned logged_event = ~0u, logged_piece = ~0u;
         unsigned n = cpu->gpr[4] & 0xffff;
         if (n < 64 && (events != logged_event || n != logged_piece)) {
-            fprintf(stderr, "BGM SELECT: music %u in %s (entry 0x%04X)\n", n, labels[v],
+            LOG_INFO("music %u in %s (entry 0x%04X)", n, labels[v],
                     psx_mod_read_half(ENTRIES + n * 4 + (unsigned)v * 2));
             logged_event = events; logged_piece = n;
         }

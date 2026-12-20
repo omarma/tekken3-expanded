@@ -10,8 +10,12 @@ DR_PACK = dict(
     AIR_OWN=('aDw_ym_', 'aDw_c_'),
     # 6, 7, 8 and 9 DR's 1+2, u+1+2, the flight's 1+2 and its dive (Cross Infernal Destruction) frame by frame
     # (measured in PPSSPP; the flight's sweeps down then up into the sky, which TTT1's Devil Blaster, type 2, did
-    # not: 2026-10-30). Their beams: engine.json.
-    LASERS={'Dv_beam_00': 6, 'Dv_beam_01': 7, 'Dv_beam_03': 8, 'Dv_beam_05': 9, 'Dv_Beam_n': 10, 'Dv_beam_dw': 11},
+    # not: 2026-10-30). Their beams: engine.json. 12 and 13 the 1+2 swept by d or u held in its frames 1 to 20
+    # (Dv_beam_00L / R, Hellfire Blast aimed), their beams turning from the facing by up to 46 degrees as in DR
+    # (DR's turns with the other sign: the two games' worlds mirror each other, L goes into the background);
+    # without them the move played its animation with no beam and no hit (2026-12-18).
+    LASERS={'Dv_beam_00': 6, 'Dv_beam_01': 7, 'Dv_beam_03': 8, 'Dv_beam_05': 9, 'Dv_Beam_n': 10, 'Dv_beam_dw': 11,
+            'Dv_beam_00L': 12, 'Dv_beam_00R': 13},
     # His throw into the laser, Dv_Beam_n, burns the thrown fighter nine times, 40 in all (Tekken 3 dealt the
     # pack's 5 once as he landed).
     THROW_HITS={'Dv_Beam_n': ((61, 5), (66, 5), (71, 5), (76, 5), (81, 4), (112, 4), (122, 4), (127, 4), (132, 4))},

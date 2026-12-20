@@ -27,6 +27,9 @@ static uint64_t mdec_last_color_decode_frame = (uint64_t)0 - 1000u;
  * peers with identical FIFO/tables but different present rates hash equal. */
 static uint64_t mdec_last_color_decode_cycle = (uint64_t)0 - 1000u;
 
+/* Beetle OutFIFO depth: 0x20 words (MDEC_DMACanRead's block size). */
+#define MDEC_OUT_FIFO_BYTES (0x20u * 4u)
+
 enum {
     MDEC_CMD_NOP = 0,
     MDEC_CMD_DECODE = 1,
@@ -881,7 +884,17 @@ uint32_t mdec_read(uint32_t addr) {
     if (!write_ready) status |= 1u << 30;
     if (mdec.enable_dma_out && mdec_dma_read_ready()) status |= 1u << 27;
     if (mdec.enable_dma_in && write_ready) status |= 1u << 28;
-    if (mdec.busy) status |= 1u << 29;
+    /* Bit 29 is Beetle's InCommand (mdec.c MDEC_Read). The hardware decodes
+     * progressively and stalls while its 32-word OutFIFO is full, so a decode
+     * command stays in progress until all but the last FIFO-load of its output
+     * has been read. This model decodes a whole command at once, so derive that
+     * from the unread output instead of clearing the bit at execute time:
+     * libpress DecDCTin spins on this bit before issuing the next frame, and
+     * reporting ready early lets a player issue the next DecDCTin/DecDCTout
+     * while a column DMA is mid-transfer (upstream PR #691). */
+    if (mdec.busy || (mdec.output_pos < mdec.output_size &&
+                      mdec.output_size - mdec.output_pos > MDEC_OUT_FIFO_BYTES))
+        status |= 1u << 29;
     if (mdec.output_pos >= mdec.output_size) status |= 1u << 31;
     mdec.last_status = status;
     return status;

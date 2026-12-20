@@ -13,6 +13,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#define LOG_MODULE "TTT1 characters"
+#include "tekken3_log.h"
 
 extern uint16_t __real_tekken3_outfits_input(int player,uint16_t buttons);
 extern int __real_host_osd_outfit_image(int player,const uint32_t **pixels,int *w,int *h);
@@ -77,7 +79,7 @@ uint16_t __wrap_tekken3_outfits_input(int player,uint16_t buttons) {
         if(selecting && psx_mod_read_byte(0x80098106)==9) {
             if(!locked && (edges&0x0100)) {
                 choice=!choice;
-                fprintf(stderr,"TTT1 characters: P1 highlighted %s\n",choice?tekken3_guest_name():"Jin");
+                LOG_INFO("P1 highlighted %s",choice?tekken3_guest_name():"Jin");
             }
             buttons|=0x0100;
             if((uint16_t)~buttons & 0xf008) {

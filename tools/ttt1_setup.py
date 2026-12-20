@@ -262,15 +262,32 @@ def costumes_of(key):
         yield c, slot, model
 
 
+RECONVERTED = set()     # guests whose costumes reconvert() made again in this run
+
+
 def reconvert(key):
     """An imported guest's costumes converted again as a full import writes them: model, textures,
-    face, springs, .hilt and .stick of each (captures and ROM regions reused)."""
+    face, springs, .hilt and .stick of each (captures and ROM regions reused), then its move packs'
+    hit limbs on the bones of those models (tools/ttt1_retrofit_hit_limbs.py)."""
     sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt1'), str(ROOT / 'tools/ttt1/model')]
-    import ttt1_import as I
+    import ttt1_import as I, ttt1_retrofit_hit_limbs as H
     ram, out = WORK / 'captures' / f'{key}-select-ram.bin', WORK / key / 'guest'
+    limb_maps = {}
     for c, slot, model in costumes_of(key):
         m = I.model(ram, slot, out, key.capitalize(), model.parent, c)
+        limb_maps[c] = m['limbs']
         print(f'  {key} costume {c}: {m["bytes"]} bytes', flush=True)
+    RECONVERTED.add(key)
+    if 1 not in limb_maps: return
+    body = json.loads((WORK / key / 'import-report.json').read_text())['keys']['body']
+    for name, what in H.guest(out, key.capitalize(), ram.read_bytes(), body, limb_maps).items():
+        print(f'  {name}: hit limbs {what}', flush=True)
+
+
+def guest_hit_limbs_step(roster, work):
+    """The guests' move packs with their hit limbs on the bones of their converted models
+    (B235): a guest whose costumes another step of this update already converted again is done."""
+    for key in [k for k in characters() if imported(k) and k not in RECONVERTED]: reconvert(key)
 
 
 def reconvert_costumes(key, what):
@@ -301,6 +318,29 @@ def tetsujin_tail_step(roster, work):
     for folder in folders:
         for stick in sorted(folder.glob('Tetsujin-TTT1-arcade-P*.stick')):
             print(f'  {stick.with_suffix(".tail").name}: {tail.write(stick.with_suffix(".tail"), stick)} quads', flush=True)
+
+
+def tetsujin_donors_step(roster, work):
+    """The donor movesets Tetsujin's list names that the import lacks (B239: Wang, whose
+    import came after the list), each imported as a new import does, with its move list
+    and combos, then Tetsujin-TTT1-donors.txt written again; the roster is staged again
+    from the work files. A donor already there is kept as it is."""
+    if not imported('tetsujin'):
+        print("Tetsujin's movesets: skipped (Tetsujin not imported)", flush=True)
+        return
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import ttt1_import as I
+    entry, out = TABLE['tetsujin'], WORK / 'tetsujin' / 'guest'
+    missing = [d for d in entry['donors'] if not (out / f'Tetsujin@{d.capitalize()}-TTT1-combat.jmv').is_file()]
+    for d in missing:
+        print(f'  Tetsujin@{d.capitalize()}...', flush=True)
+        logged([sys.executable, ROOT / 'tools/ttt1_import.py', 'tetsujin', '--moveset', d], LOGS / f'tetsujin@{d}.log')
+    absent = sorted(set(entry['donors']) - set(I.write_donors('tetsujin', entry, TABLE)))
+    if absent: raise RuntimeError(f'Tetsujin: movesets not imported: {", ".join(absent)}')
+    if missing:
+        run([sys.executable, ROOT / 'tools/ttt1/movelist.py', 'tetsujin'], cwd=ROOT)
+        run([sys.executable, ROOT / 'tools/ttt1/combos.py', 'donors', 'tetsujin'], cwd=ROOT)
+    print(f"  Tetsujin: {len(entry['donors'])} movesets" + (f", new: {', '.join(missing)}" if missing else ''), flush=True)
 
 
 def hitspark():
@@ -335,10 +375,33 @@ def hands_step(roster, work):
     import ttt1_retrofit_hands as H
     H.main([WORK if work else roster])     # WORK: the guests' own folders and the roster
     if work: return                        # staged again from the table after the steps
+    grip_column(roster)
+
+
+def grip_column(roster):
+    """guests.txt's fourth column again from the table (ttt1_stage_roster.grip)."""
+    from ttt1_stage_roster import grip
     listed = roster / 'guests.txt'
     lines = [l.split() for l in listed.read_text(encoding='utf-8').splitlines() if l.split()]
-    listed.write_text(''.join(' '.join([*(w + ['-', '-'])[:3], TABLE.get(w[0], {}).get('hands', '--')]) + '\n'
+    listed.write_text(''.join(' '.join([*(w + ['-', '-'])[:3], grip(TABLE.get(w[0], {}))]) + '\n'
                               for w in lines), encoding='utf-8')
+
+
+def hand_rest_step(roster, work):
+    """The hand pose at rest (hand_rest, B223): guests.txt only."""
+    grip_column(roster)
+
+
+def guest_engine_step(roster, work):
+    """Each guest's engine data, until then a table of the game's own (VS tint,
+    Tekken Force bosses, hidden boss, fist reach, TTT stage), in its
+    <Name>-TTT1-engine.txt (tools/ttt1_stage_roster.py engine_text), for the
+    guests guests.txt lists. Written in the roster with or without the work
+    files: the restaging writes the same."""
+    import ttt1_stage_roster as R
+    listed = roster / 'guests.txt'
+    keys = [l.split()[0] for l in listed.read_text(encoding='utf-8').splitlines() if l.split()] if listed.is_file() else []
+    R.write_engine(roster, TABLE, keys)
 
 
 def hand_fists_step(roster, work):
@@ -420,6 +483,18 @@ def tetsujin_name_step(roster, work):
         I.sounds(ram, indexes, TABLE['tetsujin']['sound'], out, 'Tetsujin' + own)
 
 
+def training_combos_step(roster, work):
+    """The COMBO TRAINING packs again from tools/data/combos (B250): as a new import does
+    from the work files, staged again after the steps; without them, straight into the
+    roster, for the packs it already has."""
+    if work:
+        run([sys.executable, ROOT / 'tools/ttt1/combos.py', 'build'], cwd=ROOT)
+        return
+    sys.path.insert(0, str(ROOT / 'tools/ttt1'))
+    import combos
+    print(f'  {len(combos.refresh(roster))} packs changed', flush=True)
+
+
 UPDATE_STEPS = {'hands': hands_step,
                 'devil-jin': lambda roster, work: devil_jin(),
                 'panda-tiger': lambda roster, work: panda_tiger(),
@@ -444,7 +519,13 @@ UPDATE_STEPS = {'hands': hands_step,
                 'waist-faces': lambda roster, work: (half_welds_step(roster, work), native_models()),
                 'tetsujin-name': tetsujin_name_step,
                 'cache-welds': lambda roster, work: (half_welds_step(roster, work), native_models()),
-                'window-kinds': window_kinds_step}
+                'window-kinds': window_kinds_step,
+                'hand-rest': hand_rest_step,
+                'guest-engine': guest_engine_step,
+                'spring-pieces': lambda roster, work: (half_welds_step(roster, work), native_models()),
+                'guest-hit-limbs': guest_hit_limbs_step,
+                'tetsujin-donors': tetsujin_donors_step,
+                'training-combos': training_combos_step}
 
 
 def update(roster):

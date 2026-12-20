@@ -32,8 +32,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Select name"
+#include "tekken3_log.h"
 
-enum { PICK_RETURN = 0x8010dc08u, MODEL_MAP = 0x800958c4u };
+enum { PICK_RETURN = 0x8010dc08u };
 enum {
     PICK_SOUND = 0x50f4, PICK_CALL = 0x0c01d4ef,
     RATE = 44100, NAME_SOUND = 1025, CACHE_MAX = 96
@@ -111,7 +113,7 @@ static int native_name(unsigned model, unsigned tone, Name *out) {
         out->pcm = decode(arc + body + at, bytes, rate, &out->frames);
         out->scale = (int)lrint(level * 4096);
         ok = out->pcm != NULL;
-        if (ok) fprintf(stderr, "Select name: model %u tone %u, sample %u, %u frames (%.0f Hz), level %d/4096\n",
+        if (ok) LOG_INFO("model %u tone %u, sample %u, %u frames (%.0f Hz), level %d/4096",
                         model, tone, vag, out->frames, rate, out->scale);
     }
     free(head); free(arc);
@@ -144,7 +146,7 @@ static int guest_name(unsigned id, Name *out) {
     boost = boost < 0 ? 0 : boost > 800 ? 800 : boost;
     out->frames = frames;
     out->scale = boost * 4096 / 100;
-    fprintf(stderr, "Select name: guest %u from %s, %u frames\n", id, path, frames);
+    LOG_INFO("guest %u from %s, %u frames", id, path, frames);
     return 1;
 }
 
@@ -156,9 +158,9 @@ static const Name *name_for(unsigned id, unsigned costume) {
     else {
         if (a == 0x22) return NULL;                     /* Eddy's third costume: no name */
         /* A costume without a model of its own: the first costume's. */
-        if (a < 0x5c && (int8_t)psx_mod_read_byte(MODEL_MAP + a) < 0) a = id * 4;
+        if (a < 0x5c && (int8_t)psx_mod_read_byte(TEKKEN3_MODEL_MAP + a) < 0) a = id * 4;
         uint32_t record = psx_mod_read_word(TEKKEN3_FIGHTER_RECORDS + 4 * (a >= 0x5d ? 0x58 : a));
-        int m = a < 0x5c ? (int8_t)psx_mod_read_byte(MODEL_MAP + a) : -1;
+        int m = a < 0x5c ? (int8_t)psx_mod_read_byte(TEKKEN3_MODEL_MAP + a) : -1;
         if (m < 0 || !record) return NULL;
         model = (unsigned)m;
         tone = psx_mod_read_byte(record + 8) == 0x15 ? 11 : 0;
@@ -171,8 +173,8 @@ static const Name *name_for(unsigned id, unsigned costume) {
     n->key = key;
     uint64_t t0 = tekken3_host_ns();
     if (!(guest ? guest_name(id, n) : native_name(model, tone, n)))
-        fprintf(stderr, "Select name: no name for character %u costume %u\n", id, costume + 1);
-    fprintf(stderr, "Select name: loaded in %.2f ms\n", (tekken3_host_ns() - t0) / 1e6);
+        LOG_WARNING("no name for character %u costume %u", id, costume + 1);
+    LOG_INFO("loaded in %.2f ms", (tekken3_host_ns() - t0) / 1e6);
     return n->pcm ? n : NULL;
 }
 
@@ -193,7 +195,7 @@ void tekken3_select_name_pick(CPUState *cpu) {
     voices[player] = (Voice){n, 0};
     /* The fast loads wait for it, as for the mode's sound (src/tekken3_main_menu.c). */
     if (n) tekken3_main_menu_hold_sound((int)(n->frames / 735) + 2);
-    fprintf(stderr, "Select name: P%u character %u costume %u%s (%u frames)\n", player + 1, id, costume + 1,
+    LOG_INFO("P%u character %u costume %u%s (%u frames)", player + 1, id, costume + 1,
             n ? "" : ", silent", n ? n->frames : 0);
 }
 

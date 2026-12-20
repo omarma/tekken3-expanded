@@ -34,6 +34,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Cine trigger"
+#include "tekken3_log.h"
 
 enum { TRIGGERS_MAX=32, CINE_SCENE_BLACK=1 };
 typedef enum { EV_ARCADE_END, EV_BOSS, EV_MODE_START, EV_MODE_END, EV_ATTRACT, EV_THEATER, EV_COUNT } Event;
@@ -71,11 +73,11 @@ int tekken3_cine_triggers_load(const char *dir) {
         for(char *s=strtok(line," \t\r\n");s && n<16;s=strtok(NULL," \t\r\n")) w[n++]=s;
         if(!n) continue;
         if(!strcmp(w[0],"triggers") && n==2) { version=atoi(w[1]); continue; }
-        if(version!=1) { fprintf(stderr,"Cine triggers: %s does not start with \"triggers 1\"\n",path); break; }
+        if(version!=1) { LOG_WARNING("%s does not start with \"triggers 1\"",path); break; }
         int e=0;
         while(e<EV_COUNT && strcmp(w[0],event_names[e])) e++;
-        if(e==EV_COUNT) { fprintf(stderr,"Cine triggers: %s line %d: event \"%s\" ignored\n",path,lineno,w[0]); continue; }
-        if(trigger_count==TRIGGERS_MAX) { fprintf(stderr,"Cine triggers: more than %d, line %d on ignored\n",TRIGGERS_MAX,lineno); break; }
+        if(e==EV_COUNT) { LOG_WARNING("%s line %d: event \"%s\" ignored",path,lineno,w[0]); continue; }
+        if(trigger_count==TRIGGERS_MAX) { LOG_WARNING("more than %d, line %d on ignored",TRIGGERS_MAX,lineno); break; }
         Trigger *t=&triggers[trigger_count];
         memset(t,0,sizeof *t);
         t->event=(Event)e; t->p1_id=-2; t->then=e==EV_ARCADE_END?THEN_CREDITS:THEN_ATTRACT;
@@ -101,17 +103,17 @@ int tekken3_cine_triggers_load(const char *dir) {
             else if(!strcmp(w[k],"slot")) t->slot=atoi(v);
             else if(!strcmp(w[k],"every")) t->every=atoi(v)>0?atoi(v):1;
             else if(!strcmp(w[k],"rotation")) { t->rotation=atoi(v); if(t->rotation<2 || t->rotation>4) ok=0; }
-            else fprintf(stderr,"Cine triggers: %s line %d: \"%s\" ignored\n",path,lineno,w[k]);
+            else LOG_WARNING("%s line %d: \"%s\" ignored",path,lineno,w[k]);
         }
         if(t->movie[0] && (t->cine[0] || t->event!=EV_ARCADE_END || t->frames<=0 || t->width<=0 || t->height<=0)) ok=0;
-        if(!ok || (!t->cine[0] && !t->movie[0])) { fprintf(stderr,"Cine triggers: %s line %d: bad trigger\n",path,lineno); continue; }
+        if(!ok || (!t->cine[0] && !t->movie[0])) { LOG_WARNING("%s line %d: bad trigger",path,lineno); continue; }
         if(!t->p1[0]) t->p1_id=-1;
         if(t->event!=EV_ARCADE_END && t->event!=EV_ATTRACT)
-            fprintf(stderr,"Cine triggers: line %d, \"%s\": not played yet\n",lineno,event_names[t->event]);
+            LOG_INFO("line %d, \"%s\": not played yet",lineno,event_names[t->event]);
         trigger_count++;
     }
     fclose(f);
-    fprintf(stderr,"Cine triggers: %s, %d triggers\n",path,trigger_count);
+    LOG_INFO("%s, %d triggers",path,trigger_count);
     return trigger_count;
 }
 
@@ -139,9 +141,9 @@ static int credits;                 /* 1: on the way to the credits */
  * then put back once the credits run. The mode is the Arcade's again (the
  * scene put it back). */
 static void to_credits(void) {
-    fprintf(stderr,"Cine trigger: \"%s\" over, the credits\n",active?active->cine:"?");
+    LOG_INFO("\"%s\" over, the credits",active?active->cine:"?");
     credits=1;
-    psx_mod_write_byte(0x80097f38,19); psx_mod_write_byte(0x80097f39,8);
+    psx_mod_write_byte(TEKKEN3_NEXT_STATE,19); psx_mod_write_byte(TEKKEN3_NEXT_STATE + 1,8);
     psx_mod_write_half(TEKKEN3_PHASE,0); psx_mod_write_half(TEKKEN3_SCREEN,18);
 }
 static void credits_tick(unsigned state) {
@@ -149,12 +151,12 @@ static void credits_tick(unsigned state) {
     unsigned phase=tekken3_phase();
     if(phase<=2 && psx_mod_read_word(0x800ff2cc)==0x0c03f71eu) {
         psx_mod_write_code_word(0x800ff2cc,0);
-        fprintf(stderr,"Cine trigger: no ending movie\n");
+        LOG_WARNING("no ending movie");
     }
     if(phase>=3) {
         if(!psx_mod_read_word(0x800ff2cc)) psx_mod_write_code_word(0x800ff2cc,0x0c03f71eu);
         credits=0; active=NULL;
-        fprintf(stderr,"Cine trigger: credits, all back to normal\n");
+        LOG_INFO("credits, all back to normal");
     }
 }
 /* The attract, as a demo fight ends: what the scene does without on_done
@@ -171,7 +173,7 @@ enum { CYCLE_TITLE=3, CYCLE_AFTER_EMBU=2 };
 static int titled;                  /* 1: the title after a cinematic, the cycle to put back */
 static void to_attract(void) {
     active=NULL;
-    psx_mod_write_byte(0x80097f38,3); psx_mod_write_byte(0x80097f39,8); psx_mod_write_byte(0x80097f3a,0);
+    psx_mod_write_byte(TEKKEN3_NEXT_STATE,3); psx_mod_write_byte(TEKKEN3_NEXT_STATE + 1,8); psx_mod_write_byte(TEKKEN3_NEXT_STATE + 2,0);
     psx_mod_write_byte(CYCLE,CYCLE_TITLE); titled=1;
     psx_mod_write_half(TEKKEN3_PHASE,0); psx_mod_write_half(TEKKEN3_SCREEN,TEKKEN3_SCREEN_TITLE_LOADING);
 }
@@ -190,20 +192,20 @@ static void title_tick(unsigned state) {
  * Arcade's own ending (target 19, mode 0, stage 10 cleared, the Arcade
  * overlay), player 1 with a trigger. 1 if taken: the handler is skipped. */
 int tekken3_cine_trigger_arcade_end(void) {
-    if(!trigger_count || active || psx_mod_read_byte(0x80097f38)!=19 || psx_mod_read_byte(TEKKEN3_MODE)!=TEKKEN3_MODE_ARCADE ||
-       psx_mod_read_byte(0x800afaac)!=10 || psx_mod_read_word(0x800b2870)!=0x24020014u) return 0;
+    if(!trigger_count || active || psx_mod_read_byte(TEKKEN3_NEXT_STATE)!=19 || psx_mod_read_byte(TEKKEN3_MODE)!=TEKKEN3_MODE_ARCADE ||
+       psx_mod_read_byte(TEKKEN3_MODE_PROGRESS)!=10 || psx_mod_read_word(0x800b2870)!=0x24020014u) return 0;
     unsigned p1=psx_mod_read_half(TEKKEN3_FIGHTER_IDS);
     int i=find(EV_ARCADE_END,p1,0);
     if(i<0) return 0;
     const Trigger *t=&triggers[i];
-    if(!tekken3_cine_prepare(t->cine)) { fprintf(stderr,"Cine trigger: %s cannot be played, the ending movie\n",t->cine); return 0; }
+    if(!tekken3_cine_prepare(t->cine)) { LOG_WARNING("%s cannot be played, the ending movie",t->cine); return 0; }
     active=t;
     /* No loading screen: the last fight's "YOU WIN" goes to black. */
     if(!tekken3_cine_play_scene(NULL,CINE_SCENE_BLACK,t->then==THEN_CREDITS?to_credits:to_attract)) {
-        fprintf(stderr,"Cine trigger: %s could not load its scene, the ending movie\n",t->cine);
+        LOG_WARNING("%s could not load its scene, the ending movie",t->cine);
         active=NULL; return 0;
     }
-    fprintf(stderr,"Cine trigger: arcade-end, player 1 %u: %s\n",p1,t->cine);
+    LOG_INFO("arcade-end, player 1 %u: %s",p1,t->cine);
     return 1;
 }
 
@@ -242,7 +244,7 @@ const char *tekken3_cine_trigger_movie(unsigned p1,int *frames,int *width,int *h
  * from the Embu's first frame (nothing of it drawn yet: the scene goes to
  * state 7 at once, the image black while it loads); the title follows as
  * after the Embu (to_attract: the title through state 2). */
-enum { TARGET=0x80097f38u, TIER=0x80097f1fu, VARIANT=0x80097f20u, PAD_HELD=0x800add68u };
+enum { TIER=0x80097f1fu };
 enum { PAD_L2=0x0001 };
 typedef enum { TURN_TTT, TURN_GUESTS, TURN_V2, TURN_V0, TURN_V1, TURNS } Turn;
 static const char *const turn_keys[TURNS]={"ttt","guests","v2","v0","v1"};
@@ -258,10 +260,10 @@ static const Trigger *rotation_trigger(void) {
 }
 /* Prepared and its TTT stage there (asked, then let go: forced as it plays). */
 static int playable(const Trigger *t) {
-    if(!tekken3_cine_prepare(t->cine)) { fprintf(stderr,"Cine trigger: %s cannot be played, the Embu\n",t->cine); return 0; }
+    if(!tekken3_cine_prepare(t->cine)) { LOG_WARNING("%s cannot be played, the Embu",t->cine); return 0; }
     int stage=tekken3_cine_ttt_stage();
     if(stage<0) return 1;
-    if(!tekken3_ttt_stage_force(stage)) { fprintf(stderr,"Cine trigger: TTT stage %d unavailable, the game's own Embu\n",stage); return 0; }
+    if(!tekken3_ttt_stage_force(stage)) { LOG_WARNING("TTT stage %d unavailable, the game's own Embu",stage); return 0; }
     tekken3_ttt_stage_force(-1);
     return 1;
 }
@@ -289,7 +291,7 @@ extern void __real_func_8004F8F8(CPUState *cpu);
 void __wrap_func_8004F8F8(CPUState *cpu) {
     const Trigger *t=rotation_trigger();
     if((cpu->pc==0 || cpu->pc==0x8004f8f8) && cpu->gpr[4]==3 && !active && (t || tekken3_ttt1_embu_cast_active())) {
-        unsigned tier=psx_mod_read_byte(TIER),pad=psx_mod_read_half(PAD_HELD);
+        unsigned tier=psx_mod_read_byte(TIER),pad=psx_mod_read_half(TEKKEN3_PAD_HELD);
         /* L1 / R1 / L1 + R1 taken by the game (its variant within the tier): kept. */
         int forced=tier && ((pad==4 && tier>=1) || pad==8 || (pad==12 && tier>=2));
         leave_l2=pad==PAD_L2 && t && playable(t);
@@ -304,17 +306,17 @@ extern void __real_func_8004FA60(CPUState *cpu);
 void __wrap_func_8004FA60(CPUState *cpu) {
     if(leave_seen && (cpu->pc==0 || cpu->pc==0x8004fa60)) {
         leave_seen=0;
-        if(psx_mod_read_byte(TARGET)==6) {
-            unsigned variant=psx_mod_read_byte(VARIANT);
+        if(psx_mod_read_byte(TEKKEN3_NEXT_STATE)==6) {
+            unsigned variant=psx_mod_read_byte(TEKKEN3_EMBU_VARIANT);
             guests_turn=leave_turn==TURN_GUESTS;
             if(leave_turn>=0) {
-                psx_mod_write_byte(VARIANT,(uint8_t)turn_variant[leave_turn]);
+                psx_mod_write_byte(TEKKEN3_EMBU_VARIANT,(uint8_t)turn_variant[leave_turn]);
                 if(leave_turn==TURN_TTT) planned=rotation_trigger();
-                fprintf(stderr,"Cine trigger: Embu rotation, %s%s (variant %u put at %u)\n",
+                LOG_INFO("Embu rotation, %s%s (variant %u put at %u)",
                         leave_turn==TURN_TTT?planned->cine:turn_keys[leave_turn],leave_l2?" (L2)":"",
                         variant,turn_variant[leave_turn]);
             } else
-                fprintf(stderr,"Cine trigger: Embu rotation, the game's variant %u (L1 / R1)\n",variant);
+                LOG_INFO("Embu rotation, the game's variant %u (L1 / R1)",variant);
         }
         leave_turn=-1;
     }
@@ -332,17 +334,17 @@ void tekken3_embu_rotation_load(void) {
     if(!tekken3_card_file(path,sizeof path,"embu-rotation.txt",0)) return;
     FILE *f=fopen(path,"r");
     if(!f) return;
-    if(fscanf(f,"next %15s variant %u",key,&with)==2 && with==psx_mod_read_byte(VARIANT))
+    if(fscanf(f,"next %15s variant %u",key,&with)==2 && with==psx_mod_read_byte(TEKKEN3_EMBU_VARIANT))
         for(int u=0;u<TURNS;u++) if(!strcmp(key,turn_keys[u])) next_turn=u;
     fclose(f);
-    fprintf(stderr,"Cine trigger: Embu rotation from %s: %s\n",path,next_turn<0?"not this card's":turn_keys[next_turn]);
+    LOG_INFO("Embu rotation from %s: %s",path,next_turn<0?"not this card's":turn_keys[next_turn]);
 }
 void tekken3_embu_rotation_save(void) {
     char path[1024];
     if(next_turn<0 || !tekken3_card_file(path,sizeof path,"embu-rotation.txt",0)) return;
     FILE *f=fopen(path,"w");
-    if(!f) { fprintf(stderr,"Cine trigger: cannot write %s\n",path); return; }
-    fprintf(f,"next %s variant %u\n",turn_keys[next_turn],psx_mod_read_byte(VARIANT));
+    if(!f) { LOG_ERROR("cannot write %s",path); return; }
+    fprintf(f,"next %s variant %u\n",turn_keys[next_turn],psx_mod_read_byte(TEKKEN3_EMBU_VARIANT));
     fclose(f);
 }
 
@@ -351,22 +353,22 @@ static void play(const Trigger *t,unsigned variant) {
      * Stages off, no pack, no upper VRAM): the game's own Embu. */
     int stage=tekken3_cine_ttt_stage();
     if(stage>=0 && !tekken3_ttt_stage_force(stage)) {
-        fprintf(stderr,"Cine trigger: TTT stage %d unavailable, the game's own Embu\n",stage); return;
+        LOG_WARNING("TTT stage %d unavailable, the game's own Embu",stage); return;
     }
     active=t;
     if(!tekken3_cine_play_scene(NULL,CINE_SCENE_BLACK,t->then==THEN_CREDITS?to_credits:to_attract)) {
-        fprintf(stderr,"Cine trigger: %s could not load its scene, the Embu\n",t->cine);
+        LOG_WARNING("%s could not load its scene, the Embu",t->cine);
         if(stage>=0) tekken3_ttt_stage_force(-1);
         active=NULL; return;
     }
-    fprintf(stderr,"Cine trigger: attract, Embu variant %u: %s\n",variant,t->cine);
+    LOG_INFO("attract, Embu variant %u: %s",variant,t->cine);
 }
 static void attract_tick(unsigned state) {
     static unsigned before;
     int entered=state==TEKKEN3_SCREEN_EMBU && before!=TEKKEN3_SCREEN_EMBU;
     before=state;
     if(!entered || !trigger_count || active) return;
-    unsigned variant=psx_mod_read_byte(VARIANT);
+    unsigned variant=psx_mod_read_byte(TEKKEN3_EMBU_VARIANT);
     if(planned) {
         const Trigger *t=planned; planned=NULL;
         play(t,variant);
@@ -375,8 +377,8 @@ static void attract_tick(unsigned state) {
     for(int i=0;i<trigger_count;i++) {
         Trigger *t=&triggers[i];
         if(t->event!=EV_ATTRACT || t->rotation || (t->slot>=0 && t->slot!=(int)variant)) continue;
-        if(t->seen++%t->every) { fprintf(stderr,"Cine trigger: attract, the game's own Embu this time\n"); return; }
-        if(!tekken3_cine_prepare(t->cine)) { fprintf(stderr,"Cine trigger: %s cannot be played, the Embu\n",t->cine); return; }
+        if(t->seen++%t->every) { LOG_INFO("attract, the game's own Embu this time"); return; }
+        if(!tekken3_cine_prepare(t->cine)) { LOG_WARNING("%s cannot be played, the Embu",t->cine); return; }
         play(t,variant);
         return;
     }

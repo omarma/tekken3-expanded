@@ -6,7 +6,7 @@
 Written by install.py beside the arcade stage packs (mods/arcade-stages):
 face-NN-tile-hd.bin (64 x 116) and face-NN-portrait-hd.bin (168 x 252),
 15-bit texels as tools/ttt1/ui.py writes the guests' HD tile and portrait
-(F28), NN the PS1 character ID. src/tekken3_ttt1_roster.c draws the selector
+(F28), NN the PS1 character ID. src/tekken3_ttt1_tiles.c draws the selector
 grids' 32 x 58 tiles and the 126 x 252 portraits from them above native
 resolution, like the guests'.
 

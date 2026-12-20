@@ -6,8 +6,10 @@
  * writes it to the sound driver's register 0xE0 (0x1F0803C0). The driver
  * (measured on the C352 in MAME) goes on to that level's part of the piece at
  * the next step of its grid, from the part's first step: level 1 is a denser
- * part, level 2 the deciding rounds' arrangement, level 3 another part, and
- * 2 again starts level 2's part over. Each part loops on a whole number of
+ * part, level 2 the deciding rounds' arrangement, level 3 level 1's part
+ * again, and 2 again starts level 2's part over: from the fourth round of the
+ * piece on, its second and third parts take turns (measured on the C352 notes
+ * of the twelve pieces, 2026-12-11: GH#281). Each part loops on a whole number of
  * steps; the step is a bar of the piece. A part's first step is an entry,
  * played once, unlike the loop that follows (0x1C's level 1: a stop-time
  * break; most parts: a bar where some of the old part's tracks play on, each
@@ -25,9 +27,10 @@
  * step of levels 1 and 2, and each level's loop (first step, steps), the
  * board's loops found again in the track; where the track's part ends before
  * the loop does, a jump back to the step whose notes on the board best match
- * the ones that would follow. The tracks have no level 3: past the third
- * round of the piece, level 2's part goes on, started over at its fifth,
- * seventh and ninth rounds as on the board. The board's grid is the score's
+ * the ones that would follow. Level 3 is level 1's part: the fourth, sixth
+ * and eighth rounds of the piece go back to it, from its first step (the
+ * track's entry into it, recorded from level 0), and the fifth, seventh and
+ * ninth to level 2's, as on the board. The board's grid is the score's
  * own markers: on two pieces (0x1B's opening, a few steps of 0x1D's level 0)
  * some of them fall off the steps; the steps are used there.
  *
@@ -73,9 +76,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Round music"
+#include "tekken3_log.h"
 
-enum { STREAM = 0x800a05d8u, TRACKS = 0x80024d78u, ROUND_NO = 0x80095484u };
-enum { CUR_FILE = 0x20, START = 0x38, END = 0x3c, TRACK = 0x48,   /* in STREAM */
+enum { TRACKS = 0x80024d78u };
+enum { CUR_FILE = 0x20, START = 0x38, END = 0x3c, TRACK = 0x48,   /* in TEKKEN3_MUSIC_STREAM */
        RESUME_POS = 0x54, RESUME_TRACK = 0x58,   /* the sector and the piece music_stop(1) kept to go on from */
        TRACK_SIZE = 12,
        SECTOR_FRAMES = 2016, STREAM_STRIDE = 8,
@@ -117,7 +122,7 @@ static int enabled(void) {
 
 static int trace(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("TEKKEN3_ROUND_MUSIC_TRACE"); on = e && strcmp(e, "0"); }
+    if (on < 0) on = tekken3_trace_on(TEKKEN3_TRACE_ROUND_MUSIC);
     return on;
 }
 
@@ -125,8 +130,8 @@ static int bcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
 
 /* DsPosToInt of the file being played (the stream's +0x20, minute, second, sector in BCD). */
 static int32_t file_base(void) {
-    return (bcd(psx_mod_read_byte(STREAM + CUR_FILE)) * 60 + bcd(psx_mod_read_byte(STREAM + CUR_FILE + 1))) * 75 +
-           bcd(psx_mod_read_byte(STREAM + CUR_FILE + 2)) - 150;
+    return (bcd(psx_mod_read_byte(TEKKEN3_MUSIC_STREAM + CUR_FILE)) * 60 + bcd(psx_mod_read_byte(TEKKEN3_MUSIC_STREAM + CUR_FILE + 1))) * 75 +
+           bcd(psx_mod_read_byte(TEKKEN3_MUSIC_STREAM + CUR_FILE + 2)) - 150;
 }
 
 static int32_t first_round = 1;   /* the round the game started the piece at */
@@ -140,36 +145,42 @@ static int32_t first_round = 1;   /* the round the game started the piece at */
 void tekken3_round_music_call(CPUState *cpu) {
     if (cpu->pc != 0 && cpu->pc != 0x8006ae14) return;
     const int32_t n = (int32_t)cpu->gpr[4];
-    const int resumed = n > 0 && (int32_t)psx_mod_read_word(STREAM + RESUME_TRACK) == n &&
-                        (int32_t)psx_mod_read_word(STREAM + RESUME_POS) > 0;
-    if (cpu->gpr[5] == 0 && !resumed && psx_mod_read_half(STREAM + TRACK) != (cpu->gpr[4] & 0xffff))
-        first_round = (int32_t)psx_mod_read_word(ROUND_NO);
+    const int resumed = n > 0 && (int32_t)psx_mod_read_word(TEKKEN3_MUSIC_STREAM + RESUME_TRACK) == n &&
+                        (int32_t)psx_mod_read_word(TEKKEN3_MUSIC_STREAM + RESUME_POS) > 0;
+    if (cpu->gpr[5] == 0 && !resumed && psx_mod_read_half(TEKKEN3_MUSIC_STREAM + TRACK) != (cpu->gpr[4] & 0xffff))
+        first_round = (int32_t)psx_mod_read_word(TEKKEN3_ROUND_NO);
 }
 
-/* The board's level at this round: its counter is the number of rounds since the piece's
- * first; past 2 the tracks only have level 2's part. -1 out of a fight. */
-static int wanted_level(int32_t round) {
+/* The board's counter at this round (0x8021F0DC): the rounds since the piece's first, up to
+ * 3, then 2, 3, 2... (0x8019EED4: past 3 it goes back to 2). -1 out of a fight. */
+static int board_level(int32_t round) {
     if (psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_FIGHT) return -1;
     if (round < first_round || first_round < 1) first_round = 1;   /* a save state of an earlier fight */
     const int32_t n = round - first_round;
-    return n <= 0 ? 0 : n == 1 ? 1 : 2;
+    return n <= 0 ? 0 : n <= 2 ? (int)n : (n & 1) ? 3 : 2;
 }
 
+/* The part the board plays at that level: level 3 is level 1's part. */
+static int part_of(int board) { return board == 3 ? 1 : board; }
+
 /* For the TTT stages' pieces (tekken3_ttt_music.c, which mutes T3's XA and plays its own):
- * the board's level at this round, -1 out of a fight or with TEKKEN3_ROUND_MUSIC=0, and in
- * *rounds the round counted from the one the piece started at (0, 1, 2...). */
+ * the level at this round, 0 to 2 (the board's level 3 is given as 2: those pieces' parts
+ * are a design choice of their own, and go on with level 2's past the third round), -1 out
+ * of a fight or with TEKKEN3_ROUND_MUSIC=0, and in *rounds the round counted from the one
+ * the piece started at (0, 1, 2...). */
 int tekken3_round_music_level(int32_t *rounds) {
     if (!enabled()) return -1;
-    const int32_t round = (int32_t)psx_mod_read_word(ROUND_NO);
-    const int level = wanted_level(round);
+    const int32_t round = (int32_t)psx_mod_read_word(TEKKEN3_ROUND_NO);
+    const int level = board_level(round);
     if (rounds) *rounds = round - first_round;
-    return level;
+    return level == 3 ? 2 : level;
 }
 
 static struct { int on, at_lba, at_frame, delta, to_frame, at, to, from_level, to_level, restart; unsigned fired;
                 const Piece *piece; } armed;
 static int32_t last_round = -1;
-static int restart;     /* level 2's part to start over: the board's counter back from 3 to 2 */
+static int restart;     /* level 2's part to start over: the board's counter back from 3 to 2 with
+                           the head still in level 2's part (level 1's was never reached) */
 static int entering = -1; /* the level whose lead-in the head is in (a change landed there), -1: none */
 
 static void disarm(void) {
@@ -181,13 +192,13 @@ static void disarm(void) {
 void tekken3_round_music_tick(void) {
     if (!enabled()) return;
     if (armed.on && cdrom_xa_splice_count() != armed.fired) {
-        fprintf(stderr, "Round music: spliced at step %d to step %d (level %d to %d)\n", armed.at, armed.to,
+        LOG_INFO("spliced at step %d to step %d (level %d to %d)", armed.at, armed.to,
                 armed.from_level, armed.to_level);
         if (armed.restart) restart = 0;
         if (armed.from_level != armed.to_level || armed.restart) entering = armed.to_level;
         armed.on = 0;
     }
-    const int32_t round = (int32_t)psx_mod_read_word(ROUND_NO);
+    const int32_t round = (int32_t)psx_mod_read_word(TEKKEN3_ROUND_NO);
     if (round != last_round) {
         if (psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_FIGHT && round == last_round + 1 && round - first_round >= 4 &&
             !((round - first_round) & 1))
@@ -195,9 +206,9 @@ void tekken3_round_music_tick(void) {
         last_round = round;
     }
     int head = cdrom_xa_read_lba();
-    unsigned piece = psx_mod_read_half(STREAM + TRACK);
+    unsigned piece = psx_mod_read_half(TEKKEN3_MUSIC_STREAM + TRACK);
     if (head < 0 || piece >= 64) { disarm(); restart = 0; entering = -1; return; }
-    int32_t start = (int32_t)psx_mod_read_word(STREAM + START), end = (int32_t)psx_mod_read_word(STREAM + END);
+    int32_t start = (int32_t)psx_mod_read_word(TEKKEN3_MUSIC_STREAM + START), end = (int32_t)psx_mod_read_word(TEKKEN3_MUSIC_STREAM + END);
     const Piece *p = find((uint32_t)(start - file_base()), (uint32_t)(end - file_base()));
     if (!p || head < start || head >= end) { disarm(); restart = 0; entering = -1; return; }
     /* the track's sample the stream has been decoded up to (the head reads the stream's sector
@@ -214,10 +225,15 @@ void tekken3_round_music_tick(void) {
     /* in the lead-in a change landed on, the level is the one it leads into */
     if (entering > level && m_head >= p->part[entering] - p->lead) level = entering;
     else if (entering != level) entering = -1;
-    int want = wanted_level(round);
+    const int board = board_level(round);
+    int want = part_of(board);
     /* out of a fight, and under the level playing (a save state loaded, its rounds counted from
-     * another fight's): the part playing goes on. A piece never goes back a level, as on the board. */
-    if (want < level) want = level;
+     * another fight's): the part playing goes on. A piece goes back a part only from level 2's
+     * to level 1's, at the board's level 3. */
+    if (want < level && !(board == 3 && level == 2)) want = level;
+    /* the board's 2 after 3 starts level 2's part over when the head is in it; from level 1's
+     * part it is a change of level */
+    if (level != 2) restart = 0;
     const Loop *l = &p->loop[level];
     const int again = restart && level == 2 && want == 2;
     const int change = want != level || again;
@@ -241,9 +257,9 @@ void tekken3_round_music_tick(void) {
     const int at_lba = start + (int)(s_at / SECTOR_FRAMES) * STREAM_STRIDE, at_frame = (int)(s_at % SECTOR_FRAMES);
     const int delta = (int)(s_to / SECTOR_FRAMES - s_at / SECTOR_FRAMES) * STREAM_STRIDE, to_frame = (int)(s_to % SECTOR_FRAMES);
     if (change && !(armed.on && armed.to_level == want && armed.restart == again))
-        fprintf(stderr, "Round music: XA track %u, round %d: level %d to %d at step %d\n", p->xa, (int)round, level, want, at);
+        LOG_INFO("XA track %u, round %d: level %d to %d at step %d", p->xa, (int)round, level, want, at);
     if (trace())
-        fprintf(stderr, "Round music trace: head %d start %d level %d want %d: splice at step %d (lba %d frame %d) to step %d (delta %d frame %d)\n",
+        LOG_TRACE(TEKKEN3_TRACE_ROUND_MUSIC, "head %d start %d level %d want %d: splice at step %d (lba %d frame %d) to step %d (delta %d frame %d)",
                 head, (int)start, level, want, at, at_lba, at_frame, to, delta, to_frame);
     cdrom_xa_splice_set(at_lba, at_frame, delta, to_frame);
     armed.on = 1; armed.at_lba = at_lba; armed.at_frame = at_frame; armed.delta = delta; armed.to_frame = to_frame;

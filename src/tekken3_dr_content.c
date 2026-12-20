@@ -4,7 +4,7 @@
  * the game (natives.txt's "dr" lines, the DR characters of dr-characters.txt);
  * off, or without the package, none of it is: natives.txt's "dr" lines are
  * left out (src/tekken3_native_moves.c) and dr-characters.txt is not read
- * (src/tekken3_ttt1_roster.c), so the MOVESET card, CPU MOVESET, the selector
+ * (src/tekken3_ttt1_catalog.c), so the MOVESET card, CPU MOVESET, the selector
  * and the loads never see a <Name>-DR-* file. The runtime calls the activation
  * at boot when the feature is on: a change takes a restart, as TTT Stages.
  *
@@ -27,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Tekken 5 DR Content"
+#include "tekken3_log.h"
 
 enum { SET_OFF = 0, SET_ON = 1, SETTINGS = 2, DEFAULT_SETTING = SET_ON,
        /* Arcade, VS, Team Battle, Time Attack, Survival, Practice, Tekken Ball, Tekken Force. */
@@ -38,7 +40,7 @@ static int enabled;
 static int setting = -1, forced, row = -1, shown = -1;
 
 static void activate(void) {
-    if(!enabled)fprintf(stderr,"Tekken 5 DR Content: on\n");
+    if(!enabled)LOG_INFO("on");
     enabled=1;
 }
 int tekken3_dr_content_enabled(void) { return enabled; }
@@ -85,7 +87,7 @@ static void balance_tick(void) {
     if (v >= 0 && v < SETTINGS && v != shown) {
         shown = v;
         if (!forced) { setting = v; save_setting(); }
-        fprintf(stderr, "Tekken 5 DR Content: DR BALANCE set to %s\n", words[v]);
+        LOG_INFO("DR BALANCE set to %s", words[v]);
     }
 }
 

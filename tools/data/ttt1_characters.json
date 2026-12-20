@@ -1,8 +1,11 @@
 {
-  "_comment": "TTT1 characters absent from Tekken 3. path: route from Xiaoyu (L3,C1), fresh NVRAM + unlock 0x2FE4FC. confirm: the button that picks the variant. Keys read at 0x29EF00 by tools/ttt1_select_probe.lua on 2026-09-23, name checked on a capture. label: name shown on the Tekken 3 selector. The model slot is read from the capture (0x29EF16, costume included: Angel 67, Alex 69). arena: the native whose arena the guest takes (byte 10 of its T3 record), chosen on 2026-09-25 from the lore. thumbnail: archive and file of the TTT1 grid thumbnail in the ROM (tools/ttt1/extract.py), read on 2026-10-04 from the thumbnails picked after the MAME captures; without one (Angel, Alex: shared cell; Tetsujin: hidden cell), tile_box framing. hit_frames: frames of the strong-hit effect in TTT1 (30 by default, 22 for the Mishima lightning), read by tools/ttt1_hit_effect_order.lua.",
+  "_comment": "TTT1 characters absent from Tekken 3. path: route from Xiaoyu (L3,C1), fresh NVRAM + unlock 0x2FE4FC. confirm: the button that picks the variant. Keys read at 0x29EF00 by tools/ttt1_select_probe.lua on 2026-09-23, name checked on a capture. label: name shown on the Tekken 3 selector. The model slot is read from the capture (0x29EF16, costume included: Angel 67, Alex 69). arena: the native whose arena the guest takes (byte 10 of its T3 record), chosen on 2026-09-25 from the lore. thumbnail: archive and file of the TTT1 grid thumbnail in the ROM (tools/ttt1/extract.py), read on 2026-10-04 from the thumbnails picked after the MAME captures; without one (Angel, Alex: shared cell; Tetsujin: hidden cell), tile_box framing. hit_frames: frames of the strong-hit effect in TTT1 (30 by default, 22 for the Mishima lightning), read by tools/ttt1_hit_effect_order.lua. hand_rest: the hand pose the game asks for at rest (a new move without damage, and the frames before a hit), from its table by model (0x80194458, read on 2026-12-11 in the arcade game's code): O open (Unknown 112 / 113, Ganryu); absent, a fist, the value of every other guest, which the runtime takes from Jin's model.",
   "_costumes": "costumes: the model slots on the TTT1 selector (0x29EF16 after confirming, tools/ttt1_select_probe.lua, 2026-09-24) in the order Punch (buttons 1/2), Kick (4/5), Start when it gives a third costume, otherwise Start = Punch. Devil Kick = 110 (extra costume zone). Devil Start = Angel, Roger Kick = Alex: separate guests, without a costume. Tetsujin not read (buttons 2 / 5: another character at random).",
+  "_engine": "engine data, what the game reads of a guest beside its files (<Name>-TTT1-engine.txt, tools/ttt1_stage_roster.py engine_text), as dr/<key>/moveset/engine.json for a DR character: tint: RRGGBB of the gradient behind its portrait on the loading (VS) screen; force: its four Tekken Force bosses, stage by stage (keys of a native, panda, a guest; one not installed gives way to Jin's); hidden_boss: drawn as a hidden boss (in place of the stage 9 boss), never as an ordinary CPU opponent; fist_reach: the hand bone's offset of the Supercharge glows, TTT1's table 0x80023084 by body code (80 when absent; Roger and Alex 58, Tetsujin and Unknown 90); ttt_stage: the TTT stage it fights on whatever its arena (Unknown: 14).",
   "characters": {
     "kazuya": {
+      "tint": "9018d8",
+      "force": ["lee", "paul", "jin", "heihachi"],
       "hit_frames": 22,
       "hands": "FD",
       "arena": "heihachi",
@@ -15,6 +18,8 @@
       "label": "KAZUYA", "thumbnail": [34, 178]
     },
     "kunimitsu": {
+      "tint": "e02030",
+      "force": ["lei", "michelle", "yoshimitsu", "heihachi"],
       "hands": "-F",
       "arena": "yoshimitsu",
       "costumes": [58, 59, 115],
@@ -26,6 +31,8 @@
       "label": "KUNIMITSU", "thumbnail": [34, 181]
     },
     "michelle": {
+      "tint": "20a090",
+      "force": ["kunimitsu", "ganryu", "kazuya", "heihachi"],
       "hands": "FF",
       "arena": "julia",
       "costumes": [44, 45, 116],
@@ -37,6 +44,8 @@
       "label": "MICHELLE", "thumbnail": [34, 186]
     },
     "baek": {
+      "tint": "3050e0",
+      "force": ["armorking", "law", "hwoarang", "heihachi"],
       "hands": "FF",
       "arena": "hwoarang",
       "costumes": [50, 51],
@@ -48,6 +57,8 @@
       "label": "BAEK", "thumbnail": [34, 165]
     },
     "armorking": {
+      "tint": "d09010",
+      "force": ["bryan", "ganryu", "king", "heihachi"],
       "hands": "FD",
       "arena": "king",
       "costumes": [52, 53],
@@ -59,6 +70,8 @@
       "label": "ARMOR KING", "thumbnail": [34, 163]
     },
     "bruce": {
+      "tint": "30b030",
+      "force": ["kazuya", "bryan", "lei", "heihachi"],
       "hands": "FF",
       "arena": "bryan",
       "costumes": [60, 61],
@@ -70,6 +83,8 @@
       "label": "BRUCE", "thumbnail": [34, 166]
     },
     "jack2": {
+      "tint": "708830",
+      "force": ["kazuya", "pjack", "gunjack", "heihachi"],
       "arena": "gunjack",
       "costumes": [42, 43],
       "path": "R,R,R,R,R,R,U,U",
@@ -80,6 +95,8 @@
       "label": "JACK-2", "thumbnail": [34, 173]
     },
     "lee": {
+      "tint": "a060e0",
+      "force": ["wang", "jin", "kazuya", "heihachi"],
       "hands": "FF",
       "arena": "law",
       "costumes": [48, 49, 109],
@@ -91,7 +108,10 @@
       "label": "LEE", "thumbnail": [34, 183]
     },
     "ganryu": {
+      "tint": "e07010",
+      "force": ["yoshimitsu", "julia", "michelle", "heihachi"],
       "hands": "OO",
+      "hand_rest": "O",
       "arena": "julia",
       "costumes": [56, 57, 117],
       "path": "R,R,R,R,R,R,R,U",
@@ -102,6 +122,8 @@
       "label": "GANRYU", "thumbnail": [34, 170]
     },
     "pjack": {
+      "tint": "3090d0",
+      "force": ["bryan", "jack2", "gunjack", "heihachi"],
       "arena": "gunjack",
       "costumes": [54, 55],
       "path": "R,R,R,D",
@@ -112,6 +134,9 @@
       "label": "P.JACK", "thumbnail": [34, 192]
     },
     "devil": {
+      "tint": "8000c0",
+      "force": ["jun", "jin", "angel", "heihachi"],
+      "hidden_boss": true,
       "hit_frames": 22,
       "hands": "FF",
       "arena": "ogre",
@@ -124,6 +149,9 @@
       "label": "DEVIL", "thumbnail": [34, 168]
     },
     "angel": {
+      "tint": "e0c860",
+      "force": ["jun", "kazuya", "devil", "heihachi"],
+      "hidden_boss": true,
       "hit_frames": 22,
       "hands": "FF",
       "arena": "ogre",
@@ -138,6 +166,9 @@
       "note": "Devil confirmed with Start: model of slot 67 (2 x 33 + 1), checked in memory. No thumbnail of her own (the cell is Devil's): tile_box takes the size of Devil's framing, centred on the eyes"
     },
     "roger": {
+      "tint": "a06020",
+      "force": ["kuma", "panda", "alex", "heihachi"],
+      "fist_reach": 58,
       "arena": "gon",
       "path": "R,R,R,R,R,R,R,D",
       "asset": 34,
@@ -147,6 +178,9 @@
       "label": "ROGER", "thumbnail": [34, 194]
     },
     "alex": {
+      "tint": "40a040",
+      "force": ["kuma", "panda", "roger", "heihachi"],
+      "fist_reach": 58,
       "arena": "gon",
       "path": "R,R,R,R,R,R,R,D",
       "asset": 34,
@@ -159,21 +193,27 @@
       "note": "Roger confirmed with a kick (cabinet button 4): model of slot 69 (2 x 34 + 1), checked in memory. No thumbnail of his own (the cell is Roger's): tile_box frames the head and the snout"
     },
     "tetsujin": {
+      "tint": "d8a820",
+      "force": ["tetsujin", "tetsujin", "tetsujin", "tetsujin"],
+      "fist_reach": 90,
       "arena": "mokujin",
       "path": "R,R,D,L",
       "costumes": [100, null, 107],
       "_costumes": "Start = golden Tetsujin: slot 107, variant 7 of code 15 in the model table 0x8001110C (100, 101, 30, 31, -, -, -, 107), record TETSUJIN like variants 0 and 4. Same mesh as 100 (6 bytes of texture references differ), gold palette. TTT1 gives it to no button (rumour: 10 wins in VS). Kick: no costume, 101 being Mokujin (variants 1, 2, 3, 5, 6 = MOKUJIN). Read on 2026-10-01",
+  "_engine": "engine data, what the game reads of a guest beside its files (<Name>-TTT1-engine.txt, tools/ttt1_stage_roster.py engine_text), as dr/<key>/moveset/engine.json for a DR character: tint: RRGGBB of the gradient behind its portrait on the loading (VS) screen; force: its four Tekken Force bosses, stage by stage (keys of a native, panda, a guest; one not installed gives way to Jin's); hidden_boss: drawn as a hidden boss (in place of the stage 9 boss), never as an ordinary CPU opponent; fist_reach: the hand bone's offset of the Supercharge glows, TTT1's table 0x80023084 by body code (80 when absent; Roger and Alex 58, Tetsujin and Unknown 90); ttt_stage: the TTT stage it fights on whatever its arena (Unknown: 14).",
       "asset": 50,
       "body": 15,
       "sound": 17,
       "label": "TETSUJIN",
       "force_moveset": 6, "_force_moveset": "moveset of Tetsujin's base files: the one the MAME capture of the selector (fresh NVRAM) always drew on hover, Hwoarang (6); the RAM rebuilt from the ROM (tools/ttt1/rom_ram.py) keeps it, his own record (15) lacking the exported guard stance",
       "tile_box": [8, 30, 148, 215],
-      "donors": ["kazuya", "kunimitsu", "michelle", "baek", "armorking", "bruce", "jack2", "lee", "ganryu", "pjack", "roger", "jun"],
-      "_donors": "movesets Tetsujin can draw, imported by tools/ttt1_import.py tetsujin --moveset all. TTT1 draws (0x801293F0) among the unlocked characters (0x802FE178) allowed by one byte per code (body field) at 0x8001EC1C: excluded 14, 15 (Tetsujin), 20, 29 (Devil and Angel), 33. Here the allowed guests; Alex shares Roger's moveset (31). Measured on 2026-09-24",
+      "donors": ["kazuya", "kunimitsu", "michelle", "baek", "armorking", "bruce", "jack2", "lee", "ganryu", "pjack", "roger", "jun", "wang"],
+      "_donors": "movesets Tetsujin can draw, imported by tools/ttt1_import.py tetsujin --moveset all. TTT1 draws (0x801293F0) among the unlocked characters (0x802FE178) allowed by one byte per code (body field) at 0x8001EC1C: excluded 14, 15 (Tetsujin), 20, 29 (Devil and Angel), 33. Here the allowed guests; Alex shares Roger's moveset (31); Unknown (33) is excluded. Measured on 2026-09-24; Wang (code 24, allowed) added on 2026-12-19: the list predated his import (B239, tools/test_b239_tetsujin_donors.py)",
       "note": "copies another character's moveset, drawn at random at selection, at each round and at each tag entry (read 22, then 6): the moveset of his own capture is not checked at import"
     },
     "jun": {
+      "tint": "40c080",
+      "force": ["wang", "kazuya", "devil", "heihachi"],
       "hands": "DD",
       "arena": "jin",
       "costumes": [46, 47, 118],
@@ -186,6 +226,8 @@
       "note": "Jun Kazama: imported like the other guests (native model); the old path (workspace/jun-import, arcade renderer) is replaced"
     },
     "wang": {
+      "tint": "c09030",
+      "force": ["xiaoyu", "jun", "kazuya", "heihachi"],
       "hands": "FF",
       "arena": "xiaoyu",
       "costumes": [62, 63],
@@ -198,6 +240,12 @@
       "note": "Wang Jinrei: first cell of the bottom row, keys checked on 2026-09-25; index 24 (WAN) of the table 0x801958C4, no 3rd costume"
     },
     "unknown": {
+      "hand_rest": "O",
+      "tint": "5020a0",
+      "force": ["kazuya", "jin", "jun", "heihachi"],
+      "hidden_boss": true,
+      "fist_reach": 90,
+      "ttt_stage": 14,
       "arena": "ogre",
       "costumes": [112, 113],
       "spirit": 114,

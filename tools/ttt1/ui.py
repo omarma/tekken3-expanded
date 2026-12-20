@@ -2,7 +2,7 @@
 
 The images come from TTT1 (ui_art.t3_images): the loading-screen portrait and
 the selector / loading tiles. Their geometry is fixed by the runtime
-(src/tekken3_ttt1_roster.c, load_ui). Their palettes: palette_of (Lab k-means).
+(src/tekken3_ttt1_catalog.c, load_ui). Their palettes: palette_of (Lab k-means).
 Beside the pack, the HD tile and portrait (write_hd, F28).
 
 The portrait's colours carry the semi-transparency bit (0x8000), as every
@@ -81,7 +81,7 @@ def indexed(image, colors):
 def rgb15_bytes(image, stp=False) -> bytes:
     """An RGBA image as 15-bit halfwords, little-endian, row after row; 0
     transparent, black 0x8000, stp: every opaque texel with 0x8000: the HD grid
-    tile and portrait the runtime reads (src/tekken3_ttt1_roster.c, hd_file_load)."""
+    tile and portrait the runtime reads (src/tekken3_ttt1_catalog.c, hd_file_load)."""
     import numpy as np
     p = np.asarray(image.convert('RGBA'), dtype=np.uint32)
     r, g, b = ((p[:, :, :3] * 31 + 127) // 255).transpose(2, 0, 1)

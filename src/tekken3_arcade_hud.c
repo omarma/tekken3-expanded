@@ -99,17 +99,15 @@
 #include "tekken3_ttt1_wolf.h"
 #include "tekken3_ttt1_ps2_weapons.h"
 #include "tekken3_ttt1_roster.h"
+#include "tekken3_ttt1_ps2_laser.h"
+#include "tekken3_cine_props.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Arcade HUD"
+#include "tekken3_log.h"
 
-extern const char *tekken3_arcade_stages_dir(void);
-extern unsigned tekken3_stage_draws(void);
-extern int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_cine_props_high_vram_used(int x, int y, int w, int h);
-
-enum { SCREEN = TEKKEN3_SCREEN, PHASE = TEKKEN3_PHASE,    /* not read: they keep this enum unsigned */
-       VERSION = 7, MAX_SETS = 8, MAX_CELLS = 256, MAX_AREAS = 128,
+enum { VERSION = 7, MAX_SETS = 8, MAX_CELLS = 256, MAX_AREAS = 128,
        SLOT0 = 256,                           /* after the selectors' slots */
        REGION_SLOTS = 256,                    /* psx_mod_gpu_sprite_hd_region_set's */
        AREA_W = 16, AREA_H = 64 };            /* halfwords x lines */
@@ -158,7 +156,8 @@ static struct { int ok; unsigned wa, wb, h; const uint16_t *pal; const uint8_t *
 /* The PS1's band behind STAGE n / FIGHT n (loading_panel_draw): the loading
  * screen's objects from 0x800B8D60, 0x28 bytes each, kind 3, colour (GPU
  * 0xBBGGRR) at +0x14 (loading_panel_add, loading_panel_color_table). */
-enum { LOADING_OBJS = 0x800b8d60, LOADING_OBJ = 0x28, LOADING_OBJ_COUNT = 0x40, PANEL_KIND = 3,
+enum { LOADING_OBJS = 0x800b8d60u };
+enum { LOADING_OBJ = 0x28, LOADING_OBJ_COUNT = 0x40, PANEL_KIND = 3,
        ARCADE_PURPLE = 0x800068 };             /* Arcade's band (loading_panel_color_table[0]): the board's own */
 static uint16_t bg_buf[BG_MAX_H * 2 * BG_MAX_W];
 
@@ -176,9 +175,8 @@ static uint16_t sheet_row[256];
 static unsigned sheet_hw(const Sheet *S) { return S->indexed ? S->w / 4 : S->w; }
 
 /* The stock fighters' HD tiles on the rankings' icons. */
-enum { FACES = 21, FACE_W = 64, FACE_H = 116, FACE_SLOT0 = SLOT0 + 192,
-       ICON_TABLE = 0x8002152c,
-       RANKING = 0x800cb878, RANKING_COUNT = RANKING + 0x0c, RANKING_IDS = RANKING + 0x0e, RANKING_ROWS = 10 };
+enum { FACES = 21, FACE_W = 64, FACE_H = 116, FACE_SLOT0 = SLOT0 + 192, RANKING_ROWS = 10 };
+enum { RANKING = 0x800cb878u, RANKING_COUNT = RANKING + 0x0c, RANKING_IDS = RANKING + 0x0e };
 static const unsigned ogre_rows[3] = { 24, 24, 10 };       /* True Ogre's icon: three strips */
 
 static struct {
@@ -290,11 +288,11 @@ static void load(void) {
 #undef NEED
     if (art.areas > MAX_AREAS) goto bad;
     art.file = b; art.ok = psx_mod_gpu_high_vram_enable();
-    fprintf(stderr, "Arcade HUD: %u sets, %u cells read from %s\n", art.sets, art.cells, path);
+    LOG_INFO("%u sets, %u cells read from %s", art.sets, art.cells, path);
     return;
 bad:
     free(b);
-    fprintf(stderr, "Arcade HUD: %s is not a hud-arcade.bin of version %d\n", path, VERSION);
+    LOG_WARNING("%s is not a hud-arcade.bin of version %d", path, VERSION);
 }
 
 /* No stage draws on the title, the mode menu, the options, the selectors and
@@ -415,7 +413,7 @@ static void choose(void) {
         for (int x = 0; x + LOGO_HW <= 1024 && place.logo_x < 0; x += 64)
             if (area_free(x, 512, LOGO_HW, LOGO_H)) place.logo_x = x;
     if (want_logo && place.logo_x < 0)
-        fprintf(stderr, "Arcade HUD: no 256 x 480 rectangle free in the upper VRAM half: the PS1's title logo\n");
+        LOG_WARNING("no 256 x 480 rectangle free in the upper VRAM half: the PS1's title logo");
     /* the loading background's copies, page-aligned (15-bit pages) */
     place.bg_ax = place.bg_bx = -1;
     for (int y = 512; want_bg && y <= 768 && place.bg_bx < 0; y += 256)
@@ -431,7 +429,7 @@ static void choose(void) {
         }
     if (place.bg_bx < 0) place.bg_ax = -1;
     if (want_bg && place.bg_ax < 0)
-        fprintf(stderr, "Arcade HUD: no room in the upper VRAM half for the loading background: the PS1's\n");
+        LOG_WARNING("no room in the upper VRAM half for the loading background: the PS1's");
     /* the character select's sheets first, from the top (the 16-line ones in
      * the gap under the selector's tiles), each inside one texture page (256
      * lines; 64 halfwords for the 4-bit ones, 256 for the 15-bit ones) */
@@ -447,7 +445,7 @@ static void choose(void) {
                 }
         }
         if (place.sheet_x[k] < 0)
-            fprintf(stderr, "Arcade HUD: no %d x %d rectangle free in the upper VRAM half: the PS1's select art\n", w, h);
+            LOG_WARNING("no %d x %d rectangle free in the upper VRAM half: the PS1's select art", w, h);
     }
     /* the areas the sets drawn on this screen need */
     unsigned need = 0;
@@ -498,12 +496,12 @@ static void choose(void) {
         }
     }
     if (faces < wanted)
-        fprintf(stderr, "Arcade HUD: room for %u of %u HD tiles on the ranking's icons\n", faces, wanted);
+        LOG_INFO("room for %u of %u HD tiles on the ranking's icons", faces, wanted);
     if (kept)
-        fprintf(stderr, "Arcade HUD: %u of %u 16 x 64 areas free in the upper VRAM half (screen %u): %u of %u "
-                "sets keep the PS1's cells\n", n, art.areas, (unsigned)tekken3_screen(), kept, art.sets);
+        LOG_INFO("%u of %u 16 x 64 areas free in the upper VRAM half (screen %u): %u of %u "
+                "sets keep the PS1's cells", n, art.areas, (unsigned)tekken3_screen(), kept, art.sets);
     else
-        fprintf(stderr, "Arcade HUD: %u areas of the upper VRAM half, from (%u, %u)\n",
+        LOG_INFO("%u areas of the upper VRAM half, from (%u, %u)",
                 art.areas, place.x[0], place.y[0]);
 }
 
@@ -595,7 +593,7 @@ static void logo_tick(void) {
                                                   logo_x1[c] - logo_x0[c], h);
             }
         }
-    fprintf(stderr, "Arcade HUD: the title logo drawn with the board's at (%d, 512)\n", place.logo_x);
+    LOG_INFO("the title logo drawn with the board's at (%d, 512)", place.logo_x);
 }
 
 /* The board's loading background in two 15-bit copies (built and uploaded
@@ -665,7 +663,7 @@ static void bg_tick(void) {
         psx_mod_gpu_texture_hd_set(BG_SLOT0 + 2 * row + 1, 13, 500 + row, 0, 256, 160, 0, 32, BG_ROWS,
                                    (unsigned)place.bg_bx, (unsigned)place.bg_by, vsbg.wb, vsbg.h);
     }
-    fprintf(stderr, "Arcade HUD: the loading background drawn with the board's at (%d, %d), (%d, %d)\n",
+    LOG_INFO("the loading background drawn with the board's at (%d, %d), (%d, %d)",
             place.bg_ax, place.bg_ay, place.bg_bx, place.bg_by);
 }
 
@@ -687,8 +685,8 @@ static void faces_tick(void) {
             if (place.nostage && tekken3_stage_high_vram_used((int)x, (int)y, FACE_W, FACE_H))
                 tekken3_stage_high_vram_disturbed();
         }
-        uint32_t uv = psx_mod_read_word(ICON_TABLE + id * 8);
-        unsigned page = psx_mod_read_word(ICON_TABLE + id * 8 + 4) & 0xffff;
+        uint32_t uv = psx_mod_read_word(TEKKEN3_ICON_TABLE + id * 8);
+        unsigned page = psx_mod_read_word(TEKKEN3_ICON_TABLE + id * 8 + 4) & 0xffff;
         unsigned slot = FACE_SLOT0 + id;
         if (!px) {
             psx_mod_gpu_sprite_hd_clear(slot);
@@ -769,7 +767,7 @@ static void sheets_tick(unsigned region) {
             psx_mod_gpu_sprite_hd_region_set(region++, g[0], g[1], g[2], g[3], g[4],
                                              x + (S->indexed ? sx / 4 : sx), y + sy, sw, sh, (int)S->indexed);
         }
-        fprintf(stderr, "Arcade HUD: select art sheet %u (%u x %u%s) at (%u, %u)\n", k, S->w, S->h,
+        LOG_INFO("select art sheet %u (%u x %u%s) at (%u, %u)", k, S->w, S->h,
                 S->indexed ? ", indexed" : "", x, y);
     }
 }
@@ -859,6 +857,6 @@ void tekken3_arcade_hud_tick(void) {
     bg_tick();
     faces_tick();
     sheets_tick(region);
-    if (!registered) fprintf(stderr, "Arcade HUD: %u PS1 cells drawn with the board's art\n", cells);
+    if (!registered) LOG_INFO("%u PS1 cells drawn with the board's art", cells);
     registered = 1;
 }

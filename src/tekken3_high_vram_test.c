@@ -14,6 +14,8 @@
  * so A and B show the test images, C and D whatever the game keeps there. */
 #include "mod_plugins.h"
 #include <stdio.h>
+#define LOG_MODULE "High VRAM test"
+#include "tekken3_log.h"
 
 #define OT0 0x800A6588u
 #define OT1 0x800A7588u
@@ -92,8 +94,7 @@ static void link(unsigned b, uint32_t ot) {
     psx_mod_write_word(ot, (entry & 0xff000000u) | mine);
     if (!s_linked_once) {
         s_linked_once = 1;
-        fprintf(stdout, "high VRAM test: quads linked at OT 0x%08X\n", (unsigned)ot);
-        fflush(stdout);
+        LOG_INFO("quads linked at OT 0x%08X", (unsigned)ot);
     }
 }
 
@@ -116,8 +117,7 @@ static void tekken3_high_vram_test_activate(void) {
         }
     }
     build_packets();
-    fprintf(stdout, "high VRAM test: upper half made, test images uploaded\n");
-    fflush(stdout);
+    LOG_INFO("upper half made, test images uploaded");
 }
 
 PSX_MOD_CONSTRUCTOR(tekken3_register_high_vram_test) {

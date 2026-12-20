@@ -119,8 +119,32 @@ def command(raw):
     return text.encode('ascii') + bytes(out)
 
 
-def build(key, text=None):
+def given(text, pick):
+    """The list given row by row: each title takes the first row of that name, throws included, in the
+    given order. A title ending in THROW_TITLE gets Tekken 3's throw tag instead of those words."""
+    commands = {}
+    for _, name, raw in rows(text): commands.setdefault(name, raw)
+    entries = []
+    for title in pick:
+        throw = title.endswith(THROW_TITLE)
+        name = title[:-len(THROW_TITLE)].rstrip() if throw else title
+        if name not in commands: raise ValueError(f'{name}: no row of that title')
+        cmd = command(commands[name])
+        if cmd is None: raise ValueError(f'{name}: command not understood ({commands[name]})')
+        entries.append(name.encode('ascii') + (THROW_TAG if throw else b'') + b'\0' + cmd + b'\0')
+    data = bytes([len(entries)]) + b''.join(entries)
+    if len(data) > BUFFER: raise ValueError(f'{len(data)} bytes, the screen holds {BUFFER}')
+    return data, len(entries), []
+
+
+# Tekken 3's "[Throw]" tag, right-aligned at the end of a name (its own lists put it on the throws).
+THROW_TAG = b'\xfc\xfb\xfb \x04'
+THROW_TITLE = '[Throw]'
+
+
+def build(key, text=None, pick=None):
     text = (SRC / f'{key}.wiki').read_text() if text is None else text
+    if pick: return given(text, pick)
     attacks, throws, skipped = [], [], []
     for section, name, raw in rows(text):
         cmd = command(raw)

@@ -226,11 +226,29 @@ void gpu_ws_set_nw_world_history(int on) { ws_nw_world_history = on ? 1 : 0; }
  * by clipping its drawing area (Tekken 3: rows 20..467 of a 480-line screen)
  * still submits the geometry those rows would show. While enabled, a drawing
  * area set to exactly [top, bottom] is widened to [0, full_bottom]; any other
- * area is used as given. Rendering only: no guest state changes. */
+ * area is used as given. Rendering only: no guest state changes.
+ *
+ * The game never draws those rows itself, so on the console they keep what
+ * they held before (black). When the fill stops, the rows it drew are cleared
+ * to black again (VRAM and the native-wide surface), over the columns of
+ * every drawing area it widened: otherwise the next scene shows the last
+ * filled frame in its bands until a filled scene draws over them again. The
+ * clear waits for the guest's next write to VRAM (a primitive, a fill, an
+ * upload or a copy): the picture on screen when the fill stops keeps its
+ * bands until the game writes again, and the first frame it draws after
+ * that starts from black ones. */
 static int letterbox_fill_on;
+static int letterbox_release_pending;
 static uint32_t letterbox_top, letterbox_bottom, letterbox_full_bottom;
+/* Columns [x0, x1] of the drawing areas widened since the fill started. */
+static uint32_t letterbox_x0 = UINT32_MAX, letterbox_x1;
+static void letterbox_release(void);
 void gpu_set_letterbox_fill(int on, uint32_t top, uint32_t bottom, uint32_t full_bottom) {
-    letterbox_fill_on = on && top < bottom && bottom < full_bottom && full_bottom < 512u;
+    const int was_on = letterbox_fill_on;
+    on = on && top < bottom && bottom < full_bottom && full_bottom < 512u;
+    if (was_on && !on) letterbox_release_pending = 1;
+    else if (on && letterbox_release_pending) letterbox_release();
+    letterbox_fill_on = on;
     letterbox_top = top; letterbox_bottom = bottom; letterbox_full_bottom = full_bottom;
 }
 void gpu_ws_set_nw_full_mirror(int on) { ws_nw_full_mirror = on ? 1 : 0; }
@@ -4910,6 +4928,27 @@ static void gp0_exec_fill_rect(void) {
     } else t3_note_framebuffer_write(dst_x, dst_y, width, height);
 }
 
+/* Black rows [y, y + h) over columns [x, x + w): VRAM, its hi-res mirror and,
+ * for a display buffer under native-wide, the full width of its wide surface.
+ * Host pixels only (the letterbox's own rows): no guest write is noted. */
+static void letterbox_clear_rows(uint32_t x, uint32_t w, uint32_t y, uint32_t h) {
+    gr_fill_rect((int)x, (int)y, (int)w, (int)h, 0);
+    if (ws_native_wide_active() && ws_is_fb_base(x)) gr_wide_clear((int)x, (int)y, (int)h, 0);
+}
+
+/* Letterbox fill stopped: the rows above and below [top, bottom] that the
+ * widened drawing areas exposed go back to black (see gpu_set_letterbox_fill). */
+static void letterbox_release(void) {
+    const uint32_t x0 = letterbox_x0, x1 = letterbox_x1;
+    letterbox_x0 = UINT32_MAX; letterbox_x1 = 0;
+    letterbox_release_pending = 0;
+    if (x0 > x1 || x1 >= 1024u) return;
+    const uint32_t w = x1 - x0 + 1u;
+    if (letterbox_top > 0u) letterbox_clear_rows(x0, w, 0u, letterbox_top);
+    if (letterbox_full_bottom > letterbox_bottom)
+        letterbox_clear_rows(x0, w, letterbox_bottom + 1u, letterbox_full_bottom - letterbox_bottom);
+}
+
 static void gp0_exec_draw_mode(void) {
     /* 0xE1 — Draw Mode / Texpage
      * Bits 0-3: texpage X base
@@ -4940,6 +4979,14 @@ static void gp0_exec_texture_window(void) {
     gr_set_texture_window(texture_window_value);
 }
 
+/* A drawing area was widened by the letterbox fill: its columns get their
+ * band rows cleared when the fill stops. */
+static void letterbox_note_columns(void) {
+    if (draw_area_right < draw_area_left) return;
+    if (draw_area_left < letterbox_x0) letterbox_x0 = draw_area_left;
+    if (draw_area_right > letterbox_x1) letterbox_x1 = draw_area_right;
+}
+
 static void gp0_exec_draw_area_tl(void) {
     /* 0xE3 — Set Drawing Area Top-Left
      * Bits 0-9: X
@@ -4947,7 +4994,10 @@ static void gp0_exec_draw_area_tl(void) {
     uint32_t param = gp0_cmd_buf[0] & 0x00FFFFFFu;
     draw_area_left = param & 0x3FF;
     draw_area_top  = (param >> 10) & 0x3FF;
-    if (letterbox_fill_on && draw_area_top == letterbox_top) draw_area_top = 0;
+    if (letterbox_fill_on && draw_area_top == letterbox_top) {
+        draw_area_top = 0;
+        letterbox_note_columns();
+    }
     gr_set_draw_area((int)draw_area_left, (int)draw_area_top,
                      (int)draw_area_right, (int)draw_area_bottom);
     ws_nw_sync_target();  /* back buffer (draw_area_left) → wide mirror surface */
@@ -4964,8 +5014,10 @@ static void gp0_exec_draw_area_br(void) {
     uint32_t param = gp0_cmd_buf[0] & 0x00FFFFFFu;
     draw_area_right  = param & 0x3FF;
     draw_area_bottom = (param >> 10) & 0x3FF;
-    if (letterbox_fill_on && draw_area_bottom == letterbox_bottom)
+    if (letterbox_fill_on && draw_area_bottom == letterbox_bottom) {
         draw_area_bottom = letterbox_full_bottom;
+        letterbox_note_columns();
+    }
     gr_set_draw_area((int)draw_area_left, (int)draw_area_top,
                      (int)draw_area_right, (int)draw_area_bottom);
     ws_nw_sync_target();  /* back buffer (draw_area_left) → wide mirror surface */
@@ -6411,6 +6463,10 @@ static void gp0_execute_command(void) {
 
 static void gp0_execute_command_now(void) {
     uint8_t opcode = (gp0_cmd_buf[0] >> 24) & 0xFF;
+    /* The letterbox's rows go back to black before the guest's first VRAM
+     * write after the fill stopped (see gpu_set_letterbox_fill). */
+    if (letterbox_release_pending && (opcode == 0x02u || (opcode >= 0x20u && opcode < 0xC0u)))
+        letterbox_release();
     if (ws_nw_full_mirror && opcode >= 0x20u && opcode < 0x80u)
         ws_refresh_current_reveal_margins();
     t3_selector_sidecar_unclipped = 0;

@@ -37,7 +37,7 @@ the packing into a .stick file next to the model, one block per weapon:
 
 Mokujin's file holds the sword alone (as F32 E5 wrote it), Tetsujin's and
 Kinjin's the sword, then the dagger. Read at load by read_stick()
-(src/tekken3_ttt1_mod.c), drawn by src/tekken3_ttt1_renderer.c. No file: no
+(src/tekken3_ttt1_model_files.c), drawn by src/tekken3_ttt1_renderer.c. No file: no
 weapon (anyone but these).
 """
 import struct

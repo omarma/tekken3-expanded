@@ -20,7 +20,7 @@ takes the material of his sword's blade (the first block of his .stick,
 tools/ttt1/stick.py: the body's page and palette) and spreads its UVs over that
 tile, around each bar and the ball and along them. Kinjin's costume has the same
 tile on his gold palette, so his tail is gold. The game lights it as the body
-(src/tekken3_ttt1_mod.c, normals from the quads).
+(src/tekken3_ttt1_model_files.c, normals from the quads).
 
 Physics: four springs (the three bars, then the ball), as Mokujin's bones
 111..114. Each segment's points are in its own frame, x along it from its joint;
@@ -38,8 +38,8 @@ File `<Name>-TTT1-arcade-P<n>.tail`, next to the model, written from the .stick:
     corner (PS1 order: two corners of one edge, then the two facing them; the
     face looks where (p1 - p0) x (p2 - p0) points) and 4 x u16 UV (u | v << 8).
 
-Read at load by read_tail() (src/tekken3_ttt1_mod.c), which also moves the
-chain at every frame; drawn after the head by src/tekken3_ttt1_renderer.c.
+Read at load by read_tail() (src/tekken3_ttt1_model_files.c), the chain moved at
+every frame by src/tekken3_ttt1_accessories.c; drawn after the head by src/tekken3_ttt1_renderer.c.
 
     python tools/ttt1/tail.py <Name>-TTT1-arcade-P<n>.stick [<out.tail>]
 """

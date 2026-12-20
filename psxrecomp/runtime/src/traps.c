@@ -569,8 +569,15 @@ static int psx_change_thread_fiber(CPUState* cpu, uint32_t target_tcb)
 
     HostThreadFiber* current = psx_bind_current_host_thread(cpu, current_tcb);
     int saved_current_context = 0;
-    if (psx_tcb_state(cpu, current_tcb) == 0x4000u) {
+    /* SYS03 saves the outgoing register context before changing the PCB,
+     * including CloseTh(current); ChangeTh(other): CloseTh only marks the TCB
+     * free and does not suppress the exception handler's register stores.
+     * OpenTh initializes PC/SP/FP/GP but keeps the other saved registers when
+     * it reuses the TCB. Saving never reopens the closed TCB. */
+    const uint32_t outgoing_state = psx_tcb_state(cpu, current_tcb);
+    if (outgoing_state == 0x4000u || outgoing_state == 0x1000u)
         psx_save_context_to_tcb(cpu, current_tcb, cpu->gpr[31]);
+    if (outgoing_state == 0x4000u) {
         saved_current_context = 1;
     } else {
         /* 0x1000 is the BIOS closed/free state and must retire the host fiber.
@@ -658,8 +665,8 @@ static int psx_request_thread_switch(CPUState* cpu, uint32_t target_tcb)
     }
     if (current_tcb == target_tcb) {
         /* Same thread — not a switch. The syscall wrapper returns 0 and falls
-         * through to its own jr $ra (CPS); the thread simply continues. No
-         * cpu->pc=0 host signal (removed with the fiber bridge). */
+         * through to its own jr $ra (CPS); the thread simply continues.
+         * psx_syscall clears cpu->pc for the interpreter's caller. */
         debug_server_log_thread_event(5, cpu, current_tcb, target_tcb, cpu->gpr[31]);
         return 1;
     }
@@ -678,9 +685,13 @@ static int psx_request_thread_switch(CPUState* cpu, uint32_t target_tcb)
     }
     /* Commit the yielding thread's context so it can be re-dispatched later.
      * resume PC = its return address (resume right after the ChangeThread call).
-     * Only a still-running (0x4000) thread keeps a live context; a closed/free
-     * (0x1000) thread is being torn down and must not be saved. */
-    if (psx_tcb_state(cpu, current_tcb) == 0x4000u) {
+     * A closed/free (0x1000) thread is still the current thread until SYS03
+     * switches the PCB, and the BIOS exception handler stores its registers
+     * regardless: CloseTh(current); ChangeTh(other) keeps those stores. OpenTh
+     * initializes PC/SP/FP/GP but keeps the other saved registers when it
+     * reuses the TCB. Saving never reopens the closed TCB. */
+    const uint32_t outgoing_state = psx_tcb_state(cpu, current_tcb);
+    if (outgoing_state == 0x4000u || outgoing_state == 0x1000u) {
         psx_save_context_to_tcb(cpu, current_tcb, cpu->gpr[31]);
     }
     psx_set_current_tcb(cpu, target_tcb);
@@ -974,7 +985,12 @@ int psx_syscall(CPUState* cpu, uint32_t code) {
                  * be a transfer — return 0 so the syscall wrapper falls through
                  * to its own jr $ra and this thread resumes at its caller via
                  * the flat trampoline. Legacy ignores the return value (it uses
-                 * cpu->pc == 0 + the nested-dispatch C-return to resume). */
+                 * cpu->pc == 0 + the nested-dispatch C-return to resume).
+                 * The HLE scheduler's same-thread ChangeThread also lands here
+                 * and leaves the SYSCALL's own PC in cpu->pc. The dirty-RAM
+                 * interpreter transfers whenever cpu->pc != 0, so it re-ran the
+                 * SYSCALL forever. Clear it, as the SYS01/02 continuations do. */
+                cpu->pc = 0;
                 return 0;
             }
 

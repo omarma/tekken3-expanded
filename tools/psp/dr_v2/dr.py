@@ -6,8 +6,9 @@ reaction lists, pushbacks, timed properties, the 37 aliases (0x8000 + n).
 
 Clips: an animation converted to the engine's 57 channels a frame by the calibrated converter
 (tools/psp/dr_convert.py), pose k being DR's frame k. Converting is slow; the clips are kept in
-workspace/dr-v2/cache, keyed by the animation.
+workspace/dr-v2/cache, keyed by the animation, for the calibration they were converted under.
 """
+import hashlib
 import os
 import pickle
 import struct
@@ -33,6 +34,15 @@ REQUIREMENTS_END = 330
 # 5 neutral), buttons 1..4 in bits 16..19; at or above 0x8000 in the low half, a special command.
 DIRECTIONS = {0x2: 'd/b', 0x4: 'd', 0x8: 'd/f', 0x10: 'b', 0x20: 'N', 0x40: 'f', 0x80: 'u/b', 0x100: 'u', 0x200: 'u/f'}
 DASH_FORWARD, DASH_BACK, SIDE_STEP_1, SIDE_STEP_2 = 0x8001, 0x8002, 0x8003, 0x8004
+# The playback speed of a move (read in DR's code): the step added to the move's frame, in 4096ths, at each game
+# frame. A move starts at STEP, bounded by STEP_BOUNDS; property 0x8096 sets it, 0x8097 adds to it, 0x809B sets
+# the lower bound. The step a property sets is the next game frame's.
+SPEED_SET, SPEED_ADD, SPEED_FLOOR = 0x8096, 0x8097, 0x809B
+STEP, STEP_BOUNDS = 4096, (1, 40960)
+# A timed property's frame field: n, at frame n; FROM + n, at every frame from n; UNTIL + n, at every frame up to
+# n; ENTRY + n, at frame n counted from the fighter's entry into the move.
+FROM, UNTIL, ENTRY = 0x4000, 0x2000, 0x8000
+GOES_ON = (0x400, 0x1400)             # of an entry's word & 0x3c00: the move entered goes on from the frame left
 
 
 class Move:
@@ -75,6 +85,9 @@ class Moveset:
         self.names = [self.cstr(m.name) for m in self.moves]
         self.stance, self.crouch = self.alias[1], self.alias[2]
         self._lists = {}
+        self.baked = {}                   # move -> Playback, the moves read in game frames (bake_playback)
+        self.unbaked = {}                 # move -> why its playback speed is not baked
+        self._properties = {}
 
     def o(self, a): return a - self.H
 
@@ -129,6 +142,7 @@ class Moveset:
         return None
 
     def properties(self, move):
+        if move in self._properties: return self._properties[move]
         a, out = self.moves[move].properties, []
         while a:
             frame, pid, value = struct.unpack_from('<HHI', self.mot, self.o(a))
@@ -136,8 +150,97 @@ class Moveset:
             out.append((frame, pid, value)); a += 8
         return out
 
+    def playback(self, move):
+        """The move's frame (in 4096ths) at each game frame, from the first, when its timed properties change
+        its playback speed; None when they leave every frame where it is. As DR runs it: the frame starts at 1,
+        the step is added at each game frame, the properties of the frames passed run after it (the last passed
+        first), and the move's last frame ends it. A step that is not positive: None (not read)."""
+        props = [(f, p, v) for f, p, v in self.properties(move) if p in (SPEED_SET, SPEED_ADD, SPEED_FLOOR)]
+        if not any(p != SPEED_FLOOR for _, p, _ in props): return None
+        last = self.moves[move].frames - 1
+        if last < 1: return None
+        step, (low, high), at, out = STEP, STEP_BOUNDS, 4096, []
+
+        def run(frame):
+            nonlocal step, low
+            for field, pid, value in props:
+                if field & ENTRY: due = not field & (FROM | UNTIL) and field & 0x7fff == frame
+                elif field & FROM: due = frame >= field & ~FROM
+                elif field & UNTIL: due = frame <= field & ~UNTIL
+                else: due = field == frame
+                if not due: continue
+                if pid == SPEED_FLOOR: low = value & 0xffff
+                else:
+                    wanted = value & 0xffff if pid == SPEED_SET else step + ((value + 0x8000 & 0xffff) - 0x8000)
+                    step = max(low, min(high, wanted))
+        run(1)
+        while True:
+            out.append(at)
+            if at >> 12 >= last or len(out) > 4096: break
+            if step <= 0: return None
+            before, at = at >> 12, min(at + step, last << 12)
+            for frame in range(at >> 12, before, -1): run(frame)
+        return None if out == [4096 * (k + 1) for k in range(len(out))] else out
+
+    def bake_playback(self, clips):
+        """The moves whose timed properties change their playback speed, read as they play in game frames: the
+        engine has no playback speed. Their clip is sampled at the frame each game frame shows (clips.baked),
+        and every frame they give (length, active and air frames, the windows and frames of their entries, the
+        frames of their timed properties) becomes the game frame that reaches it. Left as they are, with the
+        reason (self.unbaked): a move that goes on into another move, or is entered so, at a frame that the
+        speed has moved (the engine goes on from the frame left: the move entered would need its own shift)."""
+        maps = {}
+        for i in range(len(self.moves)):
+            ticks = self.playback(i)
+            if ticks: maps[i] = Playback(ticks)
+        for s in range(len(self.moves)):
+            for c in self.cancels(s):
+                d = self.resolve(c.move)
+                if c.word & 0x3c00 not in GOES_ON or d == s or c.command == END: continue
+                if s in maps and maps[s].first(c.frame) != c.frame:
+                    self.unbaked[s] = f'goes on into {self.names[d]} at frame {c.frame}'
+                if d in maps and maps[d].first(c.frame + 1) != c.frame + 1:
+                    self.unbaked[d] = f'entered from {self.names[s]} going on at frame {c.frame}'
+        for i, play in maps.items():
+            if i in self.unbaked: continue
+            mv, first, last = self.moves[i], play.first, play.last
+            anim, root_yaw = clips.ch.move(i)
+            clips.baked[i] = clips.cv.poses(anim, root_yaw, [0.0] + [t / 4096 for t in play.ticks])
+            mv.frames = len(clips.baked[i])
+            if mv.active_start or mv.active_end:
+                mv.active_start = first(mv.active_start); mv.active_end = max(last(mv.active_end), mv.active_start)
+            if mv.air_start or mv.air_end:
+                mv.air_start = first(mv.air_start); mv.air_end = max(last(mv.air_end), mv.air_start)
+            if mv.hold: mv.hold = first(mv.hold)
+            for c in self.cancels(i):
+                c.start = first(c.start); c.end = max(last(c.end), c.start); c.frame = first(c.frame)
+            self._properties[i] = [(field & 0xe000 | (last if field & UNTIL and not field & ENTRY else first)(field & 0x1fff),
+                                    pid, value) for field, pid, value in self.properties(i)]
+            self.baked[i] = play
+
+
+class Playback:
+    """A move's frames in game frames: ticks[g - 1] is the move's frame (in 4096ths) at game frame g."""
+    def __init__(self, ticks):
+        self.ticks = ticks
+        self.frames = [t >> 12 for t in ticks]
+
+    def first(self, frame):
+        """The first game frame at or past a frame of the move; past the move's end, as far past it."""
+        if frame < 1: return frame
+        for g, f in enumerate(self.frames, 1):
+            if f >= frame: return g
+        return len(self.frames) + frame - self.frames[-1]
+
+    def last(self, frame):
+        """The last game frame at or before a frame of the move; past the move's end, as far past it."""
+        if frame < 1: return frame
+        if frame >= self.frames[-1]: return len(self.frames) + frame - self.frames[-1]
+        return max((g for g, f in enumerate(self.frames, 1) if f <= frame), default=1)
+
 
 WORKERS = max(1, min(8, os.cpu_count() or 1))   # Clips.warm(): processes converting the clips
+BAKED = 0x800000                      # of Clips.animation(): a clip in game frames
 _warm = None
 
 
@@ -168,19 +271,26 @@ class Clips:
         self.ch = X.DRChar(name)
         self.cv = X.Converter(key, ch=self.ch)
         self.path = WORK / 'cache' / f'{key}-clips.pkl'
-        self.cache = pickle.loads(self.path.read_bytes()) if self.path.is_file() else {}
+        # The fit the clips are converted under: a cache made under another fit is not read.
+        self.calibration = hashlib.sha1((X.WORK / f'calibration-{key}.json').read_bytes()).hexdigest()
+        saved = pickle.loads(self.path.read_bytes()) if self.path.is_file() else {}
+        self.cache = saved['clips'] if saved.get('calibration') == self.calibration else {}
         self.dirty = False
+        self.baked = {}                   # move -> its clip in game frames (Moveset.bake_playback), not kept
 
     def animation(self, move):
-        """The raw animation word of a move: what tells an animation from another."""
-        return D.u32(self.ch.mot, D.HDR + D.u32(self.ch.mot, 0x1E0) + 76 * move + 8)
+        """The raw animation word of a move: what tells an animation from another (a clip in game frames is
+        another animation than the one it was sampled from: bit 23, which no animation word has)."""
+        return D.u32(self.ch.mot, D.HDR + D.u32(self.ch.mot, 0x1E0) + 76 * move + 8) | (BAKED if move in self.baked else 0)
 
     def frames(self, move):
+        if move in self.baked: return len(self.baked[move])
         anim, _ = self.ch.move(move)
         return self.ch.frames(anim)
 
     def poses(self, move):
         """The move's animation, one 57-channel pose a frame (pose k = DR's frame k)."""
+        if move in self.baked: return self.baked[move]
         anim, root_yaw = self.ch.move(move)
         key = (self.animation(move), root_yaw)
         if key not in self.cache:
@@ -225,7 +335,7 @@ class Clips:
     def save(self):
         if self.dirty:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_bytes(pickle.dumps(self.cache))
+            self.path.write_bytes(pickle.dumps(dict(calibration=self.calibration, clips=self.cache)))
             self.dirty = False
 
     def distance(self, a, b):

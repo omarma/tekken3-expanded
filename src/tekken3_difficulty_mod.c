@@ -45,21 +45,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Difficulty"
+#include "tekken3_log.h"
 
 enum { TABLE = 0x800231ACu };
 enum { BLOCK = 110, STAGES = 10, ROWS = 3,
        HEADER = 16, KEY = 24, LABEL = 64, ENTRY = KEY + LABEL + STAGES * BLOCK,
        MAX_EXTRA = 16 };
-/* Options menu (overlay) and the game's difficulty variables. */
-enum { MENU_VALUE = 0x80097F06, GAME_VALUE = 0x800AE208,
-       ROW = 0x800B908C,              /* DIFFICULTY LEVEL row: value, name, labels, count byte */
-       ROW_NAME = 0x800B91D8,         /* "DIFFICULTY LEVEL" */
+/* Options menu (overlay): its first row (TEKKEN3_OPTIONS_ROWS) is DIFFICULTY
+ * LEVEL's: value, name, labels, count byte. */
+enum { ROW_NAME = 0x800B91D8,         /* "DIFFICULTY LEVEL" */
        ROW_SHORT = 0x800B91E3,        /* "LEVEL" */
        LABELS = 0x800EACC8 };         /* the game's EASY, MEDIUM, HARD list */
 /* Practice overlay: its block, VS CPU's CPU DIFFICULTY and the code that
  * cycles (0x800B4E14 slti 3, 0x800B4E28 li 2) and draws it (0x800B5A20 /
  * 0x800B5A24 the row name, 0x800B5A38 / 0x800B5A40 the label list). */
-enum { PRACTICE_PTR = 0x800B8A2C, PRACTICE_BLOCK = 0x800B8B60, PRACTICE_CHOICE = PRACTICE_BLOCK + 0x7E,
+enum { PRACTICE_BLOCK = 0x800B8B60, PRACTICE_CHOICE = PRACTICE_BLOCK + 0x7E,
        CYCLE_MAX = 0x800B4E14, CYCLE_WRAP = 0x800B4E28,
        NAME_HI = 0x800B5A20, NAME_LO = 0x800B5A24, LIST_HI = 0x800B5A38, LIST_LO = 0x800B5A40,
        PRACTICE_NAME = 0x800B085C,    /* "CPU DIFFICULTY" */
@@ -88,13 +89,13 @@ static void load(void) {
         tekken3_base_path_free(base);
     }
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "Difficulty: %s missing, run tools/difficulty/import.py\n", path); return; }
+    if (!f) { LOG_WARNING("%s missing, run tools/difficulty/import.py", path); return; }
     fseek(f, 0, SEEK_END); long size = ftell(f); fseek(f, 0, SEEK_SET);
     unsigned char *data = size > HEADER ? malloc((size_t)size) : NULL;
     if (!data || fread(data, 1, (size_t)size, f) != (size_t)size || memcmp(data, "T3DF", 4) ||
         tekken3_rd32(data + 4) != 1 || tekken3_rd32(data + 12) != BLOCK ||
         (unsigned long)size != HEADER + (unsigned long)tekken3_rd32(data + 8) * ENTRY) {
-        fprintf(stderr, "Difficulty: %s is not a levels table\n", path);
+        LOG_WARNING("%s is not a levels table", path);
         free(data); fclose(f); return;
     }
     fclose(f);
@@ -108,7 +109,7 @@ static void load(void) {
         else if (extras < MAX_EXTRA) extra[extras++] = e;
     }
     if (!reference[0] || !reference[1] || !reference[2] || !extras) {
-        fprintf(stderr, "Difficulty: %s lacks the game's rows or extra levels\n", path);
+        LOG_WARNING("%s lacks the game's rows or extra levels", path);
         free(data); memset(reference, 0, sizeof reference); extras = 0; return;
     }
     levels = data;
@@ -116,8 +117,8 @@ static void load(void) {
     if (key && *key) {
         for (unsigned i = 0; i < extras; i++)
             if (!strncmp((const char *)extra[i], key, KEY)) forced = extra[i];
-        if (!forced) fprintf(stderr, "Difficulty: level '%s' not in the table\n", key);
-        else fprintf(stderr, "Difficulty: CPU level forced to %s (%s)\n", key, (const char *)forced + KEY);
+        if (!forced) LOG_WARNING("level '%s' not in the table", key);
+        else LOG_INFO("CPU level forced to %s (%s)", key, (const char *)forced + KEY);
     }
 }
 
@@ -168,8 +169,8 @@ static uint32_t build_labels(void) {
 /* The options overlay is resident when the DIFFICULTY LEVEL row is where it
  * belongs, pointing at the game's list or at ours. */
 static int menu_resident(void) {
-    if (psx_mod_read_word(ROW) != MENU_VALUE) return 0;
-    uint32_t name = psx_mod_read_word(ROW + 4), list = psx_mod_read_word(ROW + 8);
+    if (psx_mod_read_word(TEKKEN3_OPTIONS_ROWS) != TEKKEN3_OPTION_DIFFICULTY) return 0;
+    uint32_t name = psx_mod_read_word(TEKKEN3_OPTIONS_ROWS + 4), list = psx_mod_read_word(TEKKEN3_OPTIONS_ROWS + 8);
     if (name != ROW_NAME && name != ROW_SHORT) return 0;
     if (list != LABELS && (!label_list || list != label_list)) return 0;
     static const char expected[] = "DIFFICULTY LEVEL";
@@ -181,10 +182,10 @@ static int menu_resident(void) {
 static void menu(unsigned value) {
     if (!menu_resident()) return;
     if (!label_list && !(label_list = build_labels())) return;
-    if (psx_mod_read_word(ROW + 8) != label_list) psx_mod_write_word(ROW + 8, label_list);
-    if (psx_mod_read_byte(ROW + 13) != 3 + extras) psx_mod_write_byte(ROW + 13, (uint8_t)(3 + extras));
+    if (psx_mod_read_word(TEKKEN3_OPTIONS_ROWS + 8) != label_list) psx_mod_write_word(TEKKEN3_OPTIONS_ROWS + 8, label_list);
+    if (psx_mod_read_byte(TEKKEN3_OPTIONS_ROWS + 13) != 3 + extras) psx_mod_write_byte(TEKKEN3_OPTIONS_ROWS + 13, (uint8_t)(3 + extras));
     uint32_t name = value >= 3 ? ROW_SHORT : ROW_NAME;
-    if (psx_mod_read_word(ROW + 4) != name) psx_mod_write_word(ROW + 4, name);
+    if (psx_mod_read_word(TEKKEN3_OPTIONS_ROWS + 4) != name) psx_mod_write_word(TEKKEN3_OPTIONS_ROWS + 4, name);
 }
 
 /* The practice menu's list: the game's three labels (the overlay's own
@@ -226,14 +227,14 @@ static void patch_address(uint32_t hi, uint32_t lo, uint32_t target) {
  * plugin left it): widens VS CPU's CPU DIFFICULTY and returns its value,
  * else -1. */
 static int practice(void) {
-    if (tekken3_mode() != TEKKEN3_MODE_PRACTICE || psx_mod_read_word(PRACTICE_PTR) != PRACTICE_BLOCK) return -1;
+    if (tekken3_mode() != TEKKEN3_MODE_PRACTICE || psx_mod_read_word(TEKKEN3_PRACTICE_BLOCK_PTR) != PRACTICE_BLOCK) return -1;
     uint32_t max = psx_mod_read_word(CYCLE_MAX), wrap = psx_mod_read_word(CYCLE_WRAP);
     if ((max & 0xFFFF0000u) != 0x28420000u || (wrap & 0xFFFF0000u) != 0x24030000u) return -1;
     if (((max & 0xFFFF) != 3 || (wrap & 0xFFFF) != 2) &&
         ((max & 0xFFFF) != 3 + extras || (wrap & 0xFFFF) != 2 + extras)) return -1;
     if (!practice_list && !(practice_list = build_practice_labels())) return -1;
     if (max != 0x28420000u + 3 + extras)
-        fprintf(stderr, "Difficulty: Practice VS CPU offers %u levels\n", 3 + extras);
+        LOG_INFO("Practice VS CPU offers %u levels", 3 + extras);
     patch(CYCLE_MAX, 0x28420000u + 3 + extras);       /* slti v0, v0, 3 + extras */
     patch(CYCLE_WRAP, 0x24030000u + 2 + extras);      /* li v1, 2 + extras */
     patch_address(LIST_HI, LIST_LO, practice_list);
@@ -249,11 +250,11 @@ static void tekken3_difficulty(void) {
     if (!psx_mod_game_started()) return;
     if (!loaded) load();
     if (!levels || refused) return;
-    unsigned value = psx_mod_read_byte(MENU_VALUE);
+    unsigned value = psx_mod_read_byte(TEKKEN3_OPTION_DIFFICULTY);
     if (value >= 3 + extras) value = 2;          /* a save from a longer table */
     menu(value);
     const unsigned char *level = forced ? forced : value >= 3 ? extra[value - 3] : NULL;
-    if (level && psx_mod_read_half(GAME_VALUE) > 2) psx_mod_write_half(GAME_VALUE, 2);
+    if (level && psx_mod_read_half(TEKKEN3_CPU_DIFFICULTY) > 2) psx_mod_write_half(TEKKEN3_CPU_DIFFICULTY, 2);
     int choice = practice();
     if (choice > 0 && !forced) level = choice >= 3 ? extra[choice - 3] : NULL;
     int changed = level != last;
@@ -262,7 +263,7 @@ static void tekken3_difficulty(void) {
     if (!verified) {
         if (!table_is(reference)) {
             refused = 1;
-            fprintf(stderr, "Difficulty: the game's CPU table is not the expected one, left unchanged\n");
+            LOG_ERROR("the game's CPU table is not the expected one, left unchanged");
             return;
         }
         verified = 1;

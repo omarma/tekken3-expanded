@@ -62,6 +62,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Unknown's wolf"
+#include "tekken3_log.h"
 
 enum {
     SLOTS=0x4f0, SLOT_SIZE=40, PARTS=24,
@@ -75,8 +77,6 @@ enum {
     SETS_X=704, SETS_Y=516, SET_W=64, SET_H=128, GLOW_CLUT_X=960,
 };
 enum {
-    MODELS=0x8009bd28u,                 /* each player's model header */
-    PART_ROW=0x8001a05cu, PART_BONE=0x8001a074u,
     SOLVE=0x8003afccu, BODY=0x80037924u,
     RETURN=0x80010000u,                 /* never reached: the nested call stops there */
 };
@@ -109,7 +109,7 @@ static struct {
 
 static int tracing(void) {
     static int on=-1;
-    if(on<0) on=getenv("TEKKEN3_WOLF_TRACE")!=NULL;
+    if(on<0) on=tekken3_trace_on(TEKKEN3_TRACE_WOLF);
     return on;
 }
 static int wanted(void) {
@@ -185,12 +185,12 @@ static void wolf_activate(void) {
     if(!wanted()) return;
     pack.pack=read_file("wolf.glow",&pack.pack_size);
     if(!pack.pack || !parse_pack()) {
-        if(pack.pack) fprintf(stderr,"Unknown's wolf: Unknown-TTT1-wolf.glow unreadable or older than B157, no wolf\n");
+        if(pack.pack) LOG_WARNING("Unknown-TTT1-wolf.glow unreadable or older than B157, no wolf");
         free(pack.pack); pack.pack=NULL;
         return;
     }
     pack.upper=psx_mod_gpu_high_vram_enable();
-    fprintf(stderr,"Unknown's wolf: %s\n",pack.upper?"pack read, upper VRAM half on":"no upper VRAM half, no wolf");
+    LOG_INFO("%s",pack.upper?"pack read, upper VRAM half on":"no upper VRAM half, no wolf");
 }
 
 /* The model, in guest memory with its pointers moved; then the packet
@@ -204,7 +204,7 @@ static int load(void) {
     pack.model=read_file("wolf.3dm",&pack.model_size);
     if(!pack.model || !relocs || n%4 || n/4>sizeof pack.relocs/4 || pack.model_size<HEADER ||
        tekken3_rd32(pack.model)!=ROWS || tekken3_rd32(pack.model+8)!=0x4b4d4433 || tekken3_rd32(pack.model+16)!=0x5f8) {
-        fprintf(stderr,"Unknown's wolf: Unknown-TTT1-wolf.3dm / .relocs missing or not a converted model\n");
+        LOG_WARNING("Unknown-TTT1-wolf.3dm / .relocs missing or not a converted model");
         free(relocs); return 0;
     }
     pack.reloc_count=n/4;
@@ -220,13 +220,13 @@ static int load(void) {
     for(unsigned p=0;p<2;p++) wolves[p].actor=psx_mod_alloc_guest_memory(TEKKEN3_ACTOR_SIZE,16);
     if(!pack.memory || !pack.gpu || !wolves[0].actor || !wolves[1].actor ||
        !psx_mod_gpu_high_vram_source(pack.gpu,2*PACKETS+2*2*SPRITES*SPRITE)) {
-        fprintf(stderr,"Unknown's wolf: no memory left\n"); return 0;
+        LOG_ERROR("no memory left"); return 0;
     }
     for(uint32_t i=0;i<pack.model_size;i+=4) psx_mod_write_word(pack.memory+i,tekken3_rd32(pack.model+i));
     for(unsigned i=0;i<pack.reloc_count;i++)
         psx_mod_write_word(pack.memory+pack.relocs[i],tekken3_rd32(pack.model+pack.relocs[i])+pack.memory);
     psx_mod_write_word(pack.memory+16,pack.memory+0x5f8);     /* as the guests' header (player_tick) */
-    fprintf(stderr,"Unknown's wolf: model %u B at %08X, packets at %08X, actors at %08X %08X\n",pack.model_size,
+    LOG_INFO("model %u B at %08X, packets at %08X, actors at %08X %08X",pack.model_size,
             pack.memory,pack.gpu,wolves[0].actor,wolves[1].actor);
     return pack.ok=1;
 }
@@ -277,7 +277,7 @@ static void copy_words(uint32_t to,uint32_t from,uint32_t bytes) {
  * (both frame buffers). A part without primitives keeps an empty block, as
  * the guests' (rebuild_packets). */
 static void build(unsigned p) {
-    uint32_t src=tekken3_actor(p),a=wolves[p].actor,her=psx_mod_read_word(MODELS+p*4),base=pack.memory;
+    uint32_t src=tekken3_actor(p),a=wolves[p].actor,her=psx_mod_read_word(TEKKEN3_MODELS+p*4),base=pack.memory;
     copy_words(a,src,TEKKEN3_ACTOR_SIZE);
     for(uint32_t off=0;off<TEKKEN3_ACTOR_SIZE;off+=4) {
         uint32_t v=psx_mod_read_word(a+off);
@@ -294,7 +294,7 @@ static void build(unsigned p) {
     uint32_t start=pack.gpu+p*PACKETS,end=start+PACKETS,next=start;
     for(unsigned i=1;i<18;i++) {
         uint32_t part=a+SLOTS+i*SLOT_SIZE;
-        unsigned row=psx_mod_read_byte(PART_ROW+i),bone=psx_mod_read_byte(PART_BONE+i);
+        unsigned row=psx_mod_read_byte(TEKKEN3_PART_ROW+i),bone=psx_mod_read_byte(TEKKEN3_PART_BONE+i);
         uint32_t pos=a+0xf88+bone*32;
         for(unsigned k=0;k<3;k++) psx_mod_write_word(pos+k*4,psx_mod_read_word(base+24+row*56+12+k*4));
         if(!psx_mod_read_word(part)) continue;
@@ -318,7 +318,7 @@ static void build(unsigned p) {
         }
     }
     wolves[p].start=start; wolves[p].next=next; wolves[p].built_from=her;
-    if(tracing()) fprintf(stderr,"Unknown's wolf: P%u wired, %u packet bytes, part 0 %08X\n",p+1,next-start,
+    if(tracing()) LOG_TRACE(TEKKEN3_TRACE_WOLF, "P%u wired, %u packet bytes, part 0 %08X",p+1,next-start,
                           psx_mod_read_word(a+SLOTS));
 }
 
@@ -528,15 +528,33 @@ static void effects(const CPUState *cpu,unsigned p) {
  * own identity (Law-TTT1); Gon and Dr. B have no TTT1 model. */
 static int unknown(unsigned p) {
     const char *prefix=tekken3_guest_data_prefix_for(p);
-    return prefix && !strncmp(prefix,"Unknown-",8) && !tekken3_ttt1_native_model_player(p) &&
-           tekken3_ttt1_guest_grafted(p);
+    if(p>1 || !prefix || strncmp(prefix,"Unknown-",8))return 0;
+    /* The native's model as the last fight's actor (a design choice, 2026-12-10). */
+    Tekken3Body body=tekken3_player_read(p,TEKKEN3_READ_ACTOR)->body;
+    return body!=TEKKEN3_BODY_TTT1_OWN && body!=TEKKEN3_BODY_DEVIL_JIN && tekken3_ttt1_guest_grafted(p);
 }
-/* For the other users of the upper half (Devil's and Angel's PS2 lasers):
- * whether rectangle x, y, w, h overlaps the wolf's pages (x 640..1023, y
- * 512..767, tools/ttt1/spirit.py) while Unknown is in the fight. */
+/* For the other users of the upper half (the PS2 lasers, Unknown's PS2
+ * weapons, the arcade HUD): whether rectangle x, y, w, h overlaps what the
+ * wolf reads there while Unknown is in the fight: its band (page 10, x
+ * 640..703, y 512..767), the pack's rectangles (palettes, wisps) and the
+ * effects' four sets (x 704..959, y 516..643). Not the whole of x 640..1023,
+ * y 512..767 (tools/ttt1/spirit.py's pages): with TTT stage 14, which fills
+ * most of the half, Unknown's weapons found no room beside it (B209); the
+ * column x 960..1023 under the palettes' rows is the wolf's but never written.
+ * TTT Hitspark keeps clear of the whole of it anyway (its own list). */
+static int overlaps(int x,int y,int w,int h,int rx,int ry,int rw,int rh) {
+    return x<rx+rw && rx<x+w && y<ry+rh && ry<y+h;
+}
 int tekken3_ttt1_wolf_high_vram_used(int x,int y,int w,int h) {
     if(!wanted() || !pack.pack || !pack.upper || (!unknown(0) && !unknown(1))) return 0;
-    return x<1024 && 640<x+w && y<768 && 512<y+h;
+    if(overlaps(x,y,w,h,BAND_PAGE*64,512,64,256) || overlaps(x,y,w,h,SETS_X,SETS_Y,4*SET_W,SET_H)) return 1;
+    const unsigned char *p=pack.pack+18;                /* parse_pack checked them */
+    for(unsigned r=0,n=tekken3_rd16h(pack.pack+6);r<n;r++) {
+        unsigned rx=tekken3_rd16h(p),ry=tekken3_rd16h(p+2),rw=tekken3_rd16h(p+4),rh=tekken3_rd16h(p+6);
+        if(overlaps(x,y,w,h,(int)rx,(int)ry,(int)rw,(int)rh)) return 1;
+        p+=8+2u*rw*rh;
+    }
+    return 0;
 }
 /* The fight's states: not the Embu (6) nor Ogre's cutscene (phases 16, 17:
  * Unknown lifted alone, a design choice), nor any of our cinematics. */
@@ -567,7 +585,7 @@ void tekken3_ttt1_wolf_after_actor(CPUState *cpu,uint32_t actor) {
     if(!pack.uploaded || now-pack.uploaded_at>600*FRAME_CYCLES || !wolves[p].live) {
         upload_pack(); pack.uploaded=1; pack.uploaded_at=now;
     }
-    if(wolves[p].built_from!=psx_mod_read_word(MODELS+p*4) || !wolves[p].live) build(p);
+    if(wolves[p].built_from!=psx_mod_read_word(TEKKEN3_MODELS+p*4) || !wolves[p].live) build(p);
     int32_t r[3];
     root_of(actor,r);
     if(!wolves[p].live) { place(p); wolves[p].last_buffer=buffer; }
@@ -610,7 +628,7 @@ void tekken3_ttt1_wolf_after_actor(CPUState *cpu,uint32_t actor) {
             int d=abs((int16_t)psx_mod_read_half(a+LOCALS+b*32+k*2)-(int16_t)psx_mod_read_half(actor+LOCALS+b*32+k*2));
             if(d>worst) { worst=d; at=b; }
         }
-        if(!(n++%120)) fprintf(stderr,"Unknown's wolf: P%u pose after the solver, worst bone %u off by %d\n",p+1,at,worst);
+        if(!(n++%120)) LOG_TRACE(TEKKEN3_TRACE_WOLF, "P%u pose after the solver, worst bone %u off by %d",p+1,at,worst);
     }
     call(cpu,BODY,a);
     psx_mod_write_word(TEKKEN3_FIGHT_FREEZE,pause);
@@ -626,12 +644,12 @@ void tekken3_ttt1_wolf_after_actor(CPUState *cpu,uint32_t actor) {
         static uint64_t spent;
         spent+=(tekken3_host_ns()-t0)/1000u;
         if(!(n++%120)) {
-            fprintf(stderr,"Unknown's wolf: %.0f us a wolf a frame (host), phase %u\n",spent/120.0,tekken3_phase());
+            LOG_TRACE(TEKKEN3_TRACE_WOLF, "%.0f us a wolf a frame (host), phase %u",spent/120.0,tekken3_phase());
             spent=0;
             uint32_t other=tekken3_actor(1-p);
             int32_t o[3]; root_of(other,o);
             double fx=(o[0]-r[0]),fz=(o[2]-r[2]),wx=wolves[p].x-r[0],wz=wolves[p].z-r[2];
-            fprintf(stderr,"Unknown's wolf: P%u root %d %d %d, wolf %d %d %d, angle %04X / %04X, behind %.2f\n",p+1,
+            LOG_TRACE(TEKKEN3_TRACE_WOLF, "P%u root %d %d %d, wolf %d %d %d, angle %04X / %04X, behind %.2f",p+1,
                     r[0],r[1],r[2],wolves[p].x,wolves[p].y,wolves[p].z,psx_mod_read_half(actor+FACING),wolves[p].angle,
                     (fx*wx+fz*wz)/(sqrt(fx*fx+fz*fz)*sqrt(wx*wx+wz*wz)+1e-9));
         }

@@ -146,6 +146,100 @@ enum {
 enum { TEKKEN3_SELECTOR_OVERLAY_CODE = 0x27BDFFD0 };   /* a word of code, not an address: it fits an int */
 enum { TEKKEN3_SELECTOR_BLOCK_SIZE = 0x7C };
 
+/* The mode block's other bytes that several files share: the fixed arena
+ * (a camera from the origin) and the music of the fight (a copy, as the
+ * arena's); its word at +0x24 counts the fights won in the mode (in
+ * Arcade, the stages cleared). */
+enum {
+    TEKKEN3_FIXED_ARENA = 0x800AFAA1u,
+    TEKKEN3_MUSIC_COPY = 0x800AFAA3u,
+    TEKKEN3_MODE_PROGRESS = 0x800AFAACu
+};
+
+/* The fight's round (a word), its music (a halfword) and the streamed
+ * music's block (its first halfword is the stream's state). */
+enum {
+    TEKKEN3_ROUND_NO = 0x80095484u,
+    TEKKEN3_MUSIC = 0x800ADD08u,
+    TEKKEN3_MUSIC_STREAM = 0x800A05D8u
+};
+
+/* The pads: the buttons held and the repeated presses, a halfword a pad;
+ * the human players, a halfword (1 or 2 when one human plays); the CPU's
+ * difficulty, a halfword. */
+enum {
+    TEKKEN3_PAD_HELD = 0x800ADD68u,
+    TEKKEN3_PAD_REPEAT = 0x800ADF00u,
+    TEKKEN3_HUMAN_MASK = 0x800ADF10u,
+    TEKKEN3_CPU_DIFFICULTY = 0x800AE208u
+};
+
+/* Bytes of the save's options and unlocks: the speaker (0 mono), the
+ * difficulty, the Embu's variant. Then the state main goes to after a
+ * screen that hands over (a byte, the state it comes from at +1, its phase
+ * at +2). */
+enum {
+    TEKKEN3_OPTION_SPEAKER = 0x80097F04u,
+    TEKKEN3_OPTION_DIFFICULTY = 0x80097F06u,
+    TEKKEN3_EMBU_VARIANT = 0x80097F20u,
+    TEKKEN3_NEXT_STATE = 0x80097F38u
+};
+
+/* Tables of the game's own data: each fighter's model and costume to its
+ * model (a byte at fighter * 4 + costume), the icons (8 bytes each: a word
+ * u, v and CLUT, a halfword texture page), the stock team grid (6 bytes a
+ * cell, fighter * 4 at +4), each fighter's hit effect header (6 bytes: a
+ * halfword of frames, then the light's RGB), the 24 parts of a fighter
+ * to their model row and to their bone (a byte each), and each model's
+ * default hand pose (a byte a model: the pose argument of the game's hand
+ * requests, 0 open, 1 fist). */
+enum {
+    TEKKEN3_MODEL_MAP = 0x800958C4u,
+    TEKKEN3_ICON_TABLE = 0x8002152Cu,
+    TEKKEN3_GRID_CELLS = 0x80022768u,
+    TEKKEN3_EFFECT_HEADERS = 0x80027950u,
+    TEKKEN3_PART_ROW = 0x8001A05Cu,
+    TEKKEN3_PART_BONE = 0x8001A074u,
+    TEKKEN3_MODEL_HAND_POSES = 0x80095950u
+};
+
+/* The fighters' models: each player's model header (a word a player), the
+ * Embu's active models (a word a side). The hit effects: the head of the
+ * active effects (a word), the three sprites (0x40 bytes each), the rows
+ * of each player's effect (16 bytes a player), the light's timer (a word)
+ * and matrix (3 x 3 halfwords). */
+enum {
+    TEKKEN3_MODELS = 0x8009BD28u,
+    TEKKEN3_EMBU_MODELS = 0x800ADEC8u,
+    TEKKEN3_FX_ACTIVE = 0x800A0988u,
+    TEKKEN3_FX_SPRITES = 0x800A3408u,
+    TEKKEN3_EFFECT_ROWS = 0x800A35C8u,
+    TEKKEN3_LIGHT_TIMER = 0x8009E5ECu,
+    TEKKEN3_LIGHT_MATRIX = 0x8009E5A0u
+};
+
+/* The stage: its camera (a word), its floor's routine and cell size (a
+ * word each, set at each stage load) and the floor's mesh (a word); the
+ * display buffers (0x1C bytes each, the word at +0x18 the start of the
+ * buffer's primitives). */
+enum {
+    TEKKEN3_STAGE_CAMERA = 0x800A85C0u,
+    TEKKEN3_FLOOR_FN = 0x8009E728u,
+    TEKKEN3_FLOOR_CELL_SIZE = 0x8009E780u,
+    TEKKEN3_FLOOR_MESH = 0x800ADD14u,
+    TEKKEN3_DISPLAY_BUFFERS = 0x800AE040u
+};
+
+/* In the memory the screens' overlays share, valid while their screen is
+ * up: the options' rows (20 bytes each, the first word the address of the
+ * option's byte), the practice block (a word: its address), and each side's
+ * block on the VS grid. */
+enum {
+    TEKKEN3_OPTIONS_ROWS = 0x800B908Cu,
+    TEKKEN3_PRACTICE_BLOCK_PTR = 0x800B8A2Cu,
+    TEKKEN3_VS_GRID_BLOCKS = 0x800B8D70u
+};
+
 static inline uint32_t tekken3_screen(void) { return psx_mod_read_word(TEKKEN3_SCREEN); }
 static inline uint16_t tekken3_phase(void) { return psx_mod_read_half(TEKKEN3_PHASE); }
 static inline uint32_t tekken3_mode(void) { return psx_mod_read_word(TEKKEN3_MODE); }

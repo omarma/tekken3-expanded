@@ -61,11 +61,14 @@
 #include "tekken3_files.h"
 #include "tekken3_arcade_stages.h"
 #include "tekken3_stage_source.h"
+#include "tekken3_dr_camera.h"
 #include <math.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Arcade stages"
+#include "tekken3_log.h"
 
 #define PACK_FORMAT 3u
 #define PACK_FORMAT_TTT 4u
@@ -73,14 +76,11 @@
 #define FLOOR_BYTES 0x10000u         /* of which the floor's (B87: and its widened copies) */
 
 /* PS1 addresses */
-#define CAMERA       0x800A85C0u
 #define AXIS         0x800A9188u
 #define PRIVATE_OT   0x800A08C8u
 #define FLOOR_SHOWN  0x800ADFD0u
-#define FLOOR_FN     0x8009E728u    /* the floor routine, set by 0x8004808C at each stage load */
 #define EMBU_FLOOR   0x800D494Cu    /* ... in the Embu (state 0x800AE204 = 6): the overlay's */
 #define KIND0_FLOOR  0x80048E58u
-#define FIXED_STAGE  0x800AFAA1u
 #define P1_X 0x800AA190u
 #define P1_Z 0x800AA198u
 #define P2_X 0x800ABA1Cu
@@ -106,6 +106,7 @@ typedef struct { uint8_t model, pad; uint16_t rank, size, pad2; } Layout;   /* O
 
 typedef struct { uint16_t sound; uint32_t frames; const int16_t *pcm; } Thunder;
 
+#define FAR_ROWS 16
 typedef struct {
     int stage;
     int source;                         /* TEKKEN3_STAGE_T3 (format 3) or TEKKEN3_STAGE_TTT (format 4) */
@@ -144,6 +145,8 @@ typedef struct {
     int16_t fcols, frows, fring, fyoff, fdegrees, fpitch;
     const uint8_t *fcolours;            /* cell rgb, top rgb, top on, bottom rgb, bottom on */
     uint8_t fsky[3]; int fsky_on;       /* TTT: the mean colour of the top row's sky cells (a cinematic's sky below the rows) */
+    uint8_t ftop[3], funder[3];         /* the panorama's first and last colours (pack_far_extent) */
+    int frows_full; uint32_t fheld[FAR_ROWS];   /* its rows, and the columns of each that hold a texture */
     const uint16_t *fdesc, *fcluts;
     const uint8_t *fkinds;
     /* floor */
@@ -399,7 +402,7 @@ static int64_t mean_precise(int64_t a, int64_t b) {
 static uint32_t rgbw(const uint8_t c[3]) { return (uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16; }
 
 static int log_on(void) {
-    if (s_log < 0) s_log = getenv("TEKKEN3_ARCADE_STAGES_LOG") != NULL;
+    if (s_log < 0) s_log = tekken3_trace_on(TEKKEN3_TRACE_ARCADE_STAGES);
     return s_log;
 }
 
@@ -428,7 +431,7 @@ static uint64_t s_perf_mod, s_perf_mod_max, s_perf_last, s_perf_gap_max, s_perf_
 static unsigned s_perf_frames, s_perf_gaps, s_perf_slow, s_perf_hitch;
 
 static int perf_on(void) {
-    if (s_perf < 0) s_perf = getenv("TEKKEN3_ARCADE_STAGES_PERF") != NULL;
+    if (s_perf < 0) s_perf = tekken3_trace_on(TEKKEN3_TRACE_ARCADE_STAGES_PERF);
     return s_perf;
 }
 
@@ -443,15 +446,14 @@ static void perf_frame(uint64_t mod_ns) {
         s_perf_slow += gap > 17500000u;           /* a frame missed at 60 Hz */
         s_perf_hitch += gap > 25000000u;
         if (gap > 50000000u)
-            fprintf(stdout, "arcade stages perf: %.1f ms before frame %u (state %u, phase %u)\n", gap / 1e6,
+            LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES_PERF, "perf: %.1f ms before frame %u (state %u, phase %u)", gap / 1e6,
                     psx_mod_read_word(0x800A08F0u), tekken3_screen(), tekken3_phase());
     }
     s_perf_last = t;
     if (++s_perf_frames == 600) {
-        fprintf(stdout, "arcade stages perf: stage %d, module %.3f ms a frame (max %.3f), frame %.2f ms (max %.2f), "
-                "%u over 17.5 ms, %u over 25 ms\n", s_pack.stage, s_perf_mod / 600e6, s_perf_mod_max / 1e6,
+        LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES_PERF, "perf: stage %d, module %.3f ms a frame (max %.3f), frame %.2f ms (max %.2f), "
+                "%u over 17.5 ms, %u over 25 ms", s_pack.stage, s_perf_mod / 600e6, s_perf_mod_max / 1e6,
                 s_perf_gaps ? s_perf_gap_sum / (s_perf_gaps * 1e6) : 0.0, s_perf_gap_max / 1e6, s_perf_slow, s_perf_hitch);
-        fflush(stdout);
         s_perf_mod = s_perf_mod_max = s_perf_gap_max = s_perf_gap_sum = 0;
         s_perf_frames = s_perf_gaps = s_perf_slow = s_perf_hitch = 0;
     }
@@ -575,10 +577,10 @@ static void apply_matrix(const int32_t m[3][3], int x, int y, int z, int32_t out
  * the arcade stage's units (/ 10, not >> 3) and origin height. */
 static void tile_matrix(Gte *g, int ps1_units) {
     int32_t cam[3][3], axis[3][3];
-    int pitch = (int)psx_mod_read_word(CAMERA), yaw = (int)psx_mod_read_word(CAMERA + 4);
-    int roll = (int)psx_mod_read_word(CAMERA + 8);
-    int camx = (int)psx_mod_read_word(CAMERA + 0x14), camy = (int)psx_mod_read_word(CAMERA + 0x18);
-    int camz = (int)psx_mod_read_word(CAMERA + 0x1C);
+    int pitch = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA), yaw = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4);
+    int roll = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 8);
+    int camx = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x14), camy = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x18);
+    int camz = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x1C);
     rot_ps1(pitch, yaw, -roll, cam);
     for (int k = 0; k < 3; k++) cam[1][k] = (int16_t)((cam[1][k] * 0x14) / 0xC);
     /* a TTT stage's axis starts at its own value (stage 3: 0x800, 7: 0xF0),
@@ -586,7 +588,7 @@ static void tile_matrix(Gte *g, int ps1_units) {
     rot_ps1(0, -((int)psx_mod_read_word(AXIS) + (ps1_units ? 0 : s_pack.axis0)), 0, axis);
     /* the point the stage follows (0x80062B04 picks the smoothed fighter) */
     int dx, dz;
-    if (psx_mod_read_byte(FIXED_STAGE)) {
+    if (psx_mod_read_byte(TEKKEN3_FIXED_ARENA)) {
         dx = -camx; dz = -camz;
     } else {
         int p1x = (int)psx_mod_read_word(P1_X), p1z = (int)psx_mod_read_word(P1_Z);
@@ -651,7 +653,7 @@ static const char *pack_dir_of(int source) {
     return s_dir[k];
 }
 /* The Tekken 3 arcade pack folder: it also holds the stock fighters' HD
- * selector faces (tools/arcade_stages/faces.py, read by tekken3_ttt1_roster.c). */
+ * selector faces (tools/arcade_stages/faces.py, read by tekken3_ttt1_tiles.c). */
 const char *tekken3_arcade_stages_dir(void) { return pack_dir_of(TEKKEN3_STAGE_T3); }
 
 static const char *pack_dir(void) { return pack_dir_of(TEKKEN3_STAGE_T3); }
@@ -677,7 +679,7 @@ static void pack_free(void) {
 }
 
 /* The upper half the loaded stage pack holds (TTT Hitspark places TTT1's
- * common sparks around it, src/tekken3_ttt1_combat.c): its generation, and
+ * common sparks around it, src/tekken3_hit_effects.c): its generation, and
  * whether a rectangle overlaps the pack's VRAM rectangles, its animated
  * texture or where a TTT stage's moving textures land (tanm_step: fixed
  * places, and a palette row read from its TANM). No pack, nothing held. */
@@ -734,9 +736,8 @@ static void after_savestate_load(void) {
     if (!s_pack.file) return;
     s_vram_disturbed = 1;
     if (log_on()) {
-        fprintf(stdout, "arcade stages: savestate loaded, upper VRAM of %s stage %d put back\n",
+        LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "savestate loaded, upper VRAM of %s stage %d put back",
                 s_pack.source == TEKKEN3_STAGE_TTT ? "TTT" : "arcade", s_pack.stage);
-        fflush(stdout);
     }
 }
 int tekken3_stage_high_vram_used(int x, int y, int w, int h) {
@@ -783,7 +784,7 @@ static uint8_t *pack_read(int source, int stage, long *out_size, char *path, siz
         || (ttt && memcmp(b + 16, "TTTA", 4)) || !section(b, "VRAM") || !section(b, "TILE")
         || (ttt ? !section(b, "FAR2") || !section(b, "TRG2") || !section(b, "MISC")
                 : !section(b, "FARB") || !section(b, "FLOR") || !section(b, "TRIG"))) {
-        fprintf(stdout, "arcade stages: %s is not a format %u pack of stage %d\n", path, want, stage);
+        LOG_WARNING("%s is not a format %u pack of stage %d", path, want, stage);
         free(b);
         return NULL;
     }
@@ -807,22 +808,30 @@ static uint16_t pack_vram(const uint8_t *b, int x, int y) {
     return 0;
 }
 
-/* The mean colour of the top row's textured far background cells (their
- * words as ttt_far_texture reads them, opaque texels only): a cinematic's
- * camera looks higher than TTT's ever do (P. Jack's ending flies 11 000 up
- * on stage 0, whose 5 rows then ended at mid-screen over black); there,
- * below the rows, this plain colour, as the PS2's plain sky. */
-static void pack_sky_colour(Pack *p) {
+/* A far background cell's word d: its texture page, u, and v (each source packs them its own way). */
+typedef struct { uint32_t tp; int u, v; } FarCell;
+static FarCell far_word(const Pack *p, uint16_t d) {
+    if (p->source == TEKKEN3_STAGE_TTT)
+        return (FarCell){(uint32_t)(((d >> 4) & 0x100) >> 4 | ((d >> 8) & 0xF) | ((d >> 4) & 0x200) << 2),
+                         (d * 32) & 0xFF, ((d & 0x38) * 4) & 0xFF};
+    int tx = (d >> 2) & 0x3C0, ty = (d >> 4) & 0x300;
+    return (FarCell){(uint32_t)(((ty & 0x100) >> 4 | tx >> 6) | (ty & 0x200) << 2), (d & 3) << 6, (d << 4) & 0xC0};
+}
+
+/* The mean colour of the lines j0..j1-1 (one in `step`) of row r's textured far background cells (opaque texels
+ * only); 0: no such texel. */
+static int pack_far_mean(const Pack *p, int r, int j0, int j1, int step, uint8_t out[3]) {
     double sum[3] = {0, 0, 0}; long count = 0;
     for (int c = 0; c < p->fring; c++) {
-        if (p->fkinds[c] != 0x31) continue;
-        uint16_t d = p->fdesc[c % p->fcols];
-        uint32_t clut = p->fcluts[c % p->fcols];
-        uint32_t tp = (uint32_t)(((d >> 4) & 0x100) >> 4 | ((d >> 8) & 0xF) | ((d >> 4) & 0x200) << 2);
+        if (p->fkinds[r * p->fring + c] != 0x31) continue;
+        uint16_t d = p->fdesc[r * p->fcols + c % p->fcols];
+        uint32_t clut = p->fcluts[r * p->fcols + c % p->fcols];
+        FarCell w = far_word(p, d);
+        uint32_t tp = w.tp;
         int px = 64 * (int)(tp & 0xF), py = 256 * (int)((tp >> 4) & 1) + 512 * (int)((tp >> 11) & 1), depth = (int)((tp >> 7) & 3);
         int cx = 16 * (int)(clut & 0x3F), cy = (int)((clut >> 6) & 0x3FF);
-        int u0 = (d * 32) & 0xFF, v0 = ((d & 0x38) * 4) & 0xFF;
-        for (int j = 0; j < 64; j += 2)
+        int u0 = w.u, v0 = w.v;
+        for (int j = j0; j < j1; j += step)
             for (int i = 0; i < 64; i += 2) {
                 int u = (u0 + i) & 0xFF, v = (v0 + j) & 0xFF;
                 uint16_t t;
@@ -834,8 +843,40 @@ static void pack_sky_colour(Pack *p) {
                 count++;
             }
     }
-    p->fsky_on = count > 0;
-    for (int k = 0; k < 3; k++) p->fsky[k] = count ? (uint8_t)(sum[k] / count + 0.5) : 0;
+    for (int k = 0; k < 3; k++) out[k] = count ? (uint8_t)(sum[k] / count + 0.5) : 0;
+    return count > 0;
+}
+
+/* The far background's plain colours and its cells' textures, for the cameras that look higher than TTT's ever do.
+ * fsky, the top row's mean: a cinematic's (P. Jack's ending flies 11 000 up on stage 0, whose 5 rows then ended at
+ * mid-screen over black); there, below the rows, this plain colour, as the PS2's plain sky.
+ * ftop, funder, fheld, frows_full: a DR win pose's (far_background_shot). The arcade leaves the cells its walls
+ * always hide empty, but the panorama is whole all the same: column k of row r has its texture as soon as one of the
+ * ring's cells shows it (fheld, a bit per column). The rows at least half of whose columns have one are the
+ * panorama, down to frows_full; a row with fewer (T3's stage 1: two peaks over its first row, the rest plain sky)
+ * keeps its cells. ftop and funder are the mean colours of the panorama's first and last lines. */
+static void pack_far_extent(Pack *p) {
+    p->fsky_on = p->frows > 0 && pack_far_mean(p, 0, 0, 64, 2, p->fsky);
+    memset(p->fheld, 0, sizeof p->fheld);
+    p->frows_full = 0;
+    int first = 0;
+    if (p->fcols > 32) return;
+    for (int r = 0; r < p->frows && r < FAR_ROWS; r++) {
+        int held = 0;
+        for (int c = 0; c < p->fring; c++)
+            if (p->fkinds[r * p->fring + c] == 0x31) p->fheld[r] |= 1u << c % p->fcols;
+        for (int k = 0; k < p->fcols; k++) held += p->fheld[r] >> k & 1;
+        if (2 * held < p->fcols) {
+            p->fheld[r] = 0;
+            if (p->frows_full) break;
+            continue;
+        }
+        if (!p->frows_full) first = r;
+        p->frows_full = r + 1;
+    }
+    if (!p->frows_full) return;
+    pack_far_mean(p, first, 0, 8, 1, p->ftop);
+    pack_far_mean(p, p->frows_full - 1, 56, 64, 1, p->funder);
 }
 
 /* TTT's sections (format 4): far background rules, floor, sine, storm,
@@ -862,7 +903,7 @@ static int pack_ttt(Pack *p) {
     p->fcluts = (const uint16_t *)o; o += 2 * p->fcols * p->frows;
     p->fkinds = o;
     if (p->fcols <= 0 || p->frows < 0 || p->fring <= 0 || p->fdegrees <= 0) return 0;
-    pack_sky_colour(p);
+    pack_far_extent(p);
     /* FLR2 */
     o = section(b, "FLR2");
     if (o) {
@@ -954,7 +995,7 @@ static int pack_load_from(int source, int stage) {
     for (uint32_t i = 0; i < n; i++) {
         uint16_t r[4]; memcpy(r, o, 8); o += 8;
         if (!psx_mod_gpu_high_vram_upload(r[0], r[1], r[2], r[3], (const uint16_t *)o)) {
-            fprintf(stdout, "arcade stages: upload %u,%u %ux%u refused\n", r[0], r[1], r[2], r[3]);
+            LOG_WARNING("upload %u,%u %ux%u refused", r[0], r[1], r[2], r[3]);
             pack_free();
             return 0;
         }
@@ -1008,13 +1049,12 @@ static int pack_load_from(int source, int stage) {
         t->p = (const Prim *)o; o += sizeof(Prim) * t->head->np;
     }
     if (source == TEKKEN3_STAGE_TTT) {
-        if (!pack_ttt(p)) { fprintf(stdout, "arcade stages: %s: bad TTT sections\n", path); pack_free(); return 0; }
-        fprintf(stdout, "arcade stages: TTT stage %d loaded from %s (%ld bytes, %u textures and palettes, floor %s, "
+        if (!pack_ttt(p)) { LOG_WARNING("%s: bad TTT sections", path); pack_free(); return 0; }
+        LOG_INFO("TTT stage %d loaded from %s (%ld bytes, %u textures and palettes, floor %s, "
                 "storm %s, %u thunder sounds, %u objects, animated textures %s, floor lights %s, particles %s, "
-                "light beams %s)\n", stage, path, size, (unsigned)n, p->gfloor ? "yes" : "no",
+                "light beams %s)", stage, path, size, (unsigned)n, p->gfloor ? "yes" : "no",
                 p->storm ? "yes" : "no", p->nthunder, p->nlayout, p->tanm ? "yes" : "no", p->lite ? "yes" : "no",
                 p->part ? "yes" : "no", p->glow ? "yes" : "no");
-        fflush(stdout);
         if (s_probe) fprintf(s_probe, "pack ttt %d\n", stage);
         storm_reset();
         ttt_anim_reset();
@@ -1029,6 +1069,11 @@ static int pack_load_from(int source, int stage) {
     p->fdesc = (const uint16_t *)o; o += 2 * p->fcols * p->frows;
     p->fcluts = (const uint16_t *)o; o += 2 * p->fcols * p->frows;
     p->fkinds = o;
+    p->fmode = stage == 6 ? 2 : stage == 3;         /* its rules, in the program (TTT's: in the pack, FAR2) */
+    p->fclamp = stage == 11 || stage == 0 || stage == 5;
+    p->fhas_min = stage == 11; p->fmin_y = -0x60;
+    p->fgradient[0] = 0; p->fgradient[1] = 0x14; p->fgradient[2] = 0x66;
+    pack_far_extent(p);
     /* floor */
     o = section(b, "FLOR");
     memcpy(&p->lkind, o, 2); memcpy(&p->lfog, o + 2, 2); memcpy(&p->lnear, o + 4, 4); o += 8;
@@ -1043,9 +1088,8 @@ static int pack_load_from(int source, int stage) {
     o = section(b, "TRIG");
     p->sin = (const int16_t *)o; p->cos = p->sin + 4096; p->sqrt1 = p->cos + 4096;
     p->fog = (const uint8_t *)(p->sqrt1 + 192); p->sqrt2 = (const int16_t *)(p->fog + 1024);
-    fprintf(stdout, "arcade stages: stage %d loaded from %s (%ld bytes, %u textures and palettes, %u objects, "
-            "%u animation frames)\n", stage, path, size, (unsigned)n, p->nlayout, p->aframes);
-    fflush(stdout);
+    LOG_INFO("stage %d loaded from %s (%ld bytes, %u textures and palettes, %u objects, "
+            "%u animation frames)", stage, path, size, (unsigned)n, p->nlayout, p->aframes);
     anim_reset();
     return 1;
 }
@@ -1298,9 +1342,9 @@ static int far_cell(uint32_t ot, int r, int ci, int k, int xa, int ya, int xb, i
         return 1;
     }
     uint16_t d = p->fdesc[r * p->fcols + k];
-    int tx = (d >> 2) & 0x3C0, ty = (d >> 4) & 0x300;
-    uint32_t tp = (uint32_t)(((ty & 0x100) >> 4 | tx >> 6) | (ty & 0x200) << 2);
-    int u = (d & 3) << 6, v = (d << 4) & 0xC0;
+    FarCell w = far_word(p, d);
+    uint32_t tp = w.tp;
+    int u = w.u, v = w.v;
     int v0 = v, v1 = v + 0x3F;
     if (p->stage == 5 && r == 3) { v0 = v + 0x3F; v1 = v; }
     uint32_t clut = p->fcluts[r * p->fcols + k];
@@ -1331,15 +1375,14 @@ static void far_background(const Screen *s, int yaw, int pitch) {
     int scroll = tmod(a, p->fcols << 6);
     int col0 = tdiv(scroll, 64), kind0 = tdiv(tmod(a, p->fring << 6), 64);
     int y = tdiv((int64_t)-s12(pitch) * p->fpitch, 256) + p->fyoff;
-    int st = p->stage;
-    if (st == 6) { band(ot, s, 0, H, top_rgb); return; }
-    if (st == 3) {      /* a gradient, then the bottom colour */
+    if (p->fmode == 2) { band(ot, s, 0, H, top_rgb); return; }
+    if (p->fmode == 1) {      /* a gradient, then the bottom colour */
         if (y > 0) y = 0;
         int y2 = y + 0x60;
         uint32_t q = alloc_words(9);
         if (q) {
             int ya = map_y(s, y), yb = map_y(s, y2), xa = -s->margin, xb = SCREEN_W + s->margin;
-            const uint32_t top = 0x661400u;                       /* (0, 0x14, 0x66) */
+            const uint32_t top = rgbw(p->fgradient);
             psx_mod_write_word(q + 4, 0x38000000u | top); psx_mod_write_word(q + 8, xy(xa, ya));
             psx_mod_write_word(q + 12, top); psx_mod_write_word(q + 16, xy(xb, ya));
             psx_mod_write_word(q + 20, 0); psx_mod_write_word(q + 24, xy(xa, yb));
@@ -1349,8 +1392,8 @@ static void far_background(const Screen *s, int yaw, int pitch) {
         band(ot, s, y2, H * 75 / 100, bottom_rgb);
         return;
     }
-    if ((st == 11 || st == 0 || st == 5) && y > 0) y = 0;
-    if (st == 11 && y < -0x60) y = -0x60;
+    if (p->fclamp && y > 0) y = 0;
+    if (p->fhas_min && y < p->fmin_y) y = p->fmin_y;
     if (y > 0 && top_on) band(ot, s, 0, y, top_rgb);
     /* columns: the arcade's 9 from the left edge, more for the 16:9 margins */
     int left = (int)(((int64_t)(s->margin + s->ofx) * 600) / s->h) - 256;   /* arcade pixels left of 0 */
@@ -1412,11 +1455,32 @@ static void below_band(const Screen *s, int y, const uint8_t c[3]) {
  * of `desc` / `cluts`: stage 4's storm swaps them (entries 15..20). Low
  * resolution (FT4 64 x 32), as MAME runs TTT; mapped on the PS1 screen as
  * T3's. */
-static void ttt_far_texture(uint32_t ot, int r, uint16_t d, uint32_t clut, int xa, int ya, int xb, int yb) {
-    uint32_t tp = (uint32_t)(((d >> 4) & 0x100) >> 4 | ((d >> 8) & 0xF) | ((d >> 4) & 0x200) << 2);
-    int u = (d * 32) & 0xFF, v = ((d & 0x38) * 4) & 0xFF;
+static void far_texture_lit(uint32_t ot, int r, uint16_t d, uint32_t clut, int xa, int ya, int xb, int yb,
+                                unsigned lit_a, unsigned lit_b) {
+    FarCell w = far_word(&s_pack, d);
+    uint32_t tp = w.tp;
+    int u = w.u, v = w.v;
     int v0 = v, v1 = v + 0x3F;
     if (s_pack.stage == 5 && r == 3) { v0 = v + 0x3F; v1 = v; }
+    if (lit_a != 0x80 || lit_b != 0x80) {       /* GT4: its light from lit_a at the top to lit_b (0x80: full) */
+        uint32_t q = alloc_words(13), ca = lit_a * 0x10101u, cb = lit_b * 0x10101u;
+        if (!q) return;
+        psx_mod_write_word(q + 4, 0x3C000000u | ca);
+        psx_mod_write_word(q + 8, xy(xa, ya));
+        psx_mod_write_word(q + 12, clut << 16 | (uint32_t)(v0 & 0xFF) << 8 | (uint32_t)u);
+        psx_mod_write_word(q + 16, ca);
+        psx_mod_write_word(q + 20, xy(xb, ya));
+        psx_mod_write_word(q + 24, tp << 16 | (uint32_t)(v0 & 0xFF) << 8 | (uint32_t)((u + 0x3F) & 0xFF));
+        psx_mod_write_word(q + 28, cb);
+        psx_mod_write_word(q + 32, xy(xa, yb));
+        psx_mod_write_word(q + 36, (uint32_t)(v1 & 0xFF) << 8 | (uint32_t)u);
+        psx_mod_write_word(q + 40, cb);
+        psx_mod_write_word(q + 44, xy(xb, yb));
+        psx_mod_write_word(q + 48, (uint32_t)(v1 & 0xFF) << 8 | (uint32_t)((u + 0x3F) & 0xFF));
+        add_prim(ot, q, 12);
+        s_stat_far++;
+        return;
+    }
     uint32_t q = alloc_words(10);
     if (q) {
         psx_mod_write_word(q + 4, 0x2C808080u);
@@ -1431,6 +1495,105 @@ static void ttt_far_texture(uint32_t ot, int r, uint16_t d, uint32_t clut, int x
         add_prim(ot, q, 9);
         s_stat_far++;
     }
+}
+
+static void ttt_far_texture(uint32_t ot, int r, uint16_t d, uint32_t clut, int xa, int ya, int xb, int yb) {
+    far_texture_lit(ot, r, d, clut, xa, ya, xb, yb, 0x80, 0x80);
+}
+
+/* F52: the far background under a DR win pose's camera, over T3's arcade stages and TTT's. Those shots look up by
+ * as much as 46 degrees (the arcade's cameras hardly do), with a shorter focal length at times: over a stage, they
+ * see the cells the arcade leaves empty behind its walls (black, or older frames), the screen past its 240 lines,
+ * and the gap that opens under the rows where they are held at the top of the picture (fclamp). Here:
+ * - held rows come down with the stage: SHOT_PITCH lines / 256 for a pitch unit is the angle the stage itself turns
+ *   by (2 pi * 225 / 4096 * 256);
+ * - an empty cell takes the panorama's own texture for its place (fheld; the nearest one before it in the row
+ *   where the pack has none);
+ * - above the rows, the stage's top colour when it has one, else the sky's own (ftop), the first SHOT_FADE rows
+ *   fading into it (their light up from none, the colour added in their place: a straight blend); below them, the
+ *   panorama's last colour (funder), down to the screen's bottom, or the cell colour where the pack has rows
+ *   under it (stage 5: the far end of its streets).
+ * Stage 8 (either game's) and T3's stage 12 are rooms: their empty cells are dark corridors, and stay the colour the
+ * arcade gives them; so does the dark over their walls. TTT's stage 12 is the same temple in ruins, under the open
+ * sky: its corridor stays dark (dark), the sky goes on over the walls.
+ * T3's stages have no slot under the far background's own (main rank 1023): nothing there overlaps, the order is
+ * free. */
+enum { SHOT_PITCH = 88, SHOT_ROOM = 8, SHOT_TEMPLE = 12, SHOT_FADE = 2 };
+
+static void shot_fill(uint32_t ot, const Screen *s, int ya, int yb, const uint8_t c[3]) {
+    if (ya < 0) ya = 0;
+    if (yb > SCREEN_H) yb = SCREEN_H;
+    tile_rect(ot, -s->margin, ya, SCREEN_W + 2 * s->margin, yb - ya, c);
+}
+
+static void far_background_shot(const Screen *s, int yaw, int pitch, const uint16_t *desc, const uint16_t *cluts) {
+    const Pack *p = &s_pack;
+    int ttt = p->source == TEKKEN3_STAGE_TTT;
+    uint32_t ot = ttt ? ttt_slot(TTT_OT_FAR) : main_ot(1023), fill = ttt ? ttt_slot(TTT_OT_FILL) : ot;
+    const uint8_t *cell_rgb = p->fcolours, *top_rgb = p->fcolours + 3, *bottom_rgb = p->fcolours + 7;
+    const int step = 0x20;
+    if (p->fmode == 2) { shot_fill(ot, s, 0, SCREEN_H, top_rgb); return; }
+    int y = tdiv((int64_t)-s12(pitch) * p->fpitch, 256) + p->fyoff;
+    if ((p->fclamp || p->fmode == 1) && y > 0) y = y * SHOT_PITCH / p->fpitch;
+    if (p->fmode == 1) {        /* a gradient to black, then the bottom colour */
+        int ya = map_y(s, y), yb = map_y(s, y + 0x60), xa = -s->margin, xb = SCREEN_W + s->margin;
+        shot_fill(ot, s, 0, ya, p->fgradient);
+        uint32_t q = alloc_words(9);
+        if (q) {
+            uint32_t top = rgbw(p->fgradient);
+            psx_mod_write_word(q + 4, 0x38000000u | top); psx_mod_write_word(q + 8, xy(xa, ya));
+            psx_mod_write_word(q + 12, top); psx_mod_write_word(q + 16, xy(xb, ya));
+            psx_mod_write_word(q + 20, 0); psx_mod_write_word(q + 24, xy(xa, yb));
+            psx_mod_write_word(q + 28, 0); psx_mod_write_word(q + 32, xy(xb, yb));
+            add_prim(ot, q, 8);
+        }
+        shot_fill(ot, s, yb, SCREEN_H, bottom_rgb);
+        return;
+    }
+    if (p->fhas_min && y < p->fmin_y) y = p->fmin_y;
+    int a = tdiv((int64_t)((-yaw) & 0xFFF) << 9, tdiv((int64_t)p->fdegrees << 12, 360));
+    int scroll = tmod(a, p->fcols << 6);
+    int col0 = tdiv(scroll, 64), kind0 = tdiv(tmod(a, p->fring << 6), 64);
+    int room = p->stage == SHOT_ROOM || (p->stage == SHOT_TEMPLE && !ttt) || !p->frows_full;
+    int dark = room || p->stage == SHOT_TEMPLE;
+    int own_top = p->fcolours[6] && (top_rgb[0] | top_rgb[1] | top_rgb[2]);
+    const uint8_t *above = own_top || room ? top_rgb : p->ftop, *under = dark ? bottom_rgb : p->frows_full < p->frows ? cell_rgb : p->funder;
+    shot_fill(ot, s, 0, map_y(s, y), above);
+    int fade = own_top || room ? 0 : SHOT_FADE;
+    if (fade) {                                 /* added to the rows, in the slot over theirs (in theirs it does not show) */
+        int ya = map_y(s, y), yb = map_y(s, y + fade * step), xa = -s->margin, xb = SCREEN_W + s->margin;
+        uint32_t q = alloc_words(10);
+        if (q) {
+            psx_mod_write_word(q + 4, 0xE1000000u | 1u << 5 | 1u << 9 | 1u << 10);      /* semi-transparency 1: added */
+            psx_mod_write_word(q + 8, 0x3A000000u | rgbw(above)); psx_mod_write_word(q + 12, xy(xa, ya));
+            psx_mod_write_word(q + 16, rgbw(above)); psx_mod_write_word(q + 20, xy(xb, ya));
+            psx_mod_write_word(q + 24, 0); psx_mod_write_word(q + 28, xy(xa, yb));
+            psx_mod_write_word(q + 32, 0); psx_mod_write_word(q + 36, xy(xb, yb));
+            add_prim(wide_slot(), q, 9);
+            s_stat_far++;
+        }
+    }
+    int left = (int)(((int64_t)(s->margin + s->ofx) * 600) / s->h) - 256;
+    int extra = left >= 0 ? left / 64 + 1 : 0;      /* left is rounded down: its last part too */
+    int count = 9 + 2 * extra;
+    for (int r = 0; r < p->frows; r++, y += step) {
+        int ya = map_y(s, y), yb = map_y(s, y + step), x = tdiv(scroll, 64) * 64 - scroll - 64 * extra;
+        unsigned lit_a = r < fade ? 0x80u * (unsigned)r / (unsigned)fade : 0x80, lit_b = r < fade ? 0x80u * (unsigned)(r + 1) / (unsigned)fade : 0x80;
+        if (yb <= 0 || ya >= SCREEN_H) continue;
+        for (int c = -extra; c < count - extra; c++, x += 0x40) {
+            int kind = p->fkinds[r * p->fring + pmod(kind0 + c, p->fring)], k = pmod(col0 + c, p->fcols);
+            int xa = map_x(s, x), xb = map_x(s, x + 0x40);
+            uint32_t slot = kind == 0x31 ? ot : fill;
+            if (kind != 0x31 && !dark && r < p->frows_full && p->fheld[r]) {
+                while (!(p->fheld[r] >> k & 1)) k = pmod(k - 1, p->fcols);
+                kind = 0x31;
+            }
+            if (kind == 0x31)
+                far_texture_lit(slot, r, desc[r * p->fcols + k], cluts[r * p->fcols + k], xa, ya, xb, yb, lit_a, lit_b);
+            else tile_rect(slot, xa, ya, xb - xa, yb - ya, cell_rgb);
+        }
+    }
+    shot_fill(fill, s, map_y(s, y), SCREEN_H, under);
 }
 
 static void far_background_ttt(const Screen *s, int yaw, int pitch, const uint16_t *desc, const uint16_t *cluts) {
@@ -1661,9 +1824,9 @@ static void tile_visibility(int fov, int yaw, int x, int z, int size, int8_t vis
 static void visible_tiles(const Screen *s, int8_t vis[256]) {
     int ttt = s_pack.source == TEKKEN3_STAGE_TTT;
     int axis = (int)psx_mod_read_word(AXIS) + s_pack.axis0;
-    int camx = (int)psx_mod_read_word(CAMERA + 0x14), camz = (int)psx_mod_read_word(CAMERA + 0x1C);
+    int camx = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x14), camz = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x1C);
     int vx, vz;
-    if (psx_mod_read_byte(FIXED_STAGE)) {
+    if (psx_mod_read_byte(TEKKEN3_FIXED_ARENA)) {
         vx = (int16_t)camx; vz = (int16_t)camz;
     } else {
         int p1x = (int)psx_mod_read_word(P1_X), p1z = (int)psx_mod_read_word(P1_Z);
@@ -1680,10 +1843,10 @@ static void visible_tiles(const Screen *s, int8_t vis[256]) {
     while (a < 0x3FF && (int64_t)s_sin[a] * s->h < (int64_t)half_w * s_cos[a]) a++;
     /* TTT's cone is T3's without its x 9 / 10 (0x80154BC4): 10 / 9 of T3's slack */
     int fov = ttt ? 2 * a * 13 / 9 : 2 * a * 13 / 10;
-    tile_visibility(fov, (int)psx_mod_read_word(CAMERA + 4) - axis, v[0], v[2], 10 * (int)s_pack.tile_size, vis, ttt);
+    tile_visibility(fov, (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4) - axis, v[0], v[2], 10 * (int)s_pack.tile_size, vis, ttt);
     if (s_probe) {          /* stage_check.py probe: against scene.tile_visibility */
         fprintf(s_probe, "cone %u fov %d yaw %d x %d z %d size %d tiles ", psx_mod_read_word(0x800A08F0u), fov,
-                (int)psx_mod_read_word(CAMERA + 4) - axis, v[0], v[2], 10 * (int)s_pack.tile_size);
+                (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4) - axis, v[0], v[2], 10 * (int)s_pack.tile_size);
         for (int r = 0; r < 16; r++) {
             unsigned bits = 0;
             for (int c = 0; c < 16; c++) bits |= (vis[16 * r + c] > 0) << c;
@@ -2141,6 +2304,9 @@ int tekken3_arcade_stages_t3_stage(void) {
     return !s_shadow && active() && s_pack.source == TEKKEN3_STAGE_T3 ? s_pack.stage : -1;
 }
 
+/* The live camera is a DR win pose's key (__wrap_func_8004610C). */
+static int s_dr_shot;
+
 static int round_over(void) {
     int phase = tekken3_phase();
     if (phase != TEKKEN3_FIGHT_PHASE_ROUND) return phase > TEKKEN3_FIGHT_PHASE_ROUND;           /* before 8: the round is set up, lives not given yet */
@@ -2168,14 +2334,14 @@ static void anim_tick(void) {
     s_was_over = over;
     if (s_probe) {          /* anim.py probe: the C port against the reference */
         fprintf(s_probe, "anim %u %d %d %d %d", psx_mod_read_word(0x800A08F0u), p->stage,
-                (int)psx_mod_read_word(CAMERA + 4), over, (int)tekken3_phase());
+                (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4), over, (int)tekken3_phase());
         for (int i = 0; i < 0x40; i++) fprintf(s_probe, " %d", s_st[i]);
         for (int i = 0; i < 16; i++) fprintf(s_probe, " %d", s_ang[i]);
         for (int i = 0; i < 16; i++) fprintf(s_probe, " %d", s_pos[i]);
         fprintf(s_probe, "\n");
     }
     if (p->stage == 3) stage3_step();
-    else if (p->stage == 11 && over) stage11_step((int)psx_mod_read_word(CAMERA + 4));
+    else if (p->stage == 11 && over) stage11_step((int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4));
 }
 
 /* RotMatrix (0x801F0D64) and RotMatrixYXZ (0x801F0034), table 0x8021688C:
@@ -2522,7 +2688,7 @@ static void near_cell(const Gte *g, const Screen *s, uint32_t ot, const unsigned
  * stage_check.py probe: against the PS1 floor's quads. Any source. */
 static void probe_ps1grid(const View *w, int fx, int fz) {
     int32_t off[3];
-    uint32_t tmd = psx_mod_read_word(0x800ADD14u), cell = psx_mod_read_word(0x8009E780u);
+    uint32_t tmd = psx_mod_read_word(TEKKEN3_FLOOR_MESH), cell = psx_mod_read_word(TEKKEN3_FLOOR_CELL_SIZE);
     uint32_t vp = tmd ? psx_mod_read_word(tmd + 0xC) : 0, nv = tmd ? psx_mod_read_word(tmd + 0x10) : 0;
     if (cell && nv <= 256) {
         int qx = tdiv((int64_t)fx + (int)cell / 2, cell), qz = tdiv((int64_t)fz + (int)cell / 2, cell);
@@ -2953,7 +3119,7 @@ static void read_gte_screen(const CPUState *cpu, Screen *s, Gte *g) {
  * fighters, the world matrix 0x800ADF70 just built by 0x80045CA8. */
 static int floor_draw(CPUState *cpu) {
     if (!active()) return 0;
-    int pitch = (int)psx_mod_read_word(CAMERA);
+    int pitch = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA);
     if (!s_shadow) psx_mod_write_word(FLOOR_SHOWN, s_sin[(pitch + 0xEF) & 0xFFF] > 0);   /* as 0x80048E58 / 0x80049848 */
     View w;
     Screen s;
@@ -2962,8 +3128,8 @@ static int floor_draw(CPUState *cpu) {
         for (int k = 0; k < 3; k++) w.world.r[i][k] = (int16_t)psx_mod_read_half(TEKKEN3_WORLD_VIEW + 6 * i + 2 * k);
     for (int i = 0; i < 3; i++) w.world.t[i] = (int32_t)psx_mod_read_word(TEKKEN3_WORLD_VIEW + 0x14 + 4 * i);
     w.pitch = pitch;
-    w.yaw = (int)psx_mod_read_word(CAMERA + 4);
-    for (int i = 0; i < 3; i++) w.cam[i] = (int)psx_mod_read_word(CAMERA + 0x14 + 4 * i);
+    w.yaw = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4);
+    for (int i = 0; i < 3; i++) w.cam[i] = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x14 + 4 * i);
     w.p1[0] = (int)psx_mod_read_word(cpu->gpr[4] + 0xF68); w.p1[1] = (int)psx_mod_read_word(cpu->gpr[4] + 0xF70);
     w.p2[0] = (int)psx_mod_read_word(cpu->gpr[5] + 0xF68); w.p2[1] = (int)psx_mod_read_word(cpu->gpr[5] + 0xF70);
     s_cursor = s_memory + BUFFER_BYTES * buffer();
@@ -3024,14 +3190,14 @@ static int s_embu_floor;
 
 static void embu_floor(CPUState *cpu, uint32_t entry) {
     if (cpu->pc != 0 && cpu->pc != entry) return;
-    uint32_t fn = psx_mod_read_word(FLOOR_FN);
+    uint32_t fn = psx_mod_read_word(TEKKEN3_FLOOR_FN);
     if (fn == EMBU_FLOOR && !s_shadow && active()) {
-        psx_mod_write_word(FLOOR_FN, KIND0_FLOOR);
+        psx_mod_write_word(TEKKEN3_FLOOR_FN, KIND0_FLOOR);
         s_embu_floor = 1;
-        if (log_on()) { fprintf(stdout, "arcade stages: the Embu's floor drawn by the arcade floor\n"); fflush(stdout); }
+        if (log_on()) { LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "the Embu's floor drawn by the arcade floor"); }
     } else if (s_embu_floor) {
         if (fn == KIND0_FLOOR && (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) == TEKKEN3_SCREEN_EMBU && !active())
-            psx_mod_write_word(FLOOR_FN, EMBU_FLOOR);
+            psx_mod_write_word(TEKKEN3_FLOOR_FN, EMBU_FLOOR);
         if (fn != KIND0_FLOOR || (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) != TEKKEN3_SCREEN_EMBU) s_embu_floor = 0;
     }
 }
@@ -3059,7 +3225,7 @@ static void probe_line(const Gte *mine, const Gte *ps1) {
     if (!s_probe) return;
     fprintf(s_probe, "frame %u arena %u axis %d cam", psx_mod_read_word(0x800A08F0u), psx_mod_read_half(TEKKEN3_ARENA),
             (int)psx_mod_read_word(AXIS));
-    for (int i = 0; i < 8; i++) fprintf(s_probe, " %d", (int)psx_mod_read_word(CAMERA + 4 * i));
+    for (int i = 0; i < 8; i++) fprintf(s_probe, " %d", (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4 * i));
     fprintf(s_probe, " | gte_ps1 %d", s_probe_gte);
     for (int i = 0; i < 8; i++) fprintf(s_probe, " %08X", (unsigned)s_ps1_gte[i]);
     fprintf(s_probe, " | port_ps1");
@@ -3133,7 +3299,7 @@ static void thunder_play(int type) {
     for (unsigned i = 0; i < p->nthunder; i++)
         if (p->thunder[i].sound == sound) {
             s_thunder[voice == 0x1D] = (ThunderVoice){p->thunder[i].pcm, p->thunder[i].frames, 0, sound};
-            if (log_on()) { fprintf(stdout, "arcade stages: thunder 0x%03X on voice 0x%02X\n", sound, voice); fflush(stdout); }
+            if (log_on()) { LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "thunder 0x%03X on voice 0x%02X", sound, voice); }
             return;
         }
 }
@@ -3150,7 +3316,7 @@ static void storm_start(int type, int counted, int quiet) {
     int mx = (p1x + p2x) >> 1, mz = (p1z + p2z) >> 1;
     int dx = (int16_t)(p1x - mx), dz = (int16_t)(p1z - mz);
     int r = (int)sqrt((double)dx * dx + (double)dz * dz);                 /* 0x801555A0 */
-    int camx = (int)psx_mod_read_word(CAMERA + 0x14), camz = (int)psx_mod_read_word(CAMERA + 0x1C);
+    int camx = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x14), camz = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x1C);
     int ca = (int16_t)((ratan2((int16_t)(camx - mx), (int16_t)(camz - mz)) - 0x400) & 0xFFF);   /* 0x801554E8 */
     int vy = (-0x3FF - ca) + (storm_rand() & 0x7FF);
     int dist = (int16_t)((r >> 1) + r);
@@ -3166,10 +3332,9 @@ static void storm_start(int type, int counted, int quiet) {
     }
     s_storm.flashes++;
     if (log_on()) {
-        fprintf(stdout, "arcade stages: storm flash type %d (%s) at frame %u, light at %d %d %d\n", type,
+        LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "storm flash type %d (%s) at frame %u, light at %d %d %d", type,
                 counted ? "drawn" : "asked", psx_mod_read_word(0x800A08F0u), s_storm.point[0], s_storm.point[1],
                 s_storm.point[2]);
-        fflush(stdout);
     }
     if (quiet) return;                              /* TEKKEN3_TTT_FLASH_QUIET: the PS2 Embu's silent flashes */
     if (type <= 2 && s_thunder[0].pcm) return;      /* 0x8012568C(0x1C): voice busy, no sound */
@@ -3191,7 +3356,7 @@ static void storm_light(CPUState *cpu, const uint8_t c[3]) {
     cpu->gte_ctrl[18] = m[4] | (uint32_t)m[5] << 16;
     cpu->gte_ctrl[19] = m[6] | (uint32_t)m[7] << 16;
     cpu->gte_ctrl[20] = (uint32_t)(int32_t)(int16_t)m[8];
-    psx_mod_write_word(0x8009E5ECu, 0x30);
+    psx_mod_write_word(TEKKEN3_LIGHT_TIMER, 0x30);
 }
 
 static void storm_step(CPUState *cpu) {
@@ -3521,7 +3686,7 @@ static unsigned particles_live(void) {
 static void particle_born(Particle *p, const Screen *s) {
     const uint8_t *d = s_pack.part;
     const int16_t *sine = s_pack.tsine;
-    int pitch = (int)psx_mod_read_word(CAMERA), yaw = (int)psx_mod_read_word(CAMERA + 4);
+    int pitch = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA), yaw = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4);
     int half_w = (s->ofx > SCREEN_W - s->ofx ? s->ofx : SCREEN_W - s->ofx) + s->margin;
     int hw = (int)lround(atan2((double)half_w, (double)(s->h > 0 ? s->h : 1)) * 2048.0 / 3.14159265358979323846);
     int w = s16v(2 * hw) * 11 / 10;
@@ -3530,9 +3695,9 @@ static void particle_born(Particle *p, const Screen *s) {
     int ay = (s16v((w * r) >> 15) - s16v(w >> 1) - yaw) & 0xFFF;
     int dist = (storm_rand() & rd16(d + 50)) + rd16(d + 48);
     int sx = sine[ax], cx = sine[ax + 0x400], sy = sine[ay], cy = sine[ay + 0x400];
-    p->x = (int32_t)(((int64_t)((sy * cx) >> 12) * dist) >> 12) + (int32_t)psx_mod_read_word(CAMERA + 0x14);
-    p->y = (int32_t)(((int64_t)-sx * dist) >> 12) + (int32_t)psx_mod_read_word(CAMERA + 0x18);
-    p->z = (int32_t)(((int64_t)((cy * cx) >> 12) * dist) >> 12) + (int32_t)psx_mod_read_word(CAMERA + 0x1C);
+    p->x = (int32_t)(((int64_t)((sy * cx) >> 12) * dist) >> 12) + (int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x14);
+    p->y = (int32_t)(((int64_t)-sx * dist) >> 12) + (int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x18);
+    p->z = (int32_t)(((int64_t)((cy * cx) >> 12) * dist) >> 12) + (int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x1C);
     if (p->start) p->y = (int32_t)(((int64_t)p->y * (storm_rand() & 0xFFFF)) >> 15);
     p->vx = storm_rand() & rd16(d + 52);
     p->vz = -(storm_rand() & rd16(d + 56));
@@ -3759,8 +3924,8 @@ static void beams_draw(const Gte *world, uint32_t ot) {
     for (int f = 0; f < 2; f++) {
         int32_t base[3];
         for (int k = 0; k < 3; k++) base[k] = (int32_t)psx_mod_read_word(BONE_T(f, 0) + 4 * k);
-        double cv[3] = {(int32_t)psx_mod_read_word(CAMERA + 0x14) - base[0], (int32_t)psx_mod_read_word(CAMERA + 0x18) - base[1],
-                        (int32_t)psx_mod_read_word(CAMERA + 0x1C) - base[2]};
+        double cv[3] = {(int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x14) - base[0], (int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x18) - base[1],
+                        (int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 0x1C) - base[2]};
         double l = sqrt(cv[0] * cv[0] + cv[1] * cv[1] + cv[2] * cv[2]);
         int dot = l > 0 ? (int)((s_beam_dir[0] * cv[0] + s_beam_dir[2] * cv[2]) / l) : 0;
         if (tlog) {         /* the skeleton's heights, for TEKKEN3_TTT_BEAM_BONES */
@@ -3968,7 +4133,7 @@ static int ttt_stage_available(int stage) {
 
 int tekken3_ttt_stage_force(int stage) {
     if (stage < 0) {
-        if (s_force >= 0 && log_on()) { fprintf(stdout, "arcade stages: TTT stage %d no longer forced\n", s_force); fflush(stdout); }
+        if (s_force >= 0 && log_on()) { LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "TTT stage %d no longer forced", s_force); }
         s_force = -1;
         s_floor_at = 0;
         return 1;
@@ -3980,8 +4145,7 @@ int tekken3_ttt_stage_force(int stage) {
     if (s_force != stage) {
         s_force = stage;
         s_tried_ttt = -1;
-        fprintf(stdout, "arcade stages: TTT stage %d forced\n", stage);
-        fflush(stdout);
+        LOG_INFO("TTT stage %d forced", stage);
     }
     return 1;
 }
@@ -4025,7 +4189,6 @@ int tekken3_ttt_stage_flash(int type) {
 #define LIGHT_TABLE   0x80096C78u
 #define LIGHT_ENTRY   28u
 #define LIGHT_ARENAS  18
-#define LIGHT_MATRIX  0x8009E5A0u
 #define COLOUR_MATRIX 0x8009E5C0u
 #define LIGHT_BYTES   24
 
@@ -4091,7 +4254,7 @@ static void light_compute(const uint8_t *e, int arena) {
     uint32_t n = light_sqrt((uint32_t)(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
     for (int i = 0; i < 3; i++) {
         if (n) v[i] = tdiv((int64_t)v[i] * 4096, (int32_t)n);
-        psx_mod_write_half(LIGHT_MATRIX + 2u * i, (uint16_t)-v[i]);
+        psx_mod_write_half(TEKKEN3_LIGHT_MATRIX + 2u * i, (uint16_t)-v[i]);
     }
     for (int i = 0; i < 3; i++) {
         uint8_t c = e[10 - i];                              /* r, g, b */
@@ -4125,9 +4288,8 @@ static void light_tick(void) {
     int key = stage < 0 ? -1 : stage << 5 | arena;
     if (key == s_light_key) return;
     if (log_on()) {
-        if (stage >= 0) fprintf(stdout, "arcade stages: light of TTT stage %d on the fighters (arena %d)\n", stage, arena);
-        else fprintf(stdout, "arcade stages: the arena's own light on the fighters (arena %d)\n", arena);
-        fflush(stdout);
+        if (stage >= 0) LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "light of TTT stage %d on the fighters (arena %d)", stage, arena);
+        else LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "the arena's own light on the fighters (arena %d)", arena);
     }
     s_light_key = key;
     if (arena < 0 || arena >= LIGHT_ARENAS) return;
@@ -4174,15 +4336,13 @@ static void bench_force(void) {
     int here = state < 0 || (int16_t)psx_mod_read_half(TEKKEN3_SCREEN) == state;
     if (here && !forced) {
         int ok = tekken3_ttt_stage_force(stage);
-        fprintf(stdout, "arcade stages: bench: tekken3_ttt_stage_force(%d) = %d in state %d\n", stage, ok,
+        LOG_INFO("bench: tekken3_ttt_stage_force(%d) = %d in state %d", stage, ok,
                 (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
-        fflush(stdout);
         forced = 1;
         frame = 0;
     } else if (!here && forced) {
         tekken3_ttt_stage_force(-1);
-        fprintf(stdout, "arcade stages: bench: tekken3_ttt_stage_force(-1) in state %d\n", (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
-        fflush(stdout);
+        LOG_INFO("bench: tekken3_ttt_stage_force(-1) in state %d", (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
         forced = 0;
     }
     if (!forced) return;
@@ -4192,8 +4352,7 @@ static void bench_force(void) {
         int type = *q == ':' ? (int)strtol(q + 1, (char **)&q, 0) : -1;     /* 0x103: quiet type 3 */
         if (at == frame && type >= 0) {
             int ok = tekken3_ttt_stage_flash(type);
-            fprintf(stdout, "arcade stages: bench: tekken3_ttt_stage_flash(%d) = %d at forced frame %u\n", type, ok, frame);
-            fflush(stdout);
+            LOG_INFO("bench: tekken3_ttt_stage_flash(%d) = %d at forced frame %u", type, ok, frame);
         }
         while (*q && *q != ',') q++;
         if (*q == ',') q++;
@@ -4210,7 +4369,7 @@ static void order_probe(void) {
     static uint32_t bases[2];
     static int on = -1;
     static unsigned frames, bad;
-    if (on < 0) on = getenv("TEKKEN3_ARCADE_STAGES_ORDER") != NULL;
+    if (on < 0) on = tekken3_trace_on(TEKKEN3_TRACE_ARCADE_STAGES_ORDER);
     if (!on) return;
     uint32_t base = psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT) + 4);
     uint32_t prev = bases[0] == base ? bases[1] : bases[0];
@@ -4232,12 +4391,11 @@ static void order_probe(void) {
     frames++;
     if (game) {
         bad++;
-        fprintf(stdout, "arcade stages: order: frame %u, %u game packets above the stage, first at rank %d (state %d)\n",
+        LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES_ORDER, "order: frame %u, %u game packets above the stage, first at rank %d (state %d)",
                 psx_mod_read_word(0x800A08F0u), game, where, (int16_t)psx_mod_read_half(TEKKEN3_SCREEN));
     }
     if (frames % 600 == 0)
-        fprintf(stdout, "arcade stages: order: %u frames checked, %u with game packets above the stage\n", frames, bad);
-    fflush(stdout);
+        LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES_ORDER, "order: %u frames checked, %u with game packets above the stage", frames, bad);
 }
 
 static void stage_draw(CPUState *cpu) {
@@ -4298,9 +4456,8 @@ static void stage_draw(CPUState *cpu) {
     unsigned night_key = tekken3_stage_decisions() ^ s_pack_generation << 16;
     if (ttt && ttt_night() && night_said != night_key) {
         night_said = night_key;
-        fprintf(stdout, "arcade stages: TTT stage %d at night (True Ogre, colour %u, floor kind %d)\n", s_pack.stage,
+        LOG_INFO("TTT stage %d at night (True Ogre, colour %u, floor kind %d)", s_pack.stage,
                 s_pack.togr[0], s_pack.togr[1] <= 2 ? s_pack.togr[1] : s_pack.gkind);
-        fflush(stdout);
     }
     tiles(&g, &s, ot_a, ot_b);
     if (ttt) {      /* TTT Stages S4: stage 3's object, stage 11's beams, stage 2's particles */
@@ -4326,16 +4483,20 @@ static void stage_draw(CPUState *cpu) {
      * leading straight to slot 0 */
     uint32_t priv = PRIVATE_OT + 8u * b;
     psx_mod_write_word(priv + 4, (psx_mod_read_word(priv + 4) & 0xFF000000u) | (priv & 0xFFFFFFu));
+    if (!round_over()) s_dr_shot = 0;
     if (ttt && ttt_night()) {       /* B124: one black TILE (0x80243790) */
         static const uint8_t black[3];
         tile_rect(ttt_slot(TTT_OT_FAR), -s.margin, 0, SCREEN_W + 2 * s.margin, SCREEN_H, black);
     } else if (ttt) {
         int e = sky >= 15 && sky <= 20 ? sky - 15 : -1;
-        far_background_ttt(&s, (int)psx_mod_read_word(CAMERA + 4) - s_axis_before - s_pack.axis0,
-                           (int)psx_mod_read_word(CAMERA), e >= 0 ? s_pack.sskydesc[e] : s_pack.fdesc,
-                           e >= 0 ? s_pack.sskyclut[e] : s_pack.fcluts);
+        (s_dr_shot ? far_background_shot : far_background_ttt)(
+            &s, (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4) - s_axis_before - s_pack.axis0,
+            (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA), e >= 0 ? s_pack.sskydesc[e] : s_pack.fdesc,
+            e >= 0 ? s_pack.sskyclut[e] : s_pack.fcluts);
     } else {
-        far_background(&s, (int)psx_mod_read_word(CAMERA + 4) - s_axis_before, (int)psx_mod_read_word(CAMERA));
+        int yaw = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA + 4) - s_axis_before, pitch = (int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA);
+        if (s_dr_shot) far_background_shot(&s, yaw, pitch, s_pack.fdesc, s_pack.fcluts);
+        else far_background(&s, yaw, pitch);
     }
     /* TEKKEN3_ARCADE_STAGES_HOLES (bench, tools/test_arcade_stage_holes.py):
      * magenta under everything, the far background included (T3: last into
@@ -4351,12 +4512,11 @@ static void stage_draw(CPUState *cpu) {
     }
     if (ttt) ttt_ot_link();
     if (log_on() && (++s_frames % 120) == 1) {
-        fprintf(stdout, "arcade stages: frame %u, %u tiles in the cone, %u tile primitives (%u behind the camera "
-                "dropped), %u object primitives (%u dropped), %u floor quads, %u far background, %u bytes, phase %d\n",
+        LOG_TRACE(TEKKEN3_TRACE_ARCADE_STAGES, "frame %u, %u tiles in the cone, %u tile primitives (%u behind the camera "
+                "dropped), %u object primitives (%u dropped), %u floor quads, %u far background, %u bytes, phase %d",
                 psx_mod_read_word(0x800A08F0u), s_stat_cone, s_stat_tiles, s_stat_behind, s_stat_objects,
                 s_stat_obj_behind, s_stat_floor, s_stat_far, (unsigned)(s_cursor - (s_memory + BUFFER_BYTES * b)),
                 (int)tekken3_phase());
-        fflush(stdout);
     }
 }
 
@@ -4409,10 +4569,16 @@ void __wrap_func_8006D014(CPUState *cpu) {
  * whose own sky covers the picture under the same pose. B87: T3's stages
  * now have the arcade's own winner camera (src/tekken3_arcade_cameras.c),
  * level by itself, which this floor would cut (the arcade's camera climbs to
- * -0x53 on stages 4, 6, 7): TTT's stages only. */
+ * -0x53 on stages 4, 6, 7): TTT's stages only. F52: nor a DR win pose's
+ * camera, aimed at the fighter's head: held, it cut it out of the picture
+ * (Paul looks up to -0x209). What lies above the stage then: far_background_shot. */
 #define ARCADE_PITCH_MIN (-0x22)
 static uint32_t s_cam_ret, s_cam_sp;
 static int s_cam_held;
+/* F52: a DR win pose's camera written into the scene camera as the copy starts (src/tekken3_dr_camera.c), its
+ * own words put back once the copy is made. The live camera is then s_dr_shot's, until the next copy. */
+static int s_cam_dr;
+static uint32_t s_cam_scene;
 extern void __real_func_8004610C(CPUState *cpu);
 void __wrap_func_8004610C(CPUState *cpu) {
     if (cpu->pc == 0 || cpu->pc == 0x8004610Cu) {
@@ -4420,11 +4586,16 @@ void __wrap_func_8004610C(CPUState *cpu) {
                      && s_pack.source == TEKKEN3_STAGE_TTT;
         s_cam_ret = cpu->gpr[31];
         s_cam_sp = cpu->gpr[29];
+        s_cam_scene = cpu->gpr[4];
+        s_cam_dr = tekken3_dr_win_scene_begin(cpu, s_cam_scene);
     }
     __real_func_8004610C(cpu);
-    if (!s_cam_held || cpu->pc != s_cam_ret || cpu->gpr[29] != s_cam_sp) return;
+    if (cpu->pc != s_cam_ret || cpu->gpr[29] != s_cam_sp) return;
+    s_dr_shot = s_cam_dr;
+    if (s_cam_dr) { s_cam_dr = 0; tekken3_dr_win_scene_end(s_cam_scene); s_cam_held = 0; }
+    if (!s_cam_held) return;
     s_cam_held = 0;
-    if ((int32_t)psx_mod_read_word(CAMERA) < ARCADE_PITCH_MIN) psx_mod_write_word(CAMERA, (uint32_t)ARCADE_PITCH_MIN);
+    if ((int32_t)psx_mod_read_word(TEKKEN3_STAGE_CAMERA) < ARCADE_PITCH_MIN) psx_mod_write_word(TEKKEN3_STAGE_CAMERA, (uint32_t)ARCADE_PITCH_MIN);
 }
 
 /* 0x80048374 (a0 = buffer): a TILE of the arena's colour (0x80097A64)
@@ -4487,12 +4658,12 @@ static int packs_present(int source) {
 static int engine_up(void) {
     if (s_on) return 1;
     if (!psx_mod_gpu_high_vram_enable()) {
-        fprintf(stdout, "arcade stages: no upper VRAM half, PS1 stages kept\n");
+        LOG_WARNING("no upper VRAM half, PS1 stages kept");
         return 0;
     }
     s_memory = psx_mod_alloc_gpu_dma_memory(2 * BUFFER_BYTES, 16);
     if (!s_memory || !psx_mod_gpu_high_vram_source(s_memory, 2 * BUFFER_BYTES)) {
-        fprintf(stdout, "arcade stages: no packet memory, PS1 stages kept\n");
+        LOG_WARNING("no packet memory, PS1 stages kept");
         return 0;
     }
     unr_init();
@@ -4508,31 +4679,29 @@ static void tekken3_arcade_stages_activate(void) {
     /* No packs (no tekken3.zip at setup): nothing allocated, the game as
      * with the feature off. */
     if (!packs_present(TEKKEN3_STAGE_T3)) {
-        fprintf(stdout, "arcade stages: no stage packs in %s, PS1 stages kept\n", pack_dir());
+        LOG_WARNING("no stage packs in %s, PS1 stages kept", pack_dir());
         return;
     }
     if (!engine_up()) return;
     s_t3_on = 1;
-    fprintf(stdout, "arcade stages: on, packs from %s\n", pack_dir());
-    fflush(stdout);
+    LOG_INFO("on, packs from %s", pack_dir());
 }
 
 /* TTT Stages (feature ttt-stages of the TTT1 package): the same engine with
  * TTT's packs; nothing allocated without them. */
 static void tekken3_ttt_stages_activate(void) {
     if (!packs_present(TEKKEN3_STAGE_TTT)) {
-        fprintf(stdout, "arcade stages: no TTT stage packs in %s, TTT stages off\n", pack_dir_of(TEKKEN3_STAGE_TTT));
+        LOG_WARNING("no TTT stage packs in %s, TTT stages off", pack_dir_of(TEKKEN3_STAGE_TTT));
         return;
     }
     if (!engine_up()) return;
     s_ttt_on = 1;
-    fprintf(stdout, "arcade stages: TTT stages on, packs from %s\n", pack_dir_of(TEKKEN3_STAGE_TTT));
-    fflush(stdout);
+    LOG_INFO("TTT stages on, packs from %s", pack_dir_of(TEKKEN3_STAGE_TTT));
 }
 
 /* TTT Stages' own tick (TTT Stages S7): the STAGES row and the Continues,
  * with or without TTT1 Characters. The fight's stage is decided from
- * 0x8004F3B0 (src/tekken3_ttt1_roster.c) whenever TTT's packs are up: with
+ * 0x8004F3B0 (src/tekken3_ttt1_fight_setup.c) whenever TTT's packs are up: with
  * the characters off, natives only. Plugins run in the manifest's order:
  * TTT1 Characters' tick (the CPU MOVESET row) before this one, so STAGES
  * comes after CPU MOVESET. */

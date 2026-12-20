@@ -45,6 +45,8 @@ import dr_profile as P
 # Per character, from its profiles (dr/<key>/moveset/profile.py and model/profile.py, section DR_SETUP):
 # the wiki's moves the pack leaves out (words of their row's title);
 LEFT_OUT = {}
+# a DR character's COMMAND LIST given row by row (titles of the wiki's rows, in order; tools/ttt1/movelist.py);
+MOVELIST = {}
 # a DR character's TTT1 sound bank its DR move sounds start from;
 SFX_BASE = {}
 # a DR character's model: (costume, TTT1 slot its face mask's eyes are measured on), rebuilt from the discs
@@ -81,6 +83,12 @@ def iso_problem(iso, ppsspp=None):
     if vfpu_dir(ppsspp) is None:
         import ppsspp_vfpu
         return ppsspp_vfpu.problem(ppsspp)
+    return disc_problem(iso)
+
+
+def disc_problem(iso):
+    """iso_problem, the disc alone (PPSSPP is not looked for)."""
+    if not Path(iso).is_file(): return 'It is no longer there (moved, renamed or deleted).'
     import dr_iso
     try:
         dr_iso.Disc(Path(iso)).raw(dr_iso.COMMON_ANIM)       # checked against the file table's SHA-1
@@ -110,7 +118,7 @@ FIRST_CHAIN_ONLY = ('air.txt', 'airpush.txt', 'ground.txt', 'hands.bin', 'combos
 
 def second_chain(roster, key, radical):
     """A DR moveset's pack by the second chain (tools/psp/dr_v2/build.py full): DR's graph on its TTT1 base,
-    with <Radical>-DR-combat.jmv, -tables.jst, -idle.poses, -sfx.jus, -voices.juv, -reach.txt, -camera.txt,
+    with <Radical>-DR-combat.jmv, -tables.jst, -idle.poses, -sfx.jus, -voices.juv, -reach.txt, -camera.txt, -win-camera.txt,
     -hiteffect64.hfx, -hands.bin (a model with DR's hands) and -balance.txt (the balance layer the DR BALANCE
     option applies). Built in a process of
     its own (its modules' names, build, pack, sounds, are common ones that other DR tools use too) into
@@ -162,7 +170,7 @@ def moveset(roster, key, calibrated=False):
         text = re.sub(r'\[\[(?:[^|\]]*\|)?([^\]]*)\]\]', r'\1', wiki.read_text(encoding='utf-8'))
         text = '\n|-'.join(row for row in text.split('\n|-')
                            if not any(re.search(rf'^!.*{w}', row, re.M) for w in LEFT_OUT.get(key, ())))
-        data, total, _ = movelist.build(f'dr-{key}', text)
+        data, total, _ = movelist.build(f'dr-{key}', text, pick=MOVELIST.get(key))
         (roster / f'{radical}-DR-movelist.bin').write_bytes(data)
         print(f'{key}: COMMAND LIST of {data[0]} moves', flush=True)
     # Its COMBO TRAINING (Practice): the wiki's 10 hit combos, their timing and the records they play measured in
@@ -188,7 +196,8 @@ def native_body(roster, key):
     """A native's DR body (<Radical>-DR-arcade-P*, its file of tools/psp/characters/), beside its DR pack."""
     try: import convert_model                     # published with the first native DR body released
     except ImportError: raise SystemExit('no tools/psp/convert_model.py: no native DR body in this checkout')
-    convert_model.model(roster, character=NATIVE_BODY[key], ttt1=ttt1_roms(roster))
+    import dr_iso                                 # the player's ISO: the chain's tools run apart, without DR_ISO
+    convert_model.model(roster, iso=dr_iso.ISO, character=NATIVE_BODY[key], ttt1=ttt1_roms(roster))
 
 
 def natives(roster):
@@ -208,7 +217,8 @@ def engine(roster, key):
     dr/<key>/moveset/engine.json: "tint RRGGBB" (its loading screen), "force <four keys>" (its Tekken Force
     bosses), "hidden_boss" (it may replace the stage 9 boss), "mokujin never" or "mokujin shares <key>"
     (Mokujin's DR draw: never its moves, or one share with that native's), per beam type of its lasers
-    "beam <type> <shown> <start> <sound> <n> <n lengths> <n elevations>" (src/tekken3_ttt1_combat.c), and
+    "beam <type> <shown> <start> <sound> <n> <n lengths> <n elevations> [<n turns>]" (src/tekken3_ttt1_combat.c;
+    the turns from the facing, "az", for a beam that sweeps sideways), and
     "dodge <type>" for a beam the CPU side-steps."""
     source = P.moveset_file(key, 'engine.json')
     out = roster / f'{P.radical(key)}-DR-engine.txt'
@@ -223,7 +233,7 @@ def engine(roster, key):
     if 'mokujin' in e: text.append(f"mokujin {e['mokujin']}")
     for b in e.get('beams', ()):
         text.append(' '.join(map(str, ('beam', b['type'], b['shown'], b['start'], b['sound'], len(b['len']),
-                                       *b['len'], *b['elev']))))
+                                       *b['len'], *b['elev'], *b.get('az', ())))))
         if b.get('dodge'): text.append(f"dodge {b['type']}")
     out.write_text('\n'.join(text) + '\n', encoding='utf-8', newline='\n')
 

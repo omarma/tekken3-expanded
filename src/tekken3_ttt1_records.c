@@ -39,6 +39,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#define LOG_MODULE "TTT1 records"
+#include "tekken3_log.h"
 
 extern void __real_func_800513C0(CPUState*);
 extern void __real_func_80051464(CPUState*);
@@ -132,18 +134,18 @@ static void load(void) {
     forget();
     if(!records_path(path,sizeof path,0))return;
     if(read_file(path)) {
-        fprintf(stderr,"TTT1 records: %u guest(s) read from %s\n",record_count,path);
+        LOG_INFO("%u guest(s) read from %s",record_count,path);
         return;
     }
     if(!records_path(shared,sizeof shared,1) || snprintf(fresh,sizeof fresh,"%s.new",shared)>=(int)sizeof fresh)return;
     const char *from=modified(fresh)>modified(shared)?fresh:shared;
-    if(read_file(from))fprintf(stderr,"TTT1 records: %u guest(s) read from %s (shared file)\n",record_count,from);
+    if(read_file(from))LOG_INFO("%u guest(s) read from %s (shared file)",record_count,from);
 }
 static void save(void) {
     char path[1024],tmp[1040];
     if(!records_path(path,sizeof path,0) || snprintf(tmp,sizeof tmp,"%s.new",path)>=(int)sizeof tmp)return;
     FILE *f=fopen(tmp,"w");
-    if(!f){fprintf(stderr,"TTT1 records: cannot write %s\n",tmp);return;}
+    if(!f){LOG_ERROR("cannot write %s",tmp);return;}
     for(unsigned i=0;i<record_count;i++)
         fprintf(f,"%s %u %u %u %u\n",records[i].key,records[i].field[0],records[i].field[1],
                 records[i].field[2],records[i].field[3]);
@@ -162,8 +164,8 @@ static void save(void) {
 #else
     if(rename(tmp,path))
 #endif
-        fprintf(stderr,"TTT1 records: cannot replace %s\n",path);
-    else fprintf(stderr,"TTT1 records: %u guest(s) written to %s\n",record_count,path);
+        LOG_ERROR("cannot replace %s",path);
+    else LOG_INFO("%u guest(s) written to %s",record_count,path);
 }
 /* The guest's record, created on first use; NULL for a stock fighter. */
 static GuestRecord *find_record(unsigned id) {

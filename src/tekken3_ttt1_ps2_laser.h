@@ -38,12 +38,18 @@ int tekken3_dr_laser_frame(unsigned p, unsigned buffer, const Tekken3Ps2LaserIma
 int tekken3_ps2_effects_on(void);
 /* The pack's folder (mods/ttt-ps2-laser, or TEKKEN3_TTT_PS2_LASER_DIR). */
 const char *tekken3_ps2_effects_dir(void);
-/* The pack version this build reads (tools/ps2/laser_version.py LASER_VERSION),
- * and the one in the pack's version.txt: 0 without it. The lasers and Unknown's
- * weapons read the pack only at this version (B205: an update without the PS2
- * disc keeps an older pack, which PS2 EFFECTS does not show). */
-enum { TEKKEN3_PS2_EFFECTS_PACK_VERSION = 6 };
+/* The pack version the setup makes (tools/ps2/laser_version.py LASER_VERSION),
+ * the oldest one this build still reads (OLDEST_READ), and the one in the
+ * pack's version.txt: 0 without it. The lasers and Unknown's weapons read the
+ * pack only between the two (B205, B208): an update without a usable PS2 disc
+ * keeps the pack an earlier setup made. Versions 5 to 7 lack the endings' props
+ * (5, 1.5.x's) or the later fighters' strong-hit effects, which fall back to
+ * the TTT1 effect: their lasers, effects and weapons are read, and PS2 EFFECTS
+ * shows; an older one is not, and the row stays hidden. */
+enum { TEKKEN3_PS2_EFFECTS_PACK_VERSION = 8, TEKKEN3_PS2_EFFECTS_PACK_OLDEST = 5 };
 int tekken3_ps2_effects_pack_version(void);
+/* 1 when version (tekken3_ps2_effects_pack_version) is one this build reads. */
+int tekken3_ps2_effects_pack_readable(int version);
 /* Whether rectangle x, y, w, h of the upper VRAM half overlaps the cells the
  * lasers' images were placed in. */
 int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h);

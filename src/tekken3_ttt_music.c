@@ -38,6 +38,7 @@
  * here the same way, at the driver's volume, the decoder's history going on
  * over the jump. */
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_runtime.h"
 #include "psx_sdl.h"
 #include "tekken3_files.h"
@@ -50,6 +51,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
+#define LOG_MODULE "TTT music"
+#include "tekken3_log.h"
 
 enum { BUSY = 0x8000, KEYON = 0x4000, KEYOFF = 0x2000, LOOPHIST = 0x800, PHASEFL = 0x100, PHASEFR = 0x80,
        LDIR = 0x40, LINK = 0x20, NOISE = 0x10, MULAW = 8, FILTER = 4, LOOP = 2, REVERSE = 1 };
@@ -205,12 +208,12 @@ static int load(void) {
         if (packed && fread(packed, 1, (size_t)size, f) != (size_t)size) { free(packed); packed = NULL; }
     }
     fclose(f);
-    if (!packed) { fprintf(stderr, "TTT music: %s is not a music file of format %d\n", path, FORMAT); return 0; }
+    if (!packed) { LOG_WARNING("%s is not a music file of format %d", path, FORMAT); return 0; }
     lib.body = malloc(raw);
     uLong got = raw;
     int z = lib.body ? uncompress(lib.body, &got, packed, (uLong)size) : Z_MEM_ERROR;
     free(packed);
-    if (z != Z_OK || got != raw || raw < 16) { fprintf(stderr, "TTT music: %s does not inflate\n", path); return 0; }
+    if (z != Z_OK || got != raw || raw < 16) { LOG_ERROR("%s does not inflate", path); return 0; }
     const uint8_t *p = lib.body, *end = lib.body + raw;
     lib.chip_start = u32(p); lib.out_start = u32(p + 4);
     uint32_t pieces = u32(p + 8), banks = u32(p + 12);
@@ -239,7 +242,7 @@ static int load(void) {
     for (uint32_t b = 0; b < banks; b++, p += 65536) lib.bank[bank_ids[b]] = p;
     lib.count = (int)pieces;
     lib.ok = 1;
-    fprintf(stderr, "TTT music: %d pieces, %u banks from %s\n", lib.count, banks, path);
+    LOG_INFO("%d pieces, %u banks from %s", lib.count, banks, path);
     return 1;
 }
 
@@ -279,7 +282,7 @@ static int ps2_load(void) {
     fclose(f);
     uint32_t count = got >= 12 ? u32(head + 8) : 0;
     if (got < 12 || memcmp(head, "TTP2", 4) || u32(head + 4) != PS2_FORMAT || count > PS2_MAX || got < 12 + 20 * count) {
-        fprintf(stderr, "TTT music: %s is not a PS2 music file of format %d\n", ps2.path, PS2_FORMAT);
+        LOG_WARNING("%s is not a PS2 music file of format %d", ps2.path, PS2_FORMAT);
         return 0;
     }
     for (uint32_t i = 0; i < count; i++) {
@@ -288,13 +291,13 @@ static int ps2_load(void) {
         ps2.p[i].loop = u32(q + 12); ps2.p[i].volume = u32(q + 16);
         if (!ps2.p[i].sectors || ps2.p[i].loop >= ps2.p[i].sectors
             || (uint64_t)ps2.p[i].offset + (uint64_t)ps2.p[i].sectors * SECTOR > (uint64_t)size) {
-            fprintf(stderr, "TTT music: %s is cut short\n", ps2.path);
+            LOG_WARNING("%s is cut short", ps2.path);
             return 0;
         }
     }
     ps2.count = (int)count;
     ps2.ok = 1;
-    fprintf(stderr, "TTT music: %d PS2 pieces from %s\n", ps2.count, ps2.path);
+    LOG_INFO("%d PS2 pieces from %s", ps2.count, ps2.path);
     return 1;
 }
 
@@ -321,7 +324,7 @@ static int ps2_data(int i) {
     ps2.data = malloc(n);
     int ok = ps2.data && !fseek(f, (long)ps2.p[i].offset, SEEK_SET) && fread(ps2.data, 1, n, f) == n;
     fclose(f);
-    if (!ok) { free(ps2.data); ps2.data = NULL; fprintf(stderr, "TTT music: %s unreadable\n", ps2.path); return 0; }
+    if (!ok) { free(ps2.data); ps2.data = NULL; LOG_WARNING("%s unreadable", ps2.path); return 0; }
     ps2.data_piece = i;
     return 1;
 }
@@ -405,7 +408,7 @@ static void ps2_sample(int16_t out[2]) {
     }
     if (++pos == ps2.p[pl.ps2].sectors * SECTOR_SAMPLES) {
         pos = ps2.p[pl.ps2].loop * SECTOR_SAMPLES;
-        fprintf(stderr, "TTT music: PS2 piece 0x%02X loops back to %.2f s\n", ps2.p[pl.ps2].number, pos / 44100.0);
+        LOG_INFO("PS2 piece 0x%02X loops back to %.2f s", ps2.p[pl.ps2].number, pos / 44100.0);
     }
     pl.ps2_pos = pos;
 }
@@ -521,7 +524,7 @@ static void produce(void) {
         if ((int64_t)pl.a.t == pl.fade_end) {
             pl.a = pl.b; pl.fading = 0;
             if (pl.fade_end == pl.splice_at) level_reached(p->number, parts_of(0, p->number));
-            else fprintf(stderr, "TTT music: piece 0x%02X loops back to %.2f s\n", p->number, p->loop / 88200.0);
+            else LOG_INFO("piece 0x%02X loops back to %.2f s", p->number, p->loop / 88200.0);
         }
     } else if (pl.a.t >= p->seam) {
         /* no turn kept (cannot happen with a stream started at 0): from the top */
@@ -535,7 +538,7 @@ static void produce(void) {
 
 /* A splice done: the part playing is the one it went to. */
 static void level_reached(unsigned number, const Parts *q) {
-    fprintf(stderr, "TTT music: %s 0x%02X spliced at bar %d to bar %d (level %d to %d)\n", pl.ps2 >= 0 ? "PS2 piece" : "piece",
+    LOG_INFO("%s 0x%02X spliced at bar %d to bar %d (level %d to %d)", pl.ps2 >= 0 ? "PS2 piece" : "piece",
             number, q ? (int)((pl.splice_at - q->x0) / q->step + .5) : -1, q ? part_bar(q, pl.splice_to) : -1, pl.level,
             pl.splice_to);
     pl.level = pl.splice_to;
@@ -583,7 +586,7 @@ static void levels_update(int frames) {
         }
         if (want > pl.level || again) {
             if (pl.want != want || again)
-                fprintf(stderr, "TTT music: %s 0x%02X, round %d of the piece: level %d to %d at the next bar\n",
+                LOG_INFO("%s 0x%02X, round %d of the piece: level %d to %d at the next bar",
                         is_ps2 ? "PS2 piece" : "piece", number, (int)rounds + 1, pl.level, want);
             pl.want = want;
         }
@@ -672,7 +675,7 @@ static void start(int piece, int ps2_piece) {
 }
 
 static void stop(const char *why) {
-    if (playing_piece()) fprintf(stderr, "TTT music: %s 0x%02X stops (%s)\n", piece_kind(), piece_number(), why);
+    if (playing_piece()) LOG_INFO("%s 0x%02X stops (%s)", piece_kind(), piece_number(), why);
     pl.piece = pl.ps2 = -1;
 }
 
@@ -707,7 +710,7 @@ static int wanted_stage(void) {
     }
     if (stage != stage_seen) {
         if (stage >= 0)
-            fprintf(stderr, "TTT music: TTT stage %d, arcade piece %s, PS2 piece %s\n", stage,
+            LOG_INFO("TTT stage %d, arcade piece %s, PS2 piece %s", stage,
                     piece_of_stage(stage) >= 0 ? "installed" : "missing", ps2_of_stage(stage) >= 0 ? "installed" : "missing");
         stage_seen = stage;
     }
@@ -730,8 +733,8 @@ static int gain_percent(void) {
 /* Returns 1 while a piece replaces T3's music (then mute T3's). */
 int tekken3_ttt_music_mix(int16_t *out, int frames, int audible, const int16_t main_volume[2], int gain) {
     int stage = wanted_stage();
-    int cur = (int16_t)psx_mod_read_half(0x800a0620), state = psx_mod_read_half(0x800a05d8);
-    int round = psx_mod_read_half(0x800add08), xa = (int16_t)psx_mod_read_half(0x800a061c);
+    int cur = (int16_t)psx_mod_read_half(0x800a0620), state = psx_mod_read_half(TEKKEN3_MUSIC_STREAM);
+    int round = psx_mod_read_half(TEKKEN3_MUSIC), xa = (int16_t)psx_mod_read_half(0x800a061c);
     /* The next fight may be decided while T3's music of this one still
      * plays, fading out (Team Battle: the next fighter's loading screen
      * comes during the fade). The piece goes on with that music, whatever
@@ -748,13 +751,13 @@ int tekken3_ttt_music_mix(int16_t *out, int frames, int audible, const int16_t m
         if (playing_piece() && !pl.paused && cur < 0 && (int32_t)psx_mod_read_word(0x800a0630) == pl.last_cur
             && (int32_t)psx_mod_read_word(0x800a062c) > 0) {
             pl.paused = 1;
-            fprintf(stderr, "TTT music: %s 0x%02X paused with T3's music\n", piece_kind(), piece_number());
+            LOG_INFO("%s 0x%02X paused with T3's music", piece_kind(), piece_number());
         } else if (playing_piece() && !pl.paused) stop("T3's music stopped");
         return 0;
     }
     if (pl.piece != piece || pl.ps2 != ps2_piece || (!pl.paused && cur != pl.last_cur)) {
         start(piece, ps2_piece);
-        fprintf(stderr, "TTT music: %s 0x%02X for T3's music 0x%02X\n", piece_kind(), piece_number(), cur);
+        LOG_INFO("%s 0x%02X for T3's music 0x%02X", piece_kind(), piece_number(), cur);
     }
     if (pl.ps2 >= 0 && !ps2_data(pl.ps2)) { stop("PS2 piece unreadable"); return 0; }
     pl.paused = 0;
@@ -762,11 +765,11 @@ int tekken3_ttt_music_mix(int16_t *out, int frames, int audible, const int16_t m
     if (pl.waiting) {
         if (xa != 1) return 1;                    /* T3's XA not audible yet */
         pl.waiting = 0;
-        fprintf(stderr, "TTT music: %s 0x%02X audible\n", piece_kind(), piece_number());
+        LOG_INFO("%s 0x%02X audible", piece_kind(), piece_number());
     }
     /* T3's XA level through DsMix (0x8006BA44): 0x80097F04 = 0 is mono,
      * 80 % of the level from both sides; then the SPU's CD input volume. */
-    int level = (int16_t)psx_mod_read_half(0x800a068c), mono = !psx_mod_read_byte(0x80097f04);
+    int level = (int16_t)psx_mod_read_half(0x800a068c), mono = !psx_mod_read_byte(TEKKEN3_OPTION_SPEAKER);
     int mix = mono ? level * 80 / 100 : level;
     int cd_l = (int16_t)spu_read(0x1f801db0), cd_r = (int16_t)spu_read(0x1f801db2);
     int cd_on = spu_read(0x1f801daa) & 1, boost = gain_percent();
@@ -821,13 +824,13 @@ static int state_read(const uint8_t *p, uint32_t len) {
         if (in.piece >= 0 || !ps2_load() || in.ps2 >= ps2.count || in.ps2_pos >= ps2.p[in.ps2].sectors * SECTOR_SAMPLES
             || !ps2_data(in.ps2)) { pl.piece = pl.ps2 = -1; return 1; }
         pl = in;
-        fprintf(stderr, "TTT music: PS2 piece 0x%02X back from a save state at %.2f s\n", ps2.p[pl.ps2].number,
+        LOG_INFO("PS2 piece 0x%02X back from a save state at %.2f s", ps2.p[pl.ps2].number,
                 pl.ps2_pos / 44100.0);
         return 1;
     }
     if (in.piece < 0 || !load() || in.piece >= lib.count) { pl.piece = pl.ps2 = -1; return 1; }
     pl = in;
-    fprintf(stderr, "TTT music: piece 0x%02X back from a save state at %.2f s\n", lib.pieces[pl.piece].number,
+    LOG_INFO("piece 0x%02X back from a save state at %.2f s", lib.pieces[pl.piece].number,
             (double)(pl.d - (int64_t)lib.out_start) / 44100.0);
     return 1;
 }

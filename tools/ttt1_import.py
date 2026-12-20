@@ -238,8 +238,10 @@ def model(ram, slot, out, name, work, costume=1, stem=None, double_sided=True, e
         print(f'WARNING: {e}; costume without face expressions')
         face = None; report = texpack.plan(tex, src, (), extra)
     import accessories
-    # Bones the arcade swings or collides: kept on their own part (F32, Heihachi).
-    ps1, relocs = convert.convert(src, keep=accessories.keep_rows(d, slot), double_sided=double_sided)
+    # Bones the arcade swings or collides: kept on their own part (F32, Heihachi); one that must be a
+    # second mesh keeps its own bone, 22 / 23 (B199).
+    ps1, relocs = convert.convert(src, keep=accessories.keep_rows(d, slot), double_sided=double_sided,
+                                  swing=accessories.swing_rows(d, slot) if stem is None else ())
     base = out / f'{name}-{stem or f"TTT1-arcade-P{costume}"}'
     base.with_suffix('.3dm').write_bytes(ps1)
     base.with_suffix('.relocs').write_bytes(struct.pack(f'<{len(relocs)}I', *relocs))
@@ -265,7 +267,7 @@ def model(ram, slot, out, name, work, costume=1, stem=None, double_sided=True, e
     layout = {s: t for s, t in convert.S2T.items() if s > 20}
     # Springs of the accessory bones (tails, hair, coat tails...), from the arcade's
     # table 0x8019D674 for this slot, on the PS1 bones of this placement.
-    springs = accessories.write(base.with_suffix('.acc'), d, slot, layout)
+    springs = accessories.write(base.with_suffix('.acc'), d, slot, layout, convert.OWN, convert.OWN_PARENT)
     if not springs['swinging']: base.with_suffix('.acc').unlink()
     if hilt.write(base.with_suffix('.hilt'), d, slot, convert.ps1_uv): print('blade hilt: 14 quads')
     weapons = stick.write(base.with_suffix('.stick'), d, slot, convert.ps1_uv)

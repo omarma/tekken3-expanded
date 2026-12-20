@@ -14,19 +14,20 @@
 #include "tekken3_game.h"
 #include "tekken3_bytes.h"
 #include "tekken3_ttt1_sfx.h"
+#include "tekken3_ttt1_voices.h"
 #include "tekken3_ttt1_mod.h"
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_roster.h"
+#include "tekken3_player.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "TTT1 sounds"
+#include "tekken3_log.h"
+#include "tekken3_dr_camera.h"
 
-/* A guest (mode 2) or a native fighter on its TTT1 moves (mode 4): both
- * play their moves' TTT1 sounds. */
-static int ttt1_moves(unsigned p) {
-    unsigned mode=tekken3_ttt1_player_motion_mode(p);
-    return mode==2 || mode==4;
-}
+/* A guest (mode 2) or a native fighter on its TTT1 moves (mode 4),
+ * tekken3_ttt1_moves: both play their moves' TTT1 sounds. */
 extern void __real_func_80040DF4(CPUState *cpu);
 extern void __real_func_800757A8(CPUState *cpu);
 extern void __real_func_8008D658(CPUState *cpu);
@@ -44,8 +45,9 @@ typedef struct {
     unsigned count;
     const unsigned char *entries;
 } SfxBank;
-/* owner: the player whose request started the sound (2: none); only its own stop drops it. */
-typedef struct { const unsigned char *pcm; uint32_t frames,pos; unsigned index,age,owner; } SfxChannel;
+/* owner: the player whose request started the sound (2: none); only its own stop drops it.
+ * slot: the arcade driver's request slot the sound would hold (SLOT_*, below). */
+typedef struct { const unsigned char *pcm; uint32_t frames,pos; unsigned index,age,owner,slot; } SfxChannel;
 static SfxBank banks[2];
 static SfxChannel channels[CHANNELS];
 static unsigned started;
@@ -70,7 +72,7 @@ static int load_bank_for(unsigned p,int any_motion) {
     }
     /* Not (yet) a guest in the fight: a native after a guest keeps that
      * guest's identity, and a failure cached here would stick to the guest. */
-    if(!any_motion && !ttt1_moves(p))return 0;
+    if(!any_motion && !tekken3_ttt1_moves(p))return 0;
     if(k->attempted)return k->loaded;
     k->attempted=1;
     const char *root=tekken3_ttt1_asset_root();
@@ -78,7 +80,7 @@ static int load_bank_for(unsigned p,int any_motion) {
     char path[4096];
     if(snprintf(path,sizeof path,"%s/%s-sfx.jus",root,tekken3_guest_moves_prefix_for(p))>=(int)sizeof path)return 0;
     FILE *f=fopen(path,"rb");
-    if(!f){fprintf(stderr,"%s sounds: no sound pack\n",tekken3_guest_name_for(p));return 0;}
+    if(!f){LOG_WARNING("%s, no sound pack",tekken3_guest_name_for(p));return 0;}
     unsigned char head[32];
     if(fread(head,1,sizeof head,f)!=sizeof head){fclose(f);return 0;}
     unsigned size=tekken3_rd32(head+8),count=tekken3_rd32(head+12);
@@ -98,11 +100,11 @@ static int load_bank_for(unsigned p,int any_motion) {
         next+=frames*2;
     }
     if(!data || !ok || next!=size) {
-        fprintf(stderr,"%s sounds: rejected corrupt or incompatible sound pack\n",tekken3_guest_name_for(p));
+        LOG_ERROR("%s, rejected corrupt or incompatible sound pack",tekken3_guest_name_for(p));
         free(data);return 0;
     }
     k->pack=data;k->count=count;k->entries=data+32;
-    fprintf(stderr,"%s sounds: %u TTT1 sounds\n",tekken3_guest_name_for(p),count);
+    LOG_INFO("%s, %u TTT1 sounds",tekken3_guest_name_for(p),count);
     return k->loaded=1;
 }
 static int load_bank(unsigned p){return load_bank_for(p,0);}
@@ -119,21 +121,70 @@ static int lookup(unsigned p,unsigned index,SfxSample *s) {
 static int find(unsigned p,unsigned index,SfxSample *s) {
     return p<2 && load_bank(p) && lookup(p,index,s);
 }
-static void play(const SfxSample *s,unsigned index,unsigned owner) {
+/* B230 (GH#289): TTT1's sfx_play (80113C78) gives each side one request
+ * slot for its sounds (0x103 / 0x104) and another for category 7, the
+ * impacts (0x105 / 0x106); voices have their own. A request replaces what
+ * its slot plays: P.Jack's Dark Greeting whirr (0x188C, ~4.3 s, stopped by
+ * its script at frame 45) is cut on the arcade by his fall's sound when he
+ * is knocked down, or by his next move's swing, and plays out when he is
+ * only staggered. A sound of the table started for a player keeps its slot,
+ * and the player's next sound of the same slot, TTT1's sample or T3's, cuts
+ * it. Lasers, names and DR lines are outside the table: no slot. A DR pack
+ * plays DR's sounds, not the arcade driver's: no slot either (design choice). */
+enum { SLOT_NONE, SLOT_SOUND, SLOT_IMPACT };
+static unsigned slot_of(unsigned p,unsigned index,unsigned group) {
+    if(p>1 || !index || index>=LASER_SOUND)return SLOT_NONE;
+    return group==7?SLOT_IMPACT:SLOT_SOUND;
+}
+static int dr_pack(unsigned p){return p<2 && tekken3_player(p)->moves==TEKKEN3_MOVES_DR;}
+static void cut_slot(unsigned p,unsigned slot,unsigned command) {
+    if(slot==SLOT_NONE)return;
+    for(unsigned c=0;c<CHANNELS;c++) {
+        if(!channels[c].pcm || channels[c].owner!=p || channels[c].slot!=slot)continue;
+        static unsigned said;
+        if(said<400){said++;{if(command)LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u sound %u cut by %04X (same slot)",p+1,channels[c].index,command);
+            else LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u sound %u cut by a hit",p+1,channels[c].index);}}
+        memset(&channels[c],0,sizeof channels[c]);
+    }
+}
+static void play_slot(const SfxSample *s,unsigned index,unsigned owner,unsigned slot) {
     /* A free channel, else the one that started first. */
     unsigned pick=0;
     for(unsigned c=0;c<CHANNELS;c++) {
         if(!channels[c].pcm){pick=c;break;}
         if(channels[c].age<channels[pick].age)pick=c;
     }
-    channels[pick]=(SfxChannel){s->pcm,s->frames,0,index,++started,owner};
+    channels[pick]=(SfxChannel){s->pcm,s->frames,0,index,++started,owner,slot};
 }
+static void play(const SfxSample *s,unsigned index,unsigned owner){play_slot(s,index,owner,SLOT_NONE);}
 
 /* A guest in one of its own TTT1 moves (records in guest memory). */
 static int guest_move(unsigned p) {
-    if(p>1 || !ttt1_moves(p))return 0;
+    if(p>1 || !tekken3_ttt1_moves(p))return 0;
     uint32_t record=tekken3_actor_word(p,TEKKEN3_ACTOR_MOVE);
     return record>=0x9f000000u && record<0x9f400000u;
+}
+
+/* A TTT1 move that loops on itself with no swing in its sounds list (an
+ * idle stance: Yoshimitsu's Flea at rest). Cancel entries are 12 bytes:
+ * command, condition, parameter, destination (halfwords); the list ends
+ * with its recovery, command 0xC000. */
+enum { ACTOR_MOVE_NUMBER=0xa0, CANCEL_END=0xc000, CANCEL_ENTRY=12, CANCEL_MAX=4096 };
+static int idle_loop(unsigned p) {
+    uint32_t record=tekken3_actor_word(p,TEKKEN3_ACTOR_MOVE);
+    uint32_t sounds=psx_mod_read_word(record+28),cancels=psx_mod_read_word(record+12);
+    for(unsigned i=0;sounds && i<4;i++) {
+        unsigned c=psx_mod_read_half(sounds+i*2);
+        if(c==0xffff)break;
+        if(c>>12==6)return 0;
+    }
+    if(!cancels)return 0;
+    for(unsigned i=0;i<CANCEL_MAX;i++) {
+        uint32_t e=cancels+i*CANCEL_ENTRY;
+        if(psx_mod_read_half(e)==CANCEL_END)
+            return psx_mod_read_half(e+6)==tekken3_actor_half(p,ACTOR_MOVE_NUMBER);
+    }
+    return 0;
 }
 
 /* 80040DF4(player, event) plays a sound event on T3's sound engine. Every
@@ -172,7 +223,7 @@ static int metal_guest(unsigned p) {
  * Tetsujin. Here: the same reading at the same moment for the Tetsujin guest
  * (Kinjin included), and T3's metal (Gun Jack's samples) where T3 gives
  * Mokujin his wood: hits by hit_sfx_metal, guards by 0x705D. */
-enum { PAD_HELD=0x800add68u, P2_PAD_HELD=0x800add6au, FORCE_PLAYER_SIDE=0x800b6bf4u,
+enum { P2_PAD_HELD=0x800add6au, FORCE_PLAYER_SIDE=0x800b6bf4u,
        GUARD_STRONG_RETURN=0x8004127cu, GUARD_WEAK_RETURN=0x8004129cu, HIT_LIST_RETURN=0x80041364u,
        GUARD_STRONG_RECORD=0x80041270u, GUARD_WEAK_RECORD=0x80041290u, HIT_LIST_RECORD=0x80041358u };
 enum { PAD_DOWN=0x4000, METAL_GUARD=0x705d };
@@ -192,9 +243,9 @@ void tekken3_ttt1_sfx_round_start(void) {
         tetsujin_down[p]=0;
         if(!tetsujin_guest(p))continue;
         uint32_t pad=P2_PAD_HELD;
-        if(!p)pad=tekken3_mode()!=TEKKEN3_MODE_TEKKEN_FORCE || !psx_mod_read_word(FORCE_PLAYER_SIDE)?PAD_HELD:P2_PAD_HELD;
+        if(!p)pad=tekken3_mode()!=TEKKEN3_MODE_TEKKEN_FORCE || !psx_mod_read_word(FORCE_PLAYER_SIDE)?TEKKEN3_PAD_HELD:P2_PAD_HELD;
         tetsujin_down[p]=(psx_mod_read_half(pad)&PAD_DOWN)!=0 || (forced && strchr(forced,(int)('1'+p)));
-        fprintf(stderr,"TTT1 characters: P%u Tetsujin round start, Down %s\n",p+1,
+        LOG_INFO("P%u Tetsujin round start, Down %s",p+1,
                 tetsujin_down[p]?"held: metal sounds":"not held");
     }
 }
@@ -211,6 +262,30 @@ void __wrap_func_8003352C(CPUState *cpu) {
     }
     __real_func_8003352C(cpu);
 }
+/* B230: a hit interrupts the victim's sound script. 80040EA0 resets it through
+ * 80041998 in two places: when the attacker's hit event lands cleanly
+ * (return 0x800412AC) and when the fighter is hit this frame (0x800413E0); the
+ * third call (0x80041678) is the script's own end. The arcade only drops the
+ * script there: a sound it started plays out until the side's next sound
+ * replaces it (a stagger alone leaves Dark Greeting's whirr playing 4.3 s).
+ * Design choice: a hit on a running script also cuts the sound slot of that
+ * fighter and the cry the script started (src/tekken3_ttt1_voices.c), so an
+ * interrupted move stops sounding with it. */
+extern void __real_func_80041998(CPUState *cpu);
+#define RESET_HIT_LANDED 0x800412ACu
+#define RESET_HIT_THIS_FRAME 0x800413E0u
+#define ACTOR_SOUND_SCRIPT 0x70
+void __wrap_func_80041998(CPUState *cpu) {
+    uint32_t actor=cpu->gpr[4],ra=cpu->gpr[31];
+    unsigned p=(actor-TEKKEN3_ACTOR0)/TEKKEN3_ACTOR_SIZE;
+    if((cpu->pc==0 || cpu->pc==0x80041998) && (ra==RESET_HIT_LANDED || ra==RESET_HIT_THIS_FRAME) &&
+       in_fight() && p<2 && actor==tekken3_actor(p) && !dr_pack(p) &&
+       (int16_t)psx_mod_read_half(actor+ACTOR_SOUND_SCRIPT)!=-1) {
+        cut_slot(p,SLOT_SOUND,0);
+        tekken3_ttt1_voices_cut_scripted_cry(p);
+    }
+    __real_func_80041998(cpu);
+}
 void __wrap_func_80041CB4(CPUState *cpu) {
     uint32_t attacker=cpu->gpr[4];
     unsigned p=(attacker-TEKKEN3_ACTOR0)/TEKKEN3_ACTOR_SIZE;
@@ -226,12 +301,15 @@ void __wrap_func_80041CB4(CPUState *cpu) {
 void __wrap_func_80040DF4(CPUState *cpu) {
     unsigned p=cpu->gpr[4]&0xffff,command=cpu->gpr[5]&65535,group=command>>12;
     static int soundlog=-1;
-    if(soundlog<0)soundlog=getenv("TEKKEN3_TTT1_SOUND_LOG")!=NULL;
+    if(soundlog<0)soundlog=tekken3_trace_on(TEKKEN3_TRACE_SOUND);
     if(soundlog && (cpu->pc==0 || cpu->pc==0x80040df4))
-        fprintf(stderr,"SOUNDLOG P%u %04X ra=%08X\n",p+1,command,cpu->gpr[31]);
+        LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u event %04X ra=%08X",p+1,command,cpu->gpr[31]);
     if((cpu->pc==0 || cpu->pc==0x80040df4) && (group<2 || group>5) && group<8 && in_fight()) {
         unsigned index=command&(SFX_MARK-1);
         SfxSample s;
+        /* B230: this request takes the player's slot (a stop, category 0, is not one). */
+        unsigned slot=p<2 && !dr_pack(p)?slot_of(p,index,group):SLOT_NONE;
+        if(group)cut_slot(p,slot,command);
         if(command&SFX_MARK) {
             /* Category 0 stops a sound: TTT1 sends it through 801255B0,
              * which rewrites the request slot without its request bit, so
@@ -245,7 +323,7 @@ void __wrap_func_80040DF4(CPUState *cpu) {
                     if(channels[c].pcm && channels[c].index==index && channels[c].owner==p)
                         memset(&channels[c],0,sizeof channels[c]);
                 static unsigned stopped;
-                if(stopped<400){stopped++;fprintf(stderr,"TTT1 characters: P%u stop %04X (index %u)\n",p+1,command,index);}
+                if(stopped<400){stopped++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u stop %04X (index %u)",p+1,command,index);}
                 cpu->pc=cpu->gpr[31];return;
             }
             /* A marked TTT1 script sound. A script can make the other
@@ -257,13 +335,13 @@ void __wrap_func_80040DF4(CPUState *cpu) {
              * 2026-11-30). */
             if(index>=LINE_SOUND && index<COMMON_SOUND && p<2 && tekken3_dr_entrance(p) && tekken3_dr_entrance(p^1)) {
                 static unsigned quiet;
-                if(quiet<100){quiet++;fprintf(stderr,"TTT1 characters: P%u entrance line %04X left out (both on DR)\n",p+1,command);}
+                if(quiet<100){quiet++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u entrance line %04X left out (both on DR)",p+1,command);}
                 cpu->pc=cpu->gpr[31];return;
             }
             if(find(p,index,&s) || find(p^1,index,&s)) {
-                play(&s,index,p);
+                play_slot(&s,index,p,slot);
                 static unsigned logged;
-                if(logged<400){logged++;fprintf(stderr,"TTT1 characters: P%u sound %04X (index %u)\n",p+1,command,index);}
+                if(logged<400){logged++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u sound %04X (index %u)",p+1,command,index);}
             }
             cpu->pc=cpu->gpr[31];return;
         }
@@ -281,7 +359,7 @@ void __wrap_func_80040DF4(CPUState *cpu) {
                    ((ra==GUARD_STRONG_RETURN || ra==GUARD_WEAK_RETURN) && tetsujin_metal(p)))) {
             if(ra!=METAL_HIT_RETURN)cpu->gpr[5]=METAL_GUARD;
             static unsigned said;
-            if(said<400){said++;fprintf(stderr,"TTT1 characters: P%u Tetsujin metal %04X (was %04X)\n",p+1,
+            if(said<400){said++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u Tetsujin metal %04X (was %04X)",p+1,
                                         (unsigned)cpu->gpr[5]&0xffff,command);}
             __real_func_80040DF4(cpu);return;
         }
@@ -295,9 +373,9 @@ void __wrap_func_80040DF4(CPUState *cpu) {
         /* The metallic answer to a hit on Jack-2 / P.Jack (80041B70 above): the
          * victim's own pack holds TTT1's clang. */
         if(ra==METAL_HIT_RETURN && p<2 && metal_guest(p) && find(p,index,&s)) {
-            play(&s,index,p);
+            play_slot(&s,index,p,slot);
             static unsigned said;
-            if(said<400){said++;fprintf(stderr,"TTT1 characters: P%u metal hit %04X (TTT1)\n",p+1,command);}
+            if(said<400){said++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u metal hit %04X (TTT1)",p+1,command);}
             cpu->pc=cpu->gpr[31];return;
         }
         /* F35: T3's swing (attack_start_sfx 0x80041B30) is always 0x604A,
@@ -314,9 +392,42 @@ void __wrap_func_80040DF4(CPUState *cpu) {
                 if((c>>12)==6 && (c&SFX_MARK) && find(p,c&(SFX_MARK-1),&s)) {
                     play(&s,c&(SFX_MARK-1),p);
                     static unsigned said;
-                    if(said<400){said++;fprintf(stderr,"TTT1 characters: P%u swing %04X (DR)\n",p+1,c);}
+                    if(said<400){said++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u swing %04X (DR)",p+1,c);}
                     cpu->pc=cpu->gpr[31];return;
                 }
+            }
+        }
+        /* B231 (GH#288), design choice (2026-12-13): no swing for an idle stance that loops
+         * on itself. Yoshimitsu's Flea at rest (TTT1 record 0x80053E74) has
+         * an active window opening on frame 2 of each 60-frame loop, so the
+         * engine swings every second, as TTT1 and T3's own Flea do, while he
+         * only sways on his sword. Such a record is told by its recovery (the
+         * END entry of its cancel list) naming the move itself and by a
+         * sounds list without a swing (category 6), which every TTT1 attack
+         * carries, the ones that repeat on themselves too (Xiaoyu's 8461).
+         * Entering Flea and every move out of it keep their swing; a replay
+         * (80040C20) leaves it out the same way. */
+        if(command==0x604a && guest_move(p) && idle_loop(p)) {
+            static unsigned said;
+            if(said<100){said++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u swing of an idle loop left out",p+1);}
+            cpu->pc=cpu->gpr[31];return;
+        }
+        /* B231: TTT1 plays the swing on the same frame, but draws it
+         * (80114F78, table 80011404): 0x6049, 0x6049 or
+         * 0x604A by (rand & 0xFF) * 3 >> 8, the short whoosh (0.31 s) two
+         * times in three, the long one (0.52 s) once. With T3's fixed 0x604A
+         * every swing of a TTT1 move was the long one (measured on the
+         * arcade: Yoshimitsu's Flea at rest, one request each 60 frames,
+         * driver sounds 0x330 / 0x331). The draw uses its own
+         * generator: the game's rand stays untouched. Not reproduced: TTT1's
+         * other draw, 0x1083..0x1086 when the swing comes before frame 9 for
+         * Nina, Xiaoyu, Julia and Anna (table 800113F8). */
+        if(command==0x604a && guest_move(p) && tekken3_player(p)->moves!=TEKKEN3_MOVES_DR) {
+            static uint32_t draw=0x2545f491u;
+            draw=draw*1103515245u+12345u;
+            if((((draw>>16)&0xff)*3>>8)<2) {
+                SfxSample shorter;
+                if(find(p,0x49,&shorter)){command=0x6049;index=0x49;}
             }
         }
         /* Unknown played by the CPU switches under pressure, guarding too. */
@@ -324,9 +435,9 @@ void __wrap_func_80040DF4(CPUState *cpu) {
         int owner=guest_move(p)?(int)p:
                   ((ra==0x8004127c || ra==0x8004129c) && guest_move(p^1))?(int)(p^1):-1;
         if(owner>=0 && find((unsigned)owner,index,&s)) {
-            play(&s,index,p);
+            play_slot(&s,index,p,slot);
             static unsigned logged;
-            if(logged<400){logged++;fprintf(stderr,"TTT1 characters: P%u engine sound %04X (TTT1)\n",p+1,command);}
+            if(logged<400){logged++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u engine sound %04X (TTT1)",p+1,command);}
             cpu->pc=cpu->gpr[31];return;
         }
     }
@@ -356,7 +467,7 @@ void __wrap_func_800757A8(CPUState *cpu) {
         SfxSample s;
         int found=load_bank_for(p,1) && lookup(p,NAME_SOUND,&s);
         if(found){play(&s,NAME_SOUND,2);name_guest=1;}
-        fprintf(stderr,"%s: P%u announced name%s\n",tekken3_guest_name_for(p),p+1,found?"":" (none in its pack)");
+        LOG_INFO("%s, P%u announced name%s",tekken3_guest_name_for(p),p+1,found?"":" (none in its pack)");
         cpu->gpr[2]=!found;
         cpu->pc=cpu->gpr[31];return;
     }
@@ -392,7 +503,7 @@ void __wrap_func_8008D658(CPUState *cpu) {
             if(channels[c].pcm && channels[c].index==NAME_SOUND && channels[c].pos<channels[c].frames)cpu->gpr[2]=1;
         static unsigned checks;
         checks++;
-        if(!cpu->gpr[2]){name_wait=0;fprintf(stderr,"SURVIVAL RESULTS: guest's name over after %u checks, \"wins\" may follow\n",checks);checks=0;}
+        if(!cpu->gpr[2]){name_wait=0;LOG_AS(INFO, "SURVIVAL RESULTS", "guest's name over after %u checks, \"wins\" may follow",checks);checks=0;}
         cpu->pc=cpu->gpr[31];return;
     }
     /* A native's name (on its T3 or TTT1 moves) plays on voice 1: its only
@@ -405,7 +516,7 @@ void __wrap_func_8008D658(CPUState *cpu) {
         checks++;
         if(cpu->gpr[2]==3 && name_wait<=NAME_START_CHECKS){name_wait++;cpu->gpr[2]=1;}
         else if(cpu->gpr[2]==1)name_wait=NAME_START_CHECKS+1;
-        else {name_wait=0;fprintf(stderr,"SURVIVAL RESULTS: native's name over after %u checks, \"wins\" may follow\n",checks);checks=0;}
+        else {name_wait=0;LOG_AS(INFO, "SURVIVAL RESULTS", "native's name over after %u checks, \"wins\" may follow",checks);checks=0;}
         return;
     }
     if((cpu->pc==0 || cpu->pc==0x8008d658) && cpu->gpr[31]==WINS_TASK_RETURN && cpu->gpr[4]==2) {
@@ -470,11 +581,46 @@ static int round_end_moves_on(void) {
  * its end the game moves on (its timeout set to run out): the screen cut a few frames after the pose's
  * last frame, and the stance it went to showed (2026-10-30). */
 enum { POSE_HOLD_MAX=420 };
+/* B225 (GH#284): in Team Battle (kind 5) the round's end moves on once each fighter is down or on
+ * the last frame of its win pose (8003D27C..8003D3A4, flags POSE_OVER). That frame is the one the
+ * "wins" hold above skips: the winner's pose then went on to the move its end names (the stance,
+ * TTT1 and T3 records alike) and the game waited for the stance's last frame, up to a second of
+ * guard on screen. Now the winner, on the last frame of the record its win pose started (actor +0xA0
+ * in 0xD67..0xD6A; the move its end names is queued after this function, on the same frame, and
+ * taken on the next one), stays there: its impact freeze (actor +0x76) is kept up, so
+ * fighter_move_advance steps neither its frame nor its move, and it counts as done. The game moves on
+ * when "wins" ends, on the pose's last frame. A DR pack's pose keeps its own rule above. */
+/* Sub-state 6 writes 2 there on each frame it runs: the pose blender (anim_blend_update 8003C258) leaves
+ * the fighters' poses alone. On a frame the "wins" hold skips, it is written here: unwritten, the blender
+ * mixed the kept pose towards the stance its end names, a different pose on each frame (B225). */
+enum { POSE_BLEND_HOLD=0x800a8d6cu };
+enum { ACTOR_END_POSE=0x48, ACTOR_MOVE_NO=0xa0, ACTOR_HIT_FREEZE=0x76, WIN_POSE_FIRST=0xd67, WIN_POSE_LAST=0xd6a };
+static void win_pose_keep(unsigned p,uint32_t *pose,int *kept) {
+    uint32_t actor=tekken3_actor(p),record=psx_mod_read_word(actor+TEKKEN3_ACTOR_MOVE);
+    unsigned alias=psx_mod_read_half(actor+ACTOR_MOVE_NO);
+    if((int16_t)psx_mod_read_half(actor+ACTOR_END_POSE)<=0 || tekken3_dr_win_posing(p))return;
+    if(alias>=WIN_POSE_FIRST && alias<=WIN_POSE_LAST)*pose=record;
+    if(!*pose || record!=*pose ||
+       (int16_t)psx_mod_read_half(actor+TEKKEN3_ACTOR_FRAME)<(int)psx_mod_read_byte(record+24)-1)return;
+    psx_mod_write_half(actor+ACTOR_HIT_FREEZE,2);
+    psx_mod_write_word(POSE_OVER+p*4,1);
+    if(!*kept)LOG_AS(INFO, "Team Battle", "P%u's win pose kept on its last frame %u (move 0x%x)",
+                      p+1,psx_mod_read_half(actor+TEKKEN3_ACTOR_FRAME),alias);
+    *kept=1;
+}
 void __wrap_func_8003CB84(CPUState *cpu) {
     static unsigned held,posed;
+    static uint32_t pose[2];
+    static int kept[2];
     if(cpu->pc==0 || cpu->pc==0x8003cb84) {
-        if(psx_mod_read_word(ROUND_END)!=ROUND_END_POSE)posed=0;
-        else {
+        if(psx_mod_read_word(ROUND_END)!=ROUND_END_POSE) {
+            posed=0;pose[0]=pose[1]=0;kept[0]=kept[1]=0;
+            tekken3_dr_win_pair_reset();
+        }
+        else if(tekken3_mode()==TEKKEN3_MODE_TEAM_BATTLE && psx_mod_read_word(ROUND_KIND)==5)
+            for(unsigned p=0;p<2;p++)win_pose_keep(p,&pose[p],&kept[p]);
+        if(psx_mod_read_word(ROUND_END)==ROUND_END_POSE) {
+            tekken3_dr_win_pair(cpu);   /* a DR win pose that takes the loser with it (Devil Jin lifting it) */
             int a=tekken3_dr_win_posing(0),b=tekken3_dr_win_posing(1);
             if((a==1 || b==1) && round_end_moves_on() && posed<POSE_HOLD_MAX) {
                 posed++;
@@ -489,7 +635,10 @@ void __wrap_func_8003CB84(CPUState *cpu) {
         if(wins_left && !waiting)wins_left--;
         if(!waiting && !wins_left)held=0;
         else if(psx_mod_read_word(ROUND_END)==ROUND_END_POSE && round_end_moves_on() && held<HOLD_MAX) {
-            held++;
+            if(!held++)LOG_AS(INFO, "Round's end", "held while \"wins\" plays (P1 move 0x%x frame %u, P2 move 0x%x frame %u)",
+                               psx_mod_read_half(tekken3_actor(0)+ACTOR_MOVE_NO),psx_mod_read_half(tekken3_actor(0)+TEKKEN3_ACTOR_FRAME),
+                               psx_mod_read_half(tekken3_actor(1)+ACTOR_MOVE_NO),psx_mod_read_half(tekken3_actor(1)+TEKKEN3_ACTOR_FRAME));
+            psx_mod_write_word(POSE_BLEND_HOLD,2);
             cpu->pc=cpu->gpr[31];return;
         }
     }
@@ -514,7 +663,7 @@ void tekken3_ttt1_sfx_tick(void) {
         if(start && frame==start && find(p,LASER_SOUND,&s)) {
             play(&s,LASER_SOUND,p);
             static unsigned said;
-            if(said<100){said++;fprintf(stderr,"TTT1 characters: P%u laser sound\n",p+1);}
+            if(said<100){said++;LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u laser sound",p+1);}
         }
     }
 }

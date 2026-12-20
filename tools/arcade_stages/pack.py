@@ -179,7 +179,7 @@ def tile_section(geo) -> bytes:
     return out
 
 
-# The 64 x 64 strong-hit effect's cells (F12, src/tekken3_ttt1_combat.c hfx_cell): rows 768 and
+# The 64 x 64 strong-hit effect's cells (F12, src/tekken3_hit_effects.c hfx_cell): rows 768 and
 # 832, and row 896 up to x 768 (the palettes, the 36 images of TTT PS2's sparks, F13), free in every
 # stage measured. Not counted as used pages: the palette runs keep the places they had before.
 HIT_EFFECT_64_CELLS = ((544, 768, 32, 64), (592, 768, 432, 64), (544, 832, 480, 64), (544, 896, 224, 64))

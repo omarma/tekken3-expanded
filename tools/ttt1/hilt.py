@@ -26,7 +26,7 @@ file next to the model:
     u16 0, then per style: u16 moveset, u16 T3 bone, 16 x (s16 x, y, z);
     then per quad: 4 x u8 corner, 4 x u16 UV (u | v << 8, folded into the costume band)
 
-Read at load by read_hilt() (src/tekken3_ttt1_mod.c), drawn with the blade
+Read at load by read_hilt() (src/tekken3_ttt1_model_files.c), drawn with the blade
 (src/tekken3_ttt1_renderer.c). No file: no hilt (any other guest).
 """
 import struct

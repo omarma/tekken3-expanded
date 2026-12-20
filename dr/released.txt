@@ -5,3 +5,4 @@
 jin moveset
 deviljin moveset model
 paul moveset
+king moveset

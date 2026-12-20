@@ -34,12 +34,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Cine floor"
+#include "tekken3_log.h"
 
 enum {
-    FLOOR_FN=0x8009E728u, KIND0=0x80048E58u, KIND1=0x80049848u,
-    TILE=0x8009E780u, TEX_RANK=0x8009E790u, TEX_TABLE=0x8009E7F8u, UV_TABLE=0x8009E800u,
-    LIGHT=0x8009E820u, NX=0x8009E824u, NZ=0x8009E828u, NVERT=0x8009E82Cu, GRID=0x800ADD14u,
-    CAP=0x800ADD94u, CAMERA=0x800A85C0u,
+    KIND0=0x80048E58u, KIND1=0x80049848u,
+    TEX_RANK=0x8009E790u, TEX_TABLE=0x8009E7F8u, UV_TABLE=0x8009E800u,
+    LIGHT=0x8009E820u, NX=0x8009E824u, NZ=0x8009E828u, NVERT=0x8009E82Cu,
+    CAP=0x800ADD94u,
     FOG_DIV=0x800AE21Cu, FOG_TABLE=0x8001DF6Cu, FIGHTER=0x800AA190u
 };
 enum {
@@ -78,7 +80,7 @@ static struct {
 } f;
 static uint32_t memory;
 
-static int log_on(void) { static int l=-1; if(l<0) l=getenv("TEKKEN3_CINE_FLOOR_LOG")!=NULL; return l; }
+static int log_on(void) { static int l=-1; if(l<0) l=tekken3_trace_on(TEKKEN3_TRACE_CINE_FLOOR); return l; }
 
 static int32_t square(int32_t a, int32_t b) {             /* mult, low 32 bits */
     int32_t d=(int32_t)((uint32_t)a*(uint32_t)a+(uint32_t)b*(uint32_t)b);
@@ -197,21 +199,21 @@ void tekken3_cine_floor_before(void) { psx_mod_write_word(SCRATCH,SENTINEL); }
 /* After 0x80048240 with the fighters p1, p2. */
 void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
     if(psx_mod_read_word(SCRATCH)==SENTINEL) return;                 /* the PS1 floor did not draw */
-    uint32_t fn=psx_mod_read_word(FLOOR_FN);
+    uint32_t fn=psx_mod_read_word(TEKKEN3_FLOOR_FN);
     if((fn!=KIND0 && fn!=KIND1) || psx_mod_read_word(TEKKEN3_DRAW_SKIP) || tekken3_mode()==TEKKEN3_MODE_TEKKEN_FORCE) return;
     if(!tekken3_gte_unr[0]) for(int i=0;i<0x101;i++) { int v=(0x40000/(i+0x100)+1)/2-0x101; tekken3_gte_unr[i]=(uint8_t)(v<0?0:v); }
     if(!memory && !(memory=psx_mod_alloc_gpu_dma_memory(2*PRIMS_MAX*PRIM,16))) {
         static int told;                                             /* never silent (the 1.3.0 black floor) */
-        if(!told++) fprintf(stderr,"Cine floor: no GPU-DMA memory left for %u bytes, the close shots' floor stays as the game draws it\n",2*PRIMS_MAX*PRIM);
+        if(!told++) LOG_WARNING("no GPU-DMA memory left for %u bytes, the close shots' floor stays as the game draws it",2*PRIMS_MAX*PRIM);
         return;
     }
     if(log_on()) {
         static int told;
-        if(!told++) fprintf(stderr,"Cine floor: pieces at 0x%08X, %u bytes\n",memory,2*PRIMS_MAX*PRIM);
+        if(!told++) LOG_TRACE(TEKKEN3_TRACE_CINE_FLOOR, "pieces at 0x%08X, %u bytes",memory,2*PRIMS_MAX*PRIM);
     }
-    const int size=(int)psx_mod_read_word(TILE), nx=(int)psx_mod_read_word(NX), nz=(int)psx_mod_read_word(NZ);
+    const int size=(int)psx_mod_read_word(TEKKEN3_FLOOR_CELL_SIZE), nx=(int)psx_mod_read_word(NX), nz=(int)psx_mod_read_word(NZ);
     const int nv=(int)psx_mod_read_word(NVERT);
-    const uint32_t grid=psx_mod_read_word(GRID);
+    const uint32_t grid=psx_mod_read_word(TEKKEN3_FLOOR_MESH);
     if(size<=0 || nx<=0 || nz<=0 || nx>10 || !grid || nv<=0) return;
     /* The floor's GTE, as the game left it. */
     const uint32_t *c=cpu->gte_ctrl;
@@ -236,7 +238,7 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
         f.fog_k=(int16_t)psx_mod_read_half(tex+0x326);
         int mx=((int)psx_mod_read_word(FIGHTER)+(int)psx_mod_read_word(FIGHTER+TEKKEN3_ACTOR_SIZE))/2;
         int mz=((int)psx_mod_read_word(FIGHTER+8)+(int)psx_mod_read_word(FIGHTER+TEKKEN3_ACTOR_SIZE+8))/2;
-        double dx=(int)psx_mod_read_word(CAMERA+0x14)-mx, dz=(int)psx_mod_read_word(CAMERA+0x1C)-mz;
+        double dx=(int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA+0x14)-mx, dz=(int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA+0x1C)-mz;
         f.fog_from=(int)sqrt(dx*dx+dz*dz);
         int32_t div=(int32_t)psx_mod_read_word(FOG_DIV);
         f.fog_step=div?0x4000000/div:0;
@@ -246,7 +248,7 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
         f.light[1][0]=(int)psx_mod_read_word(p2+0xF68)-f.x0; f.light[1][1]=(int)psx_mod_read_word(p2+0xF70)-f.z0;
         f.centre[0]=((int)psx_mod_read_word(p1+0xF68)+(int)psx_mod_read_word(p2+0xF68))/2;
         f.centre[1]=((int)psx_mod_read_word(p1+0xF70)+(int)psx_mod_read_word(p2+0xF70))/2;
-        f.cam_x=(int)psx_mod_read_word(CAMERA+0x14);
+        f.cam_x=(int)psx_mod_read_word(TEKKEN3_STAGE_CAMERA+0x14);
     }
     f.ot=psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT)+4)+0xFF4;
     unsigned buffer=psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1;
@@ -310,7 +312,7 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
     if(log_on()) {
         static unsigned frames;
         if(f.tiles || mismatch || !(frames++%120))
-            fprintf(stderr,"Cine floor: kind %d, origin %d %d, %u dropped or bent (%u) tiles drawn again in %u pieces (%u off the screen, %u too near, %u past the buffer); corners %u/%u as the game's\n",
+            LOG_TRACE(TEKKEN3_TRACE_CINE_FLOOR, "kind %d, origin %d %d, %u dropped or bent (%u) tiles drawn again in %u pieces (%u off the screen, %u too near, %u past the buffer); corners %u/%u as the game's",
                     f.kind,f.x0,f.z0,f.tiles,f.bent,f.prims,f.off,f.deep,f.full,checked-mismatch,checked);
     }
 }

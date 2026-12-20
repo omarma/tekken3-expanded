@@ -1,0 +1,102 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Tekken 3 Expanded",
+  "repo": "omarma/tekken3-expanded",
+  "inputs": [
+    {
+      "id": "disc",
+      "role": "game",
+      "label": "Your Tekken 3 PlayStation disc (.cue, .bin or .iso): USA, Europe or Japan",
+      "help": "The game is built on this computer from your disc. Choose the .cue file when you have one.",
+      "formats": [{ "type": "file", "extensions": ["cue", "bin", "iso"] }],
+      "check": { "ids": ["SLUS-00402", "SCES-01237", "SLPS-01300"] }
+    },
+    {
+      "id": "ttt-rom",
+      "role": "other",
+      "optional": true,
+      "label": "Your Tekken Tag Tournament arcade ROM (tektagt.zip)",
+      "help": "The TTT characters, stages and music. A non-merged tektagt, tektagtuc1, tektagtub or tektagtjc1 set.",
+      "formats": [{ "type": "file", "extensions": ["zip"], "requires": ["t3-rom", "ttt-ps2", "dr-psp"] }]
+    },
+    {
+      "id": "t3-rom",
+      "role": "other",
+      "optional": true,
+      "label": "Your Tekken 3 arcade ROM (tekken3.zip)",
+      "help": "The arcade stages, the arcade's 2D art and its difficulty levels.",
+      "formats": [{ "type": "file", "extensions": ["zip"] }]
+    },
+    {
+      "id": "ttt-ps2",
+      "role": "other",
+      "optional": true,
+      "label": "Your Tekken Tag Tournament USA PS2 disc (.cue, .bin or .iso)",
+      "help": "The TTT stages' PS2 music, the PS2 effects, and the music and extras of the TTT endings.",
+      "formats": [{ "type": "file", "extensions": ["cue", "bin", "iso"] }]
+    },
+    {
+      "id": "dr-psp",
+      "role": "other",
+      "optional": true,
+      "label": "Your Tekken: Dark Resurrection USA PSP disc (.iso), experimental",
+      "help": "The Tekken 5 DR content. Needs PPSSPP on this computer.",
+      "formats": [{ "type": "file", "extensions": ["iso"], "requires": ["ppsspp"] }]
+    },
+    {
+      "id": "ppsspp",
+      "role": "other",
+      "optional": true,
+      "label": "PPSSPP's folder",
+      "help": "Only if the setup does not find PPSSPP by itself.",
+      "formats": [{ "type": "folder" }, { "type": "file" }]
+    }
+  ],
+  "prepare": {
+    "program": ["Tekken 3 Expanded.exe", "Tekken 3 Expanded.app", "Tekken 3 Expanded.sh"],
+    "args": ["--prepare", "--disc={input:disc}", "--ttt-rom={input:ttt-rom}", "--t3-rom={input:t3-rom}",
+             "--ttt-ps2={input:ttt-ps2}", "--dr-psp={input:dr-psp}", "--ppsspp={input:ppsspp}"],
+    "label": "Building Tekken 3 Expanded from your files",
+    "done": ["{install}/.setup/complete.json"],
+    "options": [
+      {
+        "id": "ttt_cinematics",
+        "label": "TTT Cinematics: the Tekken Tag Tournament endings",
+        "note": "With the Tekken Tag Tournament arcade ROM.",
+        "args": ["--ttt-cinematics"],
+        "default": false
+      },
+      {
+        "id": "build_tools",
+        "label": "Build tools for Windows (Clang, CMake and Ninja)",
+        "note": "The game is built on this PC: downloads about 210 MB from GitHub, once.",
+        "os": ["windows"],
+        "required": true,
+        "args": ["--allow-downloads"]
+      }
+    ]
+  },
+  "start": {
+    "program": ["Tekken 3 Expanded.exe", "Tekken 3 Expanded.app", "Tekken 3 Expanded.sh"],
+    "args": ["--play", "--launcher=auto"]
+  },
+  "settings": [
+    {
+      "id": "launcher",
+      "label": "When you press Play",
+      "help": "The game's own launcher sets the controls, the display, the audio and the mods.",
+      "in": "args",
+      "choices": [
+        { "label": "Game's option: its launcher, unless skipped there", "args": [] },
+        { "label": "Always open the game's launcher", "args": ["--launcher=always"] },
+        { "label": "Go straight into the game", "args": ["--launcher=never"] }
+      ]
+    }
+  ],
+  "saves": ["{install}/saves"],
+  "folders": { "logs": [{ "path": "{install}/.setup" }] },
+  "exit_codes": {
+    "4": "Tekken 3 Expanded is not set up in this folder: press Set Up Again."
+  }
+}

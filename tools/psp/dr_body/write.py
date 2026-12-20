@@ -368,7 +368,7 @@ def write_swatches(path, colours):
 
 def write_semi(path, tim):
     """The model's semi-transparent palettes (.semi): those of the engine's .tim of which a colour that is not black
-    has its top bit set, as the game's mod reads them (src/tekken3_ttt1_mod.c, read_semi): 'SEM1', u16 count, u16 0,
+    has its top bit set, as the game's mod reads them (src/tekken3_ttt1_model_files.c, read_semi): 'SEM1', u16 count, u16 0,
     then (line << 6) | x / 16 for each palette, relative to the player's palette lines. The mod then draws the
     polygons of those palettes semi-transparent: only the texels whose entry has the bit are mixed. No such palette:
     no file. Returns the list. (Same file as tools/psp/convert_model.py write_semi wrote for the first DR models.)"""

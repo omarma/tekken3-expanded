@@ -6,7 +6,6 @@
 # prepared.
 cd "$(dirname "$0")" || exit 1
 . launcher/prepare_python.sh || exit 1
-python=$venv/bin/python
 
 if [ $# -gt 0 ]; then
     "$python" tools/android/make_apk.py "$@"

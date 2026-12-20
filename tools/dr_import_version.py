@@ -17,7 +17,7 @@ Kept free of other imports than the standard library, like tools/ttt1_import_ver
 import ast
 from pathlib import Path
 
-DR_IMPORT_VERSION = 30            # 2: <Name>-DR-camera.txt (DR's move cameras)
+DR_IMPORT_VERSION = 38            # 2: <Name>-DR-camera.txt (DR's move cameras)
                                    # 3: DR's strong-hit effect on each attack record (byte 47)
                                    # 4: <Name>-DR-movelist.bin (COMMAND LIST from the Tekken wiki's DR page)
                                    # 5: dr-characters.txt, the DR characters' catalogue (tools/dr_catalog.py)
@@ -62,6 +62,41 @@ DR_IMPORT_VERSION = 30            # 2: <Name>-DR-camera.txt (DR's move cameras)
                                    #     a TTT1 base, with <Name>-DR-balance.txt for the DR BALANCE option; the first
                                    #     chain's files that name its records (-air.txt, -airpush.txt, -ground.txt,
                                    #     -hands.bin, -combos.bin) removed
+                                   # 31: a DR move of more than 255 frames goes on from where it is at the cut, its
+                                   #     late entries on the record that holds their frames (the second records of
+                                   #     Paul's and Devil Jin's long win poses, which a round's end does not play); in
+                                   #     a throw, from the frame where DR lets the pair go, the two bodies push each
+                                   #     other again (the PUSH fragment of <Name>-DR-tables.jst: the throw escapes and
+                                   #     the tackle's arm locks, Paul's own throws, Devil Jin's beam throw); a DR entry
+                                   #     that waits for one button let go reads that button alone (Devil Jin's held
+                                   #     charge goes off when 2 is let go, 1 held or not); a record made from DR names
+                                   #     as its end the record its end entry starts, the pose the engine blends its last
+                                   #     frames into (the punches from the mount were thrown standing up; a throw's
+                                   #     victim left lying rose towards the stance before lying down)
+                                   # 32: DR's throw cameras played as DR plays them (DRCAM 5): one track per side of
+                                   #     the line, DR's zoom, DR's shot and its weight back to the fight camera
+                                   # 33 (dev): Devil Jin's 1+2 swept by d or u held (Dv_beam_00L / R) with its beam, types 12
+                                   #     and 13 turning from the facing as DR's (they played without one)
+                                   # 33 (other line): two lines of work merged, the higher + 1: 32 was first stamped by a line
+                                   #     without 31's changes, so an install at 32 is made again with them; and a
+                                   #     waiting loop is also two base records that end on each other (Paul's DR
+                                   #     crouch dresses the crouch the engine knows: one crouch instead of two, his
+                                   #     opponent crouching plays its own animations). The released packs that
+                                   #     change: Jin's and Devil Jin's -combat.jmv and -tables.jst; Paul's
+                                   #     -combat.jmv, -tables.jst, -camera.txt and -balance.txt
+                                   # 34: two lines of work merged, the higher + 1: dev's 33 (Devil Jin's aimed beams) and the
+                                   #     other line's 31 and 33 (DR throw cameras, setup, a new DR moveset)
+                                   # 35: <Name>-DR-win-camera.txt, each win pose's own camera (DR's ceremony shot, read from
+                                   #     the ISO by tools/psp/dr_v2/win_cameras.py); the other files as 34
+                                   # 36: the win camera file's poses that take the loser with them marked (Devil Jin lifting
+                                   #     it, "DRWIN 2"); the other files as 35
+                                   # 37: a win or intro pose's sparks on a bone lit again 10 frames after each of DR's
+                                   #     (two at once, as DR shows them: Devil Jin's win pose D); <Radical>-DR-hitlayers.hfl,
+                                   #     the strong-hit effect on as many squares as DR draws it, each turned its own way
+                                   #     (Devil Jin: three); a win or intro pose's face expressions where DR's animated face
+                                   #     shows one of the costume's (dr/<key>/moveset/faces.tsv); the other files as 36
+                                   # 38: a win pose's eye moved back where the profile asks (WIN_CAMERA BACK: Win D of Paul,
+                                   #     whose opening shot was his shoulder); the other files as 37
 STAMP = 'dr-import-version.txt'
 CATALOG = 'dr-characters.txt'
 DR = Path(__file__).resolve().parents[1] / 'dr'

@@ -22,6 +22,14 @@ OUT = WORK / 'roster'
 FILES = ('T3-ui.jui', 'T3-name.4bpp', 'T3-label.txt', 'TTT1-arcade-P1.3dm', 'TTT1-arcade-P1.relocs',
          'TTT1-arcade-P1.tim', 'TTT1-combat.jmv', 'TTT1-tables.jst', 'TTT1-idle.poses',
          'TTT1-hiteffect.tim')
+def grip(entry):
+    """guests.txt's fourth column: the grip of the guest's two hands (rows 13 and 17 of its
+    model), one letter each -- F fist, O open, D follows the attacks, '-' leaves the engine's
+    own (measured on the arcade by tools/ttt1_hands.lua) -- then, when the data gives it, the
+    pose the engine asks for at rest (hand_rest: O open; without it, Jin's fist)."""
+    return entry.get('hands', '--') + entry.get('hand_rest', '')
+
+
 # Tekken 3 fighter IDs (names read in the game's character records).
 T3_IDS = dict(paul=0, law=1, lei=2, king=3, yoshimitsu=4, nina=5, hwoarang=6, xiaoyu=7, eddy=8, jin=9,
               julia=10, kuma=11, bryan=12, heihachi=13, ogre=14, mokujin=15, gunjack=16, gon=17,
@@ -89,6 +97,31 @@ def stage_natives(table):
     print(f'{len(staged)} natives on a TTT1 moveset: {", ".join(staged) or "none"}')
 
 
+def engine_text(entry):
+    """<Name>-TTT1-engine.txt, what the game reads of a guest beside its files
+    (src/tekken3_ttt1_catalog.c engine_load), from its entry of
+    tools/data/ttt1_characters.json ("_engine" there) in the words of a DR
+    character's <Radical>-DR-engine.txt (tools/dr_setup.py engine):
+    "tint RRGGBB", "force <four keys>", "hidden_boss", "fist_reach <n>",
+    "ttt_stage <n>". Empty for a guest without any: the file is written all
+    the same, and its presence tells the game the catalogue has them (a
+    catalogue before import version 34 has none: the game's built-in table)."""
+    text = []
+    if 'tint' in entry: text.append(f"tint {entry['tint']}")
+    if 'force' in entry: text.append('force ' + ' '.join(entry['force']))
+    if entry.get('hidden_boss'): text.append('hidden_boss')
+    if 'fist_reach' in entry: text.append(f"fist_reach {entry['fist_reach']}")
+    if 'ttt_stage' in entry: text.append(f"ttt_stage {entry['ttt_stage']}")
+    return ''.join(line + '\n' for line in text)
+
+
+def write_engine(folder, table, keys):
+    """<Name>-TTT1-engine.txt of each guest key, in folder."""
+    for key in keys:
+        (Path(folder) / f'{key.capitalize()}-TTT1-engine.txt').write_text(
+            engine_text(table.get(key, {})), encoding='utf-8', newline='\n')
+
+
 def main(stamp=False):
     """stamp: write the current import version (tools/ttt1_import_version.py),
     for a full import; otherwise the catalogue keeps the version it had."""
@@ -117,10 +150,11 @@ def main(stamp=False):
     def arena(k):
         owner = table[k].get('arena')
         return str(T3_IDS[owner]) if owner else '-'
-    # Fourth column: grip of the guest's two hands (rows 13 and 17 of its model), one letter
-    # each -- F fist, O open, D follows the attacks, '-' leaves the engine's own (measured
-    # on the arcade by tools/ttt1_hands.lua).
-    (OUT / 'guests.txt').write_text(''.join(f'{k} {table[k].get("moveset", "-")} {arena(k)} {table[k].get("hands", "--")}\n' for k in staged))
+    # Fourth column: the hands (grip()).
+    (OUT / 'guests.txt').write_text(''.join(f'{k} {table[k].get("moveset", "-")} {arena(k)} {grip(table[k])}\n' for k in staged))
+    # Beside each guest's files, what the game reads of it (engine_text): VS tint, Tekken Force
+    # bosses, hidden boss, fist reach, TTT stage.
+    write_engine(OUT, table, staged)
     # Devil Jin easter egg (tools/ttt1_devil_jin.py): a model and a name, read
     # when Jin is confirmed with both punches, so not a guest line; his moves
     # (tools/ttt1_devil_jin_moves.py) when built.

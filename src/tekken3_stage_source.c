@@ -50,11 +50,14 @@
 #include "memcard.h"
 #include "mod_plugins.h"
 #include "tekken3_game.h"
+#include "tekken3_context.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#define LOG_MODULE "TTT Stages"
+#include "tekken3_log.h"
 
 enum { LAST_ARCADE_ARENA = 12, GON_ARENA = 13, DR_B_ARENA = 14,
        STAGE_MODES = 0x3f };
@@ -77,7 +80,6 @@ static int decided_stage = -1, decided_arena = -1;   /* its TTT stage, its arena
 static int decided_moved;                /* Gon's or Dr. B's arena: the game loads decided_arena instead */
 static int decided_boss;                 /* Unknown's stage 14 for True Ogre as Arcade's CPU (B124) */
 static int moving;                       /* that arena written until the fight */
-static int continuing;
 static unsigned decisions;               /* tekken3_stage_decisions */
 static int row = -1, offered[SETTINGS], offered_count, shown = -1;
 
@@ -144,7 +146,7 @@ void tekken3_stage_source_menu(void) {
                 list[offered_count] = labels[i]; offered[offered_count++] = i;
             }
         if (offered_count < 2) {
-            fprintf(stderr, "TTT Stages: no STAGES row, Tekken 3's stages only\n");
+            LOG_WARNING("no STAGES row, Tekken 3's stages only");
             return;
         }
         row = tekken3_game_options_add("STAGES", list, (unsigned)offered_count, (unsigned)value,
@@ -157,7 +159,7 @@ void tekken3_stage_source_menu(void) {
     if (v >= 0 && v < offered_count && v != shown) {
         shown = v;
         if (!forced) { setting = offered[v]; save(); }
-        fprintf(stderr, "TTT Stages: STAGES set to %s\n", words[offered[v]]);
+        LOG_INFO("STAGES set to %s", words[offered[v]]);
     }
 }
 
@@ -171,10 +173,11 @@ enum { EDDY_ARENA = 10, EDDY_B = 10, EDDY_A = 13, NINA = 9, OGRE_ARENA = 6 };
 enum { TRUE_OGRE = 20, UNKNOWN_STAGE = 14 };
 
 static int pick(int count) { return (int)tekken3_moveset_draw((unsigned)count, &draw_state); }
-/* TTT's stage of an arena (TTT, RANDOM, a guest in AUTO); Unknown's is 14
- * whatever her arena; Gon's arena Eddy-A, Dr. B's Nina's (B122). */
-static int ttt_stage_of(const char *guest, int arena) {
-    if (guest && !strcmp(guest, "unknown")) return UNKNOWN_STAGE;
+/* TTT's stage of an arena (TTT, RANDOM, a guest in AUTO); a guest's own
+ * whatever its arena (its engine data: Unknown's 14); Gon's arena Eddy-A,
+ * Dr. B's Nina's (B122). */
+static int ttt_stage_of(const char *guest, int guest_stage, int arena) {
+    if (guest && guest_stage >= 0) return guest_stage;
     if (arena == GON_ARENA) return EDDY_A;
     if (arena == DR_B_ARENA) return NINA;
     return arena == EDDY_ARENA ? (pick(2) ? EDDY_A : EDDY_B) : arena;
@@ -186,31 +189,31 @@ static int arena_of_stage(int stage) {
     return stage == EDDY_A ? EDDY_ARENA : stage == UNKNOWN_STAGE ? OGRE_ARENA : stage;
 }
 /* AUTO's stage: -1 Tekken 3's. */
-static int auto_stage(const char *guest, int arena) {
-    if (guest) return ttt_stage_of(guest, arena);
+static int auto_stage(const char *guest, int guest_stage, int arena) {
+    if (guest) return ttt_stage_of(guest, guest_stage, arena);
     for (unsigned i = 0; i < sizeof native_draws / sizeof native_draws[0]; i++)
         if (native_draws[i].arena == arena) return native_draws[i].choices[pick(native_draws[i].count)];
     return -1;
 }
 
-void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int arena) {
+void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int guest_stage, int arena) {
     decisions++;
     if (!deciding_mode(mode)) { decided = -1; decided_moved = moving = 0; return; }
-    if (continuing && decided >= 0) {
-        continuing = 0; moving = decided_moved;
-        fprintf(stderr, "TTT Stages: %s Continue, the same fight on %s stage %d\n", mode_names[mode],
+    /* A Continue (tekken3_context.h): the same fight again, on its stage. */
+    if (tekken3_context()->continuing && decided >= 0) {
+        moving = decided_moved;
+        LOG_INFO("%s Continue, the same fight on %s stage %d", mode_names[mode],
                 decided == TEKKEN3_STAGE_TTT ? "TTT" : "T3",
                 decided == TEKKEN3_STAGE_TTT ? decided_stage : decided_arena);
         return;
     }
-    continuing = 0;
     /* The STAGE line of VS and Practice (src/tekken3_stage_select.c): its
      * stage, on the arena it has the game load. */
     int chosen_source, chosen_stage, chosen_arena;
     if (tekken3_stage_select_choice(mode, &chosen_source, &chosen_stage, &chosen_arena)) {
         decided = chosen_source; decided_stage = chosen_stage; decided_arena = chosen_arena;
         decided_moved = moving = decided_boss = 0;
-        fprintf(stderr, "TTT Stages: %s fight, the STAGE line's %s stage %d in arena %d\n", mode_names[mode],
+        LOG_INFO("%s fight, the STAGE line's %s stage %d in arena %d", mode_names[mode],
                 decided == TEKKEN3_STAGE_TTT ? "TTT" : "T3", decided == TEKKEN3_STAGE_TTT ? decided_stage : decided_arena,
                 decided_arena);
         return;
@@ -223,14 +226,14 @@ void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, i
     int ogre[2], boss = 0;
     for (int p = 0; p < 2; p++) {
         ogre[p] = psx_mod_read_half(TEKKEN3_FIGHTER_IDS + 2 * p) == TRUE_OGRE;
-        boss |= mode == TEKKEN3_MODE_ARCADE && ogre[p] && !psx_mod_read_half(TEKKEN3_HUMAN + 2 * p);
+        boss |= mode == TEKKEN3_MODE_ARCADE && ogre[p] && tekken3_side((unsigned)p) == TEKKEN3_SIDE_CPU;
     }
     int true_ogre = ogre[0] || ogre[1];
     if (arena >= 0 && arena <= DR_B_ARENA)
         stage = boss ? (s == SET_TTT || (s == SET_RANDOM && pick(2)) ? UNKNOWN_STAGE : -1)
-              : s == SET_TTT ? ttt_stage_of(guest, arena)
-              : s == SET_RANDOM ? (pick(2) ? ttt_stage_of(guest, arena) : -1)
-              : s == SET_AUTO ? auto_stage(guest, arena) : -1;
+              : s == SET_TTT ? ttt_stage_of(guest, guest_stage, arena)
+              : s == SET_RANDOM ? (pick(2) ? ttt_stage_of(guest, guest_stage, arena) : -1)
+              : s == SET_AUTO ? auto_stage(guest, guest_stage, arena) : -1;
     decided = stage >= 0 ? TEKKEN3_STAGE_TTT : TEKKEN3_STAGE_T3;
     /* Gon's or Dr. B's arena given a TTT stage: the game loads its arena. */
     decided_moved = moving = stage >= 0 && arena > LAST_ARCADE_ARENA;
@@ -238,7 +241,7 @@ void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, i
     decided_boss = boss && stage >= 0;
     char moved[32] = "";
     if (decided_moved) snprintf(moved, sizeof moved, ", loads arena %d", decided_arena);
-    fprintf(stderr, "TTT Stages: %s fight in arena %d, P%d's %s%s decides%s%s, STAGES %s -> %s stage %d\n",
+    LOG_INFO("%s fight in arena %d, P%d's %s%s decides%s%s, STAGES %s -> %s stage %d",
             mode_names[mode], arena, player + 1, guest ? "guest " : player < 0 ? "-" : "native",
             guest ? guest : "", boss ? " (True Ogre, Arcade's CPU)" : true_ogre ? " (True Ogre fights: at night)" : "", moved, words[s], stage >= 0 ? "TTT" : "T3",
             stage >= 0 ? stage : arena);
@@ -249,10 +252,6 @@ void tekken3_stage_source_tick(void) {
     if (!psx_mod_game_started()) return;
     unsigned screen = tekken3_screen();
     if (screen == TEKKEN3_SCREEN_OPTIONS) tekken3_stage_source_menu();
-    /* A Continue: in the fight, a human side handed to the CPU. Any
-     * screen but the fight, the loading screen, the
-     * selector (9) or screen 1 ends the match. */
-    static uint16_t was_human[2];
     if (screen == TEKKEN3_SCREEN_MENU) { decided = -1; moving = 0; }
     /* Gon's or Dr. B's arena given a TTT stage: the arena of that stage,
      * every VBlank until the fight (as the STAGE line, F18). */
@@ -264,15 +263,6 @@ void tekken3_stage_source_tick(void) {
     /* The demo's decision ends with its fight: the Embu (state 6) that may
      * follow is mode 6 too, in Hwoarang's arena, and keeps the game's stage. */
     if (tekken3_mode() == TEKKEN3_MODE_DEMO && screen != TEKKEN3_SCREEN_FIGHT && screen != TEKKEN3_SCREEN_LOADING && screen != 1) decided = -1;
-    if (screen != TEKKEN3_SCREEN_FIGHT && screen != TEKKEN3_SCREEN_LOADING && screen != TEKKEN3_SCREEN_SELECTOR && screen != 1) {
-        continuing = 0; was_human[0] = was_human[1] = 0;
-    }
-    if (screen == TEKKEN3_SCREEN_FIGHT)
-        for (unsigned p = 0; p < 2; p++) {
-            uint16_t human = psx_mod_read_half(TEKKEN3_HUMAN + p * 2);
-            if (was_human[p] && !human) continuing = 1;
-            was_human[p] = human;
-        }
 }
 
 /* The game's own stage: nothing decided, another mode, another arena than

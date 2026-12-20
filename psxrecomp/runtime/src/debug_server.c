@@ -5821,6 +5821,7 @@ static void handle_timers_state(int id, const char *json)
     uint32_t mode[3], frac[3];
     int32_t irq_line[3];
     timers_get_snapshot(counter, mode, target, irq_line, frac);
+    for (int t = 0; t < 3; ++t) mode[t] &= 0x1FFFu;
     send_fmt("{\"id\":%d,\"ok\":true,\"timers\":["
              "{\"ch\":0,\"counter\":%u,\"mode\":\"0x%04X\",\"target\":%u,"
              "\"irq_line\":%d,\"frac\":%u},"
@@ -6831,12 +6832,14 @@ static void handle_spu_voices(int id, const char *json)
         "\"ctrl\":\"0x%04X\",\"main_l\":\"0x%04X\",\"main_r\":\"0x%04X\","
         "\"kon\":\"0x%06X\",\"koff\":\"0x%06X\","
         "\"pmon\":\"0x%06X\",\"non\":\"0x%06X\",\"eon\":\"0x%06X\","
+        "\"noise_lfsr\":\"0x%04X\","
         "\"endx\":\"0x%06X\",\"active_mask\":\"0x%06X\","
         "\"voices\":[",
         id,
         g.ctrl, g.main_vol_l, g.main_vol_r,
         g.kon_latch, g.koff_latch,
         g.pmon, g.non, g.eon,
+        g.noise_lfsr,
         g.endx, g.active_mask);
     if (n > 0) off += (size_t)n;
 
@@ -7416,6 +7419,7 @@ static const char *txn_end_reason_str(int reason) {
     case SIO_TXN_END_ABORT_SLOT:     return "abort_slot";
     case SIO_TXN_END_ABORT_BAD_CMD:  return "abort_bad_cmd";
     case SIO_TXN_END_ABORT_OTHER:    return "abort_other";
+    case SIO_TXN_END_CARD_REJECTED:  return "card_rejected";
     default:                         return "unknown";
     }
 }

@@ -1538,13 +1538,17 @@ static void pad_process_byte(uint8_t tx_byte) {
             sio_rx_data = pad_response[0];
             sio_stat |= SIO_STAT_ACK;
         } else {
-            /* Unknown command, or a config command issued OUTSIDE config mode:
-             * a real pad does not respond — return hi-z and end the transaction. */
+            /* Unsupported command, or a config command issued OUTSIDE config
+             * mode: end the transaction without ACK. A plain digital pad has
+             * already shifted its ID while receiving the command and cannot
+             * replace that byte with hi-z; config-capable devices and multitap
+             * transactions keep returning hi-z (upstream PR #679). */
             pad_state = PAD_IDLE;
             pad_response_len = 0;
             pad_response_idx = 0;
             pad_current_cmd = 0;
-            sio_rx_data = 0xFF;
+            sio_rx_data = (!ds && !pad_analog[lp] && !selected_is_mtap_port())
+                          ? cur_id : 0xFF;
         }
         }
         break;
@@ -2014,6 +2018,8 @@ static void sio_process_byte(uint8_t tx_byte) {
             switch (txn_pre_state) {
             case MC_READ_END:
             case MC_WRITE_END:
+                reason = sio_rx_data == 0x47 ? SIO_TXN_END_SUCCESS : SIO_TXN_END_CARD_REJECTED;
+                break;
             case MC_GETID_4:
                 reason = SIO_TXN_END_SUCCESS;
                 break;

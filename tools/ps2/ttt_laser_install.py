@@ -197,12 +197,18 @@ def install(disc: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
     import ttt_hitspark_ps2
     import ttt_weapons
     import ttt_bouquet
+    import ttt_props
     start = time.time()
     entry, run = laser_set(disc)
     pack, angel = build(run), build(run, gold)
     hitsparks = ttt_hitspark_ps2.files(disc)
     weapons = ttt_weapons.build(disc)
-    props, _ = ttt_bouquet.build(disc)
+    try:
+        props, _ = ttt_bouquet.build(disc)
+    except ttt_props.PropError as error:
+        # Only Ganryu's ending loses its bouquet (the game reads the rest without it).
+        props = None
+        say(f"Ganryu's bouquet not read on this disc ({error}): the other PS2 effects are made without it")
     temp = out.with_name(out.name + '.new')
     remove_tree(temp)
     temp.mkdir(parents=True)
@@ -210,13 +216,15 @@ def install(disc: Path, out: Path = DEFAULT_OUT, say=print) -> Path:
     (temp / version.ANGEL_FILE).write_bytes(angel)
     for name in version.HITSPARK_FILES: (temp / name).write_bytes(hitsparks[name])
     (temp / version.WEAPONS_FILE).write_bytes(weapons)
-    (temp / version.PROPS_FILE).write_bytes(props)
+    if props is not None:
+        (temp / version.PROPS_FILE).write_bytes(props)
     (temp / version.STAMP).write_text(f'{version.LASER_VERSION}\n', encoding='utf-8')
     remove_tree(out)
     temp.replace(out)
     say(f"Devil's and Angel's PS2 laser version {version.LASER_VERSION}: {len(run)} images from TEKKEN.BIN file "
         f'{entry}, Devil {len(pack)} and Angel {len(angel)} bytes, and the strong-hit effects of '
-        f'{", ".join(n.split("-")[0] for n in version.HITSPARK_FILES)}, Unknown\'s weapons ({len(weapons)} bytes) and Ganryu\'s bouquet ({len(props)} bytes) '
+        f'{len(version.HITSPARK_FIGHTERS)} fighters ({len(version.COMPOSED)} of several layers), Unknown\'s weapons ({len(weapons)} bytes)'
+        f'{f" and Ganryu bouquet ({len(props)} bytes)" if props is not None else ""} '
         f'in {out} ({time.time() - start:.1f} s)')
     return out
 

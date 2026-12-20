@@ -33,6 +33,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Jin Omen"
+#include "tekken3_log.h"
 
 enum { DEVIL_EXPRESSION = 5, MARK_W = 32, MARK_H = 64, WORDS = MARK_W / 2 };
 enum { FACE_TABLE = 0x800959cc, FACE_POSITIONS = 0x8009579c, FACE_SIZES = 0x8009586c };
@@ -68,7 +70,7 @@ static void read_mark(void) {
         fread(b, 1, sizeof b, f) == sizeof b) {
         for (unsigned i = 0; i < MARK_W * MARK_H; i++) mark[i] = (uint16_t)(b[2 * i] | b[2 * i + 1] << 8);
         mark_state = 1;
-        fprintf(stderr, "Jin Omen: mark read (%s)\n", path);
+        LOG_INFO("mark read (%s)", path);
     }
     fclose(f);
 }
@@ -114,7 +116,7 @@ static void restore(unsigned player, Face *f, int log) {
     gr_vram_transfer_out(0, f->clut_y, 256, 1, palette);
     if (!memcmp(palette, f->shown_palette, sizeof palette)) gr_vram_transfer_in(0, f->clut_y, 256, 1, f->palette);
     f->painted = 0;
-    if (log) fprintf(stderr, "Jin Omen: P%u Devil mark off\n", player + 1);
+    if (log) LOG_INFO("P%u Devil mark off", player + 1);
 }
 
 static void paint(unsigned player, Face *f) {
@@ -164,7 +166,7 @@ static void paint(unsigned player, Face *f) {
     gr_vram_transfer_in(EAR_X, f->ear_y, EAR_W, EAR_H, f->shown_ear);
     gr_vram_transfer_in(0, f->clut_y, 256, 1, f->shown_palette);
     gr_vram_transfer_in(f->x, f->y, WORDS, MARK_H, f->shown);
-    if (first) fprintf(stderr, "Jin Omen: P%u Devil mark on (VRAM %d,%d, %d red entries)\n", player + 1, f->x, f->y, reds);
+    if (first) LOG_INFO("P%u Devil mark on (VRAM %d,%d, %d red entries)", player + 1, f->x, f->y, reds);
     f->painted = 1;
 }
 

@@ -9,7 +9,7 @@ Dr. B (archives 3 + 4, tools/ttt1/rom_ram.py, without MAME). For each native:
 T3 plays for it (header 0x80027950: 22 for Jin's and Heihachi's lightning, 30
 otherwise), in workspace/ttt1-import/hitspark (ignored by git);
 tools/ttt1_stage_roster.py puts them in the catalogue (mods/ttt1). The runtime
-draws them in place of the native's 32 x 32 effect (src/tekken3_ttt1_combat.c).
+draws them in place of the native's 32 x 32 effect (src/tekken3_hit_effects.c).
 Also Jin-TTT1-hiteffect.tim, Jin's red lightning as a 32 x 32 T3 pack, which
 the TTT cinematics take along (tools/ttt_cinematics.py). Replaces the former
 mod for Jin's red lightning (tools/ttt1_jin_hit_effect.py).

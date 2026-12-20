@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "TTT1 motion"
+#include "tekken3_log.h"
 
 extern void __real_func_8003AD10(CPUState *cpu);
 static uint16_t idle[100][57];
@@ -77,7 +79,7 @@ static int load_motion(void) {
         ok=!tekken3_guest_digests_frozen() ||
            !strcmp(actual,"02a32dc9b370ed52e9aee028063ca918ff96bedfdf4afaf655368aacf56e0cd2");
     }
-    if(ok) { loaded=1; fprintf(stderr,"%s motion: loaded original 100-frame arcade stance\n",tekken3_guest_name_for(0)); }
+    if(ok) { loaded=1; LOG_INFO("%s, loaded original 100-frame arcade stance",tekken3_guest_name_for(0)); }
     return ok;
 }
 static int32_t mul12(int32_t a,int32_t b) { return (a*b)>>12; }
@@ -105,11 +107,11 @@ void __wrap_func_8003AD10(CPUState *cpu) {
         const uint16_t *p=tekken3_ttt1_decoded_pose(cpu->gpr[4]);
         if(p) {
             static int reported;
-            if(!reported){reported=1;fprintf(stderr,"TTT1 characters: donor pose reached native skeleton bridge\n");}
+            if(!reported){reported=1;LOG_INFO("donor pose reached native skeleton bridge");}
             static uint32_t unknown_caller;
             if(!actor && unknown_caller!=cpu->gpr[31]) {
                 unknown_caller=cpu->gpr[31];
-                fprintf(stderr,"TTT1 characters: TTT1 pose decoded for no fighter (return %08X)\n",unknown_caller);
+                LOG_WARNING("TTT1 pose decoded for no fighter (return %08X)",unknown_caller);
             }
             for(unsigned bone=0;bone<18;bone++) {
                 int32_t m[9];rotation(p+3+bone*3,m);

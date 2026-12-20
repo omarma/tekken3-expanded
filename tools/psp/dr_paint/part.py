@@ -542,7 +542,7 @@ class Painter:
         # where the fighter's beam leaves its head (recipe key beam: the name of a ring, the middle of whose vertices
         # it is): <model>.beam, 'BEM1' and the point in the frame of the head's row, as a vertex of the head is
         # stored. The game starts the beam there, carried by the head's bone, instead of at the arcade's fixed offset
-        # from the joint (src/tekken3_ttt1_mod.c read_beam)
+        # from the joint (src/tekken3_ttt1_model_files.c read_beam)
         (out / f'{name}.beam').unlink(missing_ok=True); s.beam = None
         if s.recipe.get('beam'):
             ids = B.rings[s.recipe['beam']]['v']; hp = pieces['head']

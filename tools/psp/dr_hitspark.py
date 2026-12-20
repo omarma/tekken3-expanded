@@ -26,7 +26,7 @@ Tekken 3 packs (tools/ttt1/hit_effect.py):
   strokes), one shared palette of 16 colours (Tekken 3 loads only one, the first image's, the only one
   with the semi-transparency bit).
 
-The Mishimas play 22 frames (the length comes from the pack, src/tekken3_ttt1_roster.c, effect_header):
+The Mishimas play 22 frames (the length comes from the pack, src/tekken3_ttt1_fight_setup.c, effect_header):
 DR's 18 are stretched to 22, four frames doubled, spread (design choice, 2026-10-30). Colours 8 -> 5 bits
 with the STP bit (the PS1's additive mode blends only the texels that have it), black transparent.
 

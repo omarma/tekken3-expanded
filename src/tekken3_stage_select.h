@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-/* From 0x8004F3B0, which picks the fight's arena (src/tekken3_ttt1_roster.c),
+/* From 0x8004F3B0, which picks the fight's arena (src/tekken3_ttt1_fight_setup.c),
  * before the stage source decides: the stage of the fight that loads, for
  * `mode` (0x800AFA88). */
 void tekken3_stage_select_fight(unsigned mode);

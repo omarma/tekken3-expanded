@@ -1,0 +1,13 @@
+command	dr_move	field	dr	retained	reference	rule	note	validated
+b+1	Kg_lp00B	damage	13	10	6	R144	same role as TTT1 b+1	2026-12-17
+b+1	Kg_lp00B	free	37	35	1	R144	same role as TTT1 b+1; guard advantage -6 -> -4 (reference +1)	2026-12-17
+f+3	Kg_lk00F	free	39	42	-14	R144	same role as TTT1 f+3; guard advantage -6 -> -9 (reference -14)	2026-12-17
+d/b+3	Kg_gyakuAri	damage	17	16	12	R144	same role as TTT1 d/b+3	2026-12-17
+u/b+4	Co_jprk00B	free	53	46	-12	R144	same move as TTT1 u/b+4; guard advantage -19 -> -12 (reference -12)	2026-12-17
+f+1+4	Kg_near_kata00	free	45	54	-11	R144	same role as TTT1 f+4; guard advantage +3 -> -6 (reference -11)	2026-12-17
+d/f+2+3	coco_n	damage	40	30	30	R146	same throw as TTT1 d/f+2+3 (Knee Bash), on its record: the attempt's line would scale the side and back throws it shares with every other throw	2026-12-17
+d+3+4, 2, -	Kg_AriPunch	air card	-100/aDw_c_y00	0/aDw_c_y00	no lift	R163	a lift in the air taken away: speed 0, its DR reaction kept	2026-12-17
+3+4, 4	Kg_fs_hikick	damage	35	28	28	R144	no TTT1 move as fast is as safe and as strong (+8 on guard): the 90th percentile of the TTT1 moves of its speed and level; its guard advantage kept	2026-12-17
+N,d,d/f,f+1	tiger_n	damage	30	25	25	R146	same throw as TTT1 N,d,d/f,f+1 (Pile Driver, 213 frames): the damage of TTT1	2026-12-17
+N,d,d/f,f+1, 1+2, 1+2	tiger2_n	damage	35	30	30	R146	Double Arm Face Buster, as TTT1's chain end measured in the game (30); tigerEX_n's own damage is never dealt (a 10-frame record), tiger2_n, where it ends, deals it	2026-12-17
+f,f, 2, 1	Kg_fallerurari	damage	25	20	TTT1 f,f, 2, 1: 20	R165	the crumple string at 51 in the game against 20 for TTT1's f,f, 2, 1 (another move): lowered by 5	2026-12-17

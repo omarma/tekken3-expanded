@@ -38,6 +38,14 @@ HDR = 24 + NROWS * 56
 
 HOSTROW = {}        # baked PS1 row -> TTT1 row of the host sibling accessory (absent otherwise)
 KEEP = frozenset()  # TTT1 rows kept on their own accessory part (convert(keep=...))
+# B199: TTT1 rows the arcade swings (convert(swing=...)). One of them placed on row 25 / 26 (a second
+# mesh, drawn with its host part) keeps its own bone, PS1 22 / 23, instead of being baked into the
+# host's: OWN. The runtime solves that bone with the arcade's spring and loads it before the mesh is
+# drawn (tekken3_ttt1_own_bone_mesh). Baked, it turned with its host, around the host's joint
+# (Heihachi's left back coat panel with his right one, into his thigh). OWN_PARENT: PS1 bone its bone
+# hangs from (the .acc carries it to the runtime).
+SWING = frozenset()
+OWN, OWN_PARENT = [], {}
 
 def set_layout(s2t, second, hosts=None):
     global S2T, SECOND, DRAW, TORDER, BAKED, HOSTROW
@@ -45,6 +53,9 @@ def set_layout(s2t, second, hosts=None):
     DRAW = [r for p_ in range(1, 22) for r in ([P2R[p_]] + ([SECOND[p_]] if p_ in SECOND else []))]
     TORDER = [S2T[r] for r in DRAW]                     # draw order, in TTT1 rows
     BAKED = [r for r in SECOND.values() if r in BAKE_ROWS]   # PS1 rows with a baked bone
+    OWN[:] = [r for r in BAKED if S2T[r] in SWING]      # B199: on their own bone 22 / 23 instead
+    BAKED = [r for r in BAKED if r not in OWN]
+    OWN_PARENT.clear()
 
 def ttt1_part_row(p):
     """TTT1 part -> TTT1 row: 1 chest, 2 pelvis, 3..17 -> row p + 4, then the
@@ -70,6 +81,8 @@ def limb_map(T):
     for b in range(18, nrows(T) - 6):
         try: out[b] = PART_BONE[ps1_part(T, b, S2T, SECOND)]
         except (ValueError, StopIteration): pass
+        own = [s for s in OWN if S2T[s] == ttt1_part_row(b)]
+        if own: out[b] = own[0] - 3                      # row 25 / 26: bone 22 / 23 (B199)
     return out
 
 PART_OF_ROW = {r: r - 6 for r in range(24, 30)}   # accessory rows -> TTT1 parts 18..
@@ -1705,7 +1718,7 @@ def merge_extra_meshes(T):
         else: print(f'row {lost} without a slot: ' + '; '.join(why))
     return T
 
-def convert(src, keep=(), double_sided=True):
+def convert(src, keep=(), double_sided=True, swing=()):
     """Tries the candidate placements in order; the first that converts wins. keep: TTT1
     accessory rows that the arcade swings with a bound (mode 1 of its solver,
     tools/ttt1/accessories.py keep_rows); when a piece must be baked (more pieces than parts
@@ -1717,10 +1730,12 @@ def convert(src, keep=(), double_sided=True):
     if the second fails. More pieces than PS1 slots: some are folded first (fold_accessories).
     double_sided=False: no double-sided face (double_sided); Unknown's wolf, whose rows 3..10 are
     the pelvis and the thighs of a torso the engine draws in the order of its lists: its back
-    faces showed in front of the belly (B157)."""
-    global KEEP, DOUBLE_ROWS
+    faces showed in front of the belly (B157). swing: TTT1 accessory rows the arcade swings
+    (tools/ttt1/accessories.py swing_rows); one that must go to row 25 / 26 keeps its own bone
+    there (OWN, B199) instead of being baked into its host's."""
+    global KEEP, DOUBLE_ROWS, SWING
     DOUBLE_ROWS = LEG_ROWS if double_sided else ()
-    errors = []; HALF_DONE.clear(); HALF_SKIPPED.clear(); KEEP = frozenset(keep)
+    errors = []; HALF_DONE.clear(); HALF_SKIPPED.clear(); KEEP = frozenset(keep); SWING = frozenset(swing)
     src = fold_accessories(merge_extra_meshes(src))
     # Stale buffer reads (stale_buffer_reads, B153). Three passes, each only if the previous ones
     # give nothing: 'clean', the placements without any (the pre-B153 choice when there was one:
@@ -1843,6 +1858,9 @@ def convert_layout(src):
         if s in BAKED:
             new[3:6] = [0, 0, 0]; new[7:10] = [0, 0, 0]   # bone baked into the vertices
             new[6] = next(q for q, r in SECOND.items() if r == s)   # host part (word 6, read by the runtime)
+        if s in OWN:                                       # B199: its own offset, rest and bone 22 / 23
+            OWN_PARENT[s - 3] = PART_BONE[ps1_part(T, w[6], S2T, SECOND)]
+            new[6] = next(q for q, r in SECOND.items() if r == s)   # host part: drawn right after it
         if w[0] > 2: new[0] = put(block(T, w[0]))          # normals: copied
         prims = double_sided(block(T, w[1]), leg_welds(T, t, s, WELDS.get(t, set()), partners, t2s)) \
             if s in DOUBLE_ROWS and w[1] > 2 else block(T, w[1]) if w[1] > 2 else b''

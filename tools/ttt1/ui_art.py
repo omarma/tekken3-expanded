@@ -169,7 +169,7 @@ def tile_maker(portrait, thumb=None, box=None):
     return (lambda w, h: head_crop(portrait, w, h)), 'head cropped from the portrait', True
 
 
-HD_TILE = (64, 116)   # texels of the HD tile (src/tekken3_ttt1_roster.c, hd_file_load)
+HD_TILE = (64, 116)   # texels of the HD tile (src/tekken3_ttt1_catalog.c, hd_file_load)
 
 
 def hd_tile(portrait, thumb=None, box=None):

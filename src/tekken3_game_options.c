@@ -27,10 +27,12 @@
 #include "tekken3_game.h"
 #include <stdio.h>
 #include <string.h>
+#define LOG_MODULE "Game options"
+#include "tekken3_log.h"
 
 enum { LEVEL = 0x800ec020u, ENTRY = 0x800ead58u,
-       DESCRIPTOR = ENTRY + 0x20, ROWS = 0x800b908cu,
-       MOVED = 0x800dc890u, PAD = 0x800adf00u };
+       DESCRIPTOR = ENTRY + 0x20,
+       MOVED = 0x800dc890u };
 enum { GAME_ROWS = 9, ROW_SIZE = 20,
        GAME_ITEMS = GAME_ROWS + 1, VISIBLE = 11, MAX_ROWS = 8, MAX_LABELS = 16,
        MOVE_SOUND = 0x546c };
@@ -69,7 +71,7 @@ int tekken3_game_options_add(const char *name, const char *const *labels, unsign
     psx_mod_write_word(row + 12, 1u | count << 8 | (default_value < count ? default_value : 0) << 24);
     psx_mod_write_word(row + 16, (modes & 0xffffu) << 16 | 2u);
     extra[extras] = row; value_byte[extras] = byte;
-    fprintf(stderr, "Game options: %s row added to GAME OPTION (%u values)\n", name, count);
+    LOG_INFO("%s row added to GAME OPTION (%u values)", name, count);
     return (int)extras++;
 }
 
@@ -95,10 +97,10 @@ static void fill_window(void) {
  * the speaker), or our window over it. */
 static int page_ours(void) {
     uint32_t rows = psx_mod_read_word(DESCRIPTOR);
-    if (rows != ROWS && rows != window) return 0;
-    if (rows == ROWS && psx_mod_read_word(DESCRIPTOR + 8) != GAME_ITEMS) return 0;
-    return psx_mod_read_word(ROWS) == 0x80097f06 &&
-           psx_mod_read_word(ROWS + (GAME_ROWS - 1) * ROW_SIZE) == 0x80097f04;
+    if (rows != TEKKEN3_OPTIONS_ROWS && rows != window) return 0;
+    if (rows == TEKKEN3_OPTIONS_ROWS && psx_mod_read_word(DESCRIPTOR + 8) != GAME_ITEMS) return 0;
+    return psx_mod_read_word(TEKKEN3_OPTIONS_ROWS) == TEKKEN3_OPTION_DIFFICULTY &&
+           psx_mod_read_word(TEKKEN3_OPTIONS_ROWS + (GAME_ROWS - 1) * ROW_SIZE) == TEKKEN3_OPTION_SPEAKER;
 }
 
 void tekken3_game_options_tick(void) {
@@ -107,10 +109,10 @@ void tekken3_game_options_tick(void) {
     if (!page_ours()) return;
     /* The game's nine rows every frame (the difficulty mod edits its own
      * in the game's table), the mods' rows, EXIT last. */
-    for (unsigned i = 0; i < GAME_ROWS; i++) copy_row(all + i * ROW_SIZE, ROWS + i * ROW_SIZE);
+    for (unsigned i = 0; i < GAME_ROWS; i++) copy_row(all + i * ROW_SIZE, TEKKEN3_OPTIONS_ROWS + i * ROW_SIZE);
     for (unsigned i = 0; i < extras; i++) copy_row(all + (GAME_ROWS + i) * ROW_SIZE, extra[i]);
-    copy_row(all + (items() - 1) * ROW_SIZE, ROWS + GAME_ROWS * ROW_SIZE);
-    if (psx_mod_read_word(DESCRIPTOR) == ROWS) top = 0;          /* the game set the page up again */
+    copy_row(all + (items() - 1) * ROW_SIZE, TEKKEN3_OPTIONS_ROWS + GAME_ROWS * ROW_SIZE);
+    if (psx_mod_read_word(DESCRIPTOR) == TEKKEN3_OPTIONS_ROWS) top = 0;          /* the game set the page up again */
     if (top + shown() > items()) top = items() - shown();
     fill_window();
     if (psx_mod_read_word(DESCRIPTOR) != window) {
@@ -134,7 +136,7 @@ void tekken3_game_options_cursor(CPUState *cpu) {
         cpu->gpr[19] != ENTRY || tekken3_screen() != TEKKEN3_SCREEN_OPTIONS ||
         psx_mod_read_word(DESCRIPTOR) != window)
         return;
-    unsigned pad = psx_mod_read_half(PAD) | psx_mod_read_half(PAD + 2);
+    unsigned pad = psx_mod_read_half(TEKKEN3_PAD_REPEAT) | psx_mod_read_half(TEKKEN3_PAD_REPEAT + 2);
     int step = (int)(pad >> 14 & 1) - (int)(pad >> 12 & 1);
     if (!step) return;
     unsigned n = items(), from = top + psx_mod_read_word(ENTRY);

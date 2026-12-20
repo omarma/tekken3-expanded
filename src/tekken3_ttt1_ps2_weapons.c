@@ -8,14 +8,15 @@
  * T3 bone, u16 points, u16 polygons; the points (s16 x, y, z of the bone's
  * frame); the polygons, 16 bytes: u8 corners (3 or 4), u8 image, u8 flags
  * (1 additive), u8 0, 4 x u8 point, 4 x (u8 u, v), in the GPU's corner order.
- * Read at activation, only when the pack's version.txt is the one this build
- * reads (TEKKEN3_PS2_EFFECTS_PACK_VERSION), as the lasers: an older pack kept
- * by an update without the PS2 disc is refused (B205). PS2 EFFECTS does not
- * show such a pack anyway, and the setup says Unknown keeps her energy blade.
+ * Read at activation, only when the pack's version.txt is one this build
+ * reads (tekken3_ps2_effects_pack_readable), as the lasers: 1.5.x's pack (5),
+ * kept by an update without the PS2 disc, holds the same weapons (B208); an
+ * older one is refused (B205). PS2 EFFECTS does not show such a pack anyway,
+ * and the setup says Unknown keeps her energy blade.
  *
  * The images of both costumes and their palettes are placed together in the
  * upper half, each inside one texture page, outside the loaded stage, TTT
- * Hitspark's cells, the wolf's pages (Unknown is the one fighting), the
+ * Hitspark's cells, what the wolf reads (Unknown is the one fighting), the
  * PS2 lasers' cells, the arcade HUD's art and a cinematic's props; chosen
  * again with each stage pack and when the wolf comes or goes, and uploaded
  * whenever Unknown fights and the half does not hold them. Not enough room: the arcade's blade, said in the log. */
@@ -23,11 +24,21 @@
 #include "tekken3_ttt1_ps2_laser.h"
 #include "gpu.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
+#include "tekken3_arcade_stages.h"
+#include "tekken3_arcade_hud.h"
+#include "tekken3_cine_props.h"
+#include "tekken3_ttt1_combat.h"
+#include "tekken3_ttt1_mod.h"
+#include "tekken3_ttt1_wolf.h"
+#include "tekken3_bytes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "PS2 weapons"
+#include "tekken3_log.h"
 
-enum { PACK_FORMAT = 2, COSTUMES = 2, STYLES = 2, IMAGES = 4, FIGHT = 8, SCREEN = 0x800ae204 };
+enum { PACK_FORMAT = 2, COSTUMES = 2, STYLES = 2, IMAGES = 4 };
 
 typedef struct {
     unsigned w, h;                      /* halfwords, rows */
@@ -53,39 +64,27 @@ static struct {
     unsigned generation; int wolf;
 } place_state;
 
-extern int tekken3_stage_high_vram_used(int x, int y, int w, int h);
-extern unsigned tekken3_stage_high_vram_generation(void);
-extern int tekken3_hit_effect_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_ttt1_wolf_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_arcade_hud_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_cine_props_high_vram_used(int x, int y, int w, int h);
-extern unsigned tekken3_ttt1_hilt_costume(unsigned player);
-
-static unsigned u16(const unsigned char *p) { return p[0] | p[1] << 8; }
-static uint32_t u32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-
 /* --- The pack ------------------------------------------------------------ */
 
 static int parse(const unsigned char *b, long size) {
-    if (size < 8 || memcmp(b, "UPW1", 4) || u16(b + 4) != PACK_FORMAT || u16(b + 6) != COSTUMES) return 0;
+    if (size < 8 || memcmp(b, "UPW1", 4) || tekken3_rd16(b + 4) != PACK_FORMAT || tekken3_rd16(b + 6) != COSTUMES) return 0;
     long at = 8;
     for (unsigned c = 0; c < COSTUMES; c++) {
         if (at + 4 > size) return 0;
-        unsigned styles = u16(b + at), images = u16(b + at + 2);
+        unsigned styles = tekken3_rd16(b + at), images = tekken3_rd16(b + at + 2);
         if (styles != STYLES || !images || images > IMAGES) return 0;
         at += 4;
         pack.costume[c].styles = styles; pack.costume[c].images = images;
         for (unsigned i = 0; i < images; i++) {
             if (at + 4 + 64 > size) return 0;
-            uint32_t n = u32(b + at);
+            uint32_t n = tekken3_rd32(b + at);
             const unsigned char *t = b + at + 4, *clut = t + 8, *img = clut + 44;
-            if (at + 4 + (long)n > size || u32(t) != 0x10 || u32(t + 4) != 8 || u32(clut) != 44 ||
-                u16(clut + 8) != 16 || u16(clut + 10) != 1) return 0;
+            if (at + 4 + (long)n > size || tekken3_rd32(t) != 0x10 || tekken3_rd32(t + 4) != 8 || tekken3_rd32(clut) != 44 ||
+                tekken3_rd16(clut + 8) != 16 || tekken3_rd16(clut + 10) != 1) return 0;
             Image *m = &pack.costume[c].image[i];
-            m->w = u16(img + 8); m->h = u16(img + 10);
-            if (!m->w || m->w > 64 || !m->h || m->h > 256 || u32(img) != 12 + 2 * m->w * m->h ||
-                img + u32(img) > t + n) return 0;
+            m->w = tekken3_rd16(img + 8); m->h = tekken3_rd16(img + 10);
+            if (!m->w || m->w > 64 || !m->h || m->h > 256 || tekken3_rd32(img) != 12 + 2 * m->w * m->h ||
+                img + tekken3_rd32(img) > t + n) return 0;
             m->clut = (const uint16_t *)(clut + 12);
             m->pixels = (const uint16_t *)(img + 12);
             at += 4 + n;
@@ -93,13 +92,13 @@ static int parse(const unsigned char *b, long size) {
         for (unsigned s = 0; s < styles; s++) {
             if (at + 8 > size) return 0;
             Style *st = &pack.costume[c].style[s];
-            st->moveset = u16(b + at); st->bone = u16(b + at + 2);
-            st->points = u16(b + at + 4); st->polygons = u16(b + at + 6);
+            st->moveset = tekken3_rd16(b + at); st->bone = tekken3_rd16(b + at + 2);
+            st->points = tekken3_rd16(b + at + 4); st->polygons = tekken3_rd16(b + at + 6);
             at += 8;
             if (st->bone > 20 || !st->points || st->points > TEKKEN3_PS2_WEAPON_POINTS ||
                 !st->polygons || st->polygons > TEKKEN3_PS2_WEAPON_POLYGONS ||
                 at + 6 * (long)st->points + 16 * (long)st->polygons > size) return 0;
-            for (unsigned i = 0; i < st->points * 3; i++) st->point[i / 3][i % 3] = (int16_t)u16(b + at + 2 * i);
+            for (unsigned i = 0; i < st->points * 3; i++) st->point[i / 3][i % 3] = (int16_t)tekken3_rd16(b + at + 2 * i);
             at += 6 * st->points;
             for (unsigned i = 0; i < st->polygons; i++, at += 16) {
                 const unsigned char *f = b + at;
@@ -121,17 +120,17 @@ static void ps2_weapons_activate(void) {
     const char *dir = tekken3_ps2_effects_dir();
     if (snprintf(path, sizeof path, "%s/unknown-weapons.bin", dir) >= (int)sizeof path) return;
     int v = tekken3_ps2_effects_pack_version();
-    if (v != TEKKEN3_PS2_EFFECTS_PACK_VERSION) {
+    if (!tekken3_ps2_effects_pack_readable(v)) {
         if (!v)
-            fprintf(stderr, "PS2 weapons: no pack in %s (the setup makes it from the TTT PS2 disc), Unknown's energy blade\n", dir);
+            LOG_WARNING("no pack in %s (the setup makes it from the TTT PS2 disc), Unknown's energy blade", dir);
         else
-            fprintf(stderr, "PS2 weapons: pack version %d, this build reads %d (run the setup again), Unknown's energy blade\n",
-                    v, TEKKEN3_PS2_EFFECTS_PACK_VERSION);
+            LOG_WARNING("pack version %d, this build reads %d to %d (run the setup again), Unknown's energy blade",
+                    v, TEKKEN3_PS2_EFFECTS_PACK_OLDEST, TEKKEN3_PS2_EFFECTS_PACK_VERSION);
         return;
     }
     FILE *f = fopen(path, "rb");
     if (!f) {
-        fprintf(stderr, "PS2 weapons: no %s (the setup makes it from the TTT PS2 disc), Unknown's energy blade\n", path);
+        LOG_WARNING("no %s (the setup makes it from the TTT PS2 disc), Unknown's energy blade", path);
         return;
     }
     fseek(f, 0, SEEK_END);
@@ -141,12 +140,12 @@ static void ps2_weapons_activate(void) {
     int good = pack.file && fread(pack.file, 1, (size_t)n, f) == (size_t)n && parse(pack.file, n);
     fclose(f);
     if (!good) {
-        fprintf(stderr, "PS2 weapons: %s unreadable or of another format, Unknown's energy blade\n", path);
+        LOG_WARNING("%s unreadable or of another format, Unknown's energy blade", path);
         free(pack.file); pack.file = NULL;
         return;
     }
     pack.ok = 1;
-    fprintf(stderr, "PS2 weapons: %s read (%ld bytes)\n", path, n);
+    LOG_INFO("%s read (%ld bytes)", path, n);
 }
 
 /* --- The images in the upper half ----------------------------------------- */
@@ -186,8 +185,8 @@ static void choose(void) {
                 }
             }
             if (!found) {
-                fprintf(stderr, "PS2 weapons: no room for a %ux%u image in the upper VRAM half beside this stage%s: "
-                        "Unknown's energy blade\n", m->w, m->h, wolf ? " and her wolf" : "");
+                LOG_WARNING("no room for a %ux%u image in the upper VRAM half beside this stage%s: "
+                        "Unknown's energy blade", m->w, m->h, wolf ? " and her wolf" : "");
                 return;
             }
         }
@@ -199,7 +198,7 @@ static void choose(void) {
         for (int x = 0; px < 0 && x + 16 <= 1024; x += 16)
             if (free_for(x, y, 16, (int)want) && !overlaps_placed(x, y, 16, (int)want, COSTUMES, 0)) { px = x; py = y; }
     if (px < 0) {
-        fprintf(stderr, "PS2 weapons: no room for the palettes in the upper VRAM half: Unknown's energy blade\n");
+        LOG_WARNING("no room for the palettes in the upper VRAM half: Unknown's energy blade");
         return;
     }
     unsigned row = 0;
@@ -229,7 +228,7 @@ static void choose(void) {
             st->weapon.point = (const int16_t (*)[3])st->point; st->weapon.polygon = st->polygon;
         }
     place_state.chosen = 1;
-    fprintf(stderr, "PS2 weapons: images and palettes given their place in the upper VRAM half (palettes at %d, %d)%s\n",
+    LOG_INFO("images and palettes given their place in the upper VRAM half (palettes at %d, %d)%s",
             px, py, wolf ? ", outside Unknown's wolf" : "");
 }
 /* The images and palettes uploaded unless the half holds them already. */
@@ -251,7 +250,7 @@ static void upload(void) {
             psx_mod_gpu_high_vram_upload(m->x, m->y, (int)m->w, (int)m->h, m->pixels);
         }
     static int said;
-    if (!said++) fprintf(stderr, "PS2 weapons: images and palettes placed in the upper VRAM half\n");
+    if (!said++) LOG_INFO("images and palettes placed in the upper VRAM half");
 }
 static int ready(void) {
     if (!pack.ok || !tekken3_ps2_effects_on()) return 0;
@@ -265,8 +264,8 @@ static int packets(void) {
     pack.packets_tried = 1;
     uint32_t a = psx_mod_alloc_gpu_dma_memory(4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES, 16);
     if (!a || !psx_mod_gpu_high_vram_source(a, 4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES)) {
-        fprintf(stderr, "PS2 weapons: no GPU-DMA packet memory (%u bytes) or no upper-half source left, "
-                "Unknown's energy blade\n", 4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES);
+        LOG_WARNING("no GPU-DMA packet memory (%u bytes) or no upper-half source left, "
+                "Unknown's energy blade", 4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES);
         return 0;
     }
     pack.packets = a;
@@ -300,7 +299,7 @@ int tekken3_ps2_weapons_high_vram_used(int x, int y, int w, int h) {
 
 /* Every VBlank of a fight with Unknown in it: the images placed before her first weapon. */
 static void ps2_weapons_tick(void) {
-    if (!pack.ok || !psx_mod_game_started() || psx_mod_read_word(SCREEN) != FIGHT) return;
+    if (!pack.ok || !psx_mod_game_started() || tekken3_screen() != TEKKEN3_SCREEN_FIGHT) return;
     if (tekken3_ttt1_hilt_costume(0) || tekken3_ttt1_hilt_costume(1)) (void)ready();
 }
 

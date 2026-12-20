@@ -6,7 +6,7 @@
  * ps2-laser-angel.tim (Angel's, the same images with gold palettes), 32 4-bit
  * TIMs each: 0 a 128 x 128 image of Devil's strong-hit set (not the laser's,
  * not loaded), 1..15 the orb, 16..23 the beam's series A, 24..31 its series B;
- * version.txt = PACK_VERSION. Read at activation; the upper half is made only
+ * version.txt = PACK_VERSION (or 5, an earlier setup's: tekken3_ps2_effects_pack_readable). Read at activation; the upper half is made only
  * for a pack read whole (the renderer compiles its upper-half shader only if
  * the half exists when it starts).
  *
@@ -41,15 +41,25 @@
 #include "gpu.h"
 #include "memcard.h"
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "psx_sdl.h"
+#include "tekken3_arcade_stages.h"
+#include "tekken3_arcade_hud.h"
+#include "tekken3_cine_props.h"
+#include "tekken3_ttt1_assets.h"
+#include "tekken3_ttt1_combat.h"
+#include "tekken3_ttt1_ps2_weapons.h"
+#include "tekken3_ttt1_wolf.h"
+#include "tekken3_bytes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "PS2 lasers"
+#include "tekken3_log.h"
 
 enum { PACK_VERSION = TEKKEN3_PS2_EFFECTS_PACK_VERSION,
        TIMS = 32, ORB_BYTES = 16 * 64 * 2, SEGMENT_BYTES = 16 * 32 * 2,
        CELLS = TEKKEN3_PS2_LASER_ORBS + 8 + 1, PALETTE_CELL = CELLS - 1, ANGEL_ROW = 32,
-       SCREEN = 0x800ae204, OPTIONS = 5, FIGHT = 8,
        LASER_MODES = 0x1bf };           /* Arcade .. Practice, Tekken Ball, Tekken Force */
 enum { SET_OFF, SET_ON, SETTINGS, DEFAULT_SETTING = SET_OFF };
 static const char *const words[SETTINGS] = { "off", "on" };
@@ -83,19 +93,6 @@ static struct {
 } cells;
 static int setting = -1, forced, row = -1, shown = -1;
 
-/* What else holds the upper half: the loaded stage, TTT Hitspark, the wolf. */
-extern int tekken3_stage_high_vram_used(int x, int y, int w, int h);
-extern unsigned tekken3_stage_high_vram_generation(void);
-extern int tekken3_hit_effect_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_ttt1_wolf_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_ps2_weapons_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_arcade_hud_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_cine_props_high_vram_used(int x, int y, int w, int h);
-extern int tekken3_ttt1_has_lasers(unsigned p);
-extern const char *tekken3_guest_moves_prefix_for(unsigned player);
-extern const char *tekken3_guest_data_prefix_for(unsigned player);
-extern const char *tekken3_ttt1_asset_root(void);
-
 /* --- The pack ------------------------------------------------------------ */
 
 static unsigned char *read_file(const char *dir, const char *name, long *size) {
@@ -112,24 +109,22 @@ static unsigned char *read_file(const char *dir, const char *name, long *size) {
     *size = n;
     return b;
 }
-static uint32_t u32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static unsigned u16(const unsigned char *p) { return p[0] | p[1] << 8; }
 
 /* 32 4-bit TIMs end to end, each a 16 x 1 palette then its image: 0 is
  * 32 x 128 halfwords, 1..15 16 x 64, 16..31 16 x 32. */
 static int parse(const unsigned char *b, long size, const uint16_t **pixels, const uint16_t **palettes) {
     long at = 0;
     for (unsigned k = 0; k < TIMS; k++) {
-        if (at + 8 + 12 + 32 + 12 > size || u32(b + at) != 0x10 || u32(b + at + 4) != 8) return 0;
+        if (at + 8 + 12 + 32 + 12 > size || tekken3_rd32(b + at) != 0x10 || tekken3_rd32(b + at + 4) != 8) return 0;
         const unsigned char *clut = b + at + 8, *img = clut + 44;
-        if (u32(clut) != 44 || u16(clut + 8) != 16 || u16(clut + 10) != 1) return 0;
-        unsigned w = u16(img + 8), h = u16(img + 10), want_h = k == 0 ? 128 : k <= 15 ? 64 : 32;
-        if (w != (k ? 16u : 32u) || h != want_h || u32(img) != 12 + 2 * w * h || img + u32(img) > b + size) return 0;
+        if (tekken3_rd32(clut) != 44 || tekken3_rd16(clut + 8) != 16 || tekken3_rd16(clut + 10) != 1) return 0;
+        unsigned w = tekken3_rd16(img + 8), h = tekken3_rd16(img + 10), want_h = k == 0 ? 128 : k <= 15 ? 64 : 32;
+        if (w != (k ? 16u : 32u) || h != want_h || tekken3_rd32(img) != 12 + 2 * w * h || img + tekken3_rd32(img) > b + size) return 0;
         if (k) {
             palettes[k - 1] = (const uint16_t *)(clut + 12);
             if (pixels) pixels[k - 1] = (const uint16_t *)(img + 12);
         }
-        at = img + u32(img) - b;
+        at = img + tekken3_rd32(img) - b;
     }
     return at == size;
 }
@@ -138,14 +133,14 @@ static int parse(const unsigned char *b, long size, const uint16_t **pixels, con
 static int dr_parse(const unsigned char *b, long size) {
     long at = 0;
     for (unsigned k = 0; k < TEKKEN3_DR_LASER_IMAGES; k++) {
-        if (at + 8 + 44 + 12 > size || u32(b + at) != 0x10 || u32(b + at + 4) != 8) return 0;
+        if (at + 8 + 44 + 12 > size || tekken3_rd32(b + at) != 0x10 || tekken3_rd32(b + at + 4) != 8) return 0;
         const unsigned char *clut = b + at + 8, *img = clut + 44;
-        if (u32(clut) != 44 || u16(clut + 8) != 16 || u16(clut + 10) != 1) return 0;
-        unsigned w = u16(img + 8), h = u16(img + 10), want_h = k < TEKKEN3_DR_LASER_STARS ? 32 : 16;
-        if (w != 8 || h != want_h || u32(img) != 12 + 2 * w * h || img + u32(img) > b + size) return 0;
+        if (tekken3_rd32(clut) != 44 || tekken3_rd16(clut + 8) != 16 || tekken3_rd16(clut + 10) != 1) return 0;
+        unsigned w = tekken3_rd16(img + 8), h = tekken3_rd16(img + 10), want_h = k < TEKKEN3_DR_LASER_STARS ? 32 : 16;
+        if (w != 8 || h != want_h || tekken3_rd32(img) != 12 + 2 * w * h || img + tekken3_rd32(img) > b + size) return 0;
         dr.palette[k] = (const uint16_t *)(clut + 12);
         dr.pixels[k] = (const uint16_t *)(img + 12);
-        at = img + u32(img) - b;
+        at = img + tekken3_rd32(img) - b;
     }
     return at == size;
 }
@@ -167,14 +162,14 @@ static void dr_activate(void) {
         dr.file = read_file(root, name, &size);
         if (!dr.file) continue;
         if (!dr_parse(dr.file, size)) {
-            fprintf(stderr, "DR lasers: %s/%s unreadable, the arcade's beam\n", root, name);
+            LOG_AS(WARNING, "DR lasers", "%s/%s unreadable, the arcade's beam", root, name);
             free(dr.file); dr.file = NULL;
             continue;
         }
         snprintf(dr.prefix, sizeof dr.prefix, "%s-DR", radical);
         dr.ok = 1;
         dr.upper = psx_mod_gpu_high_vram_enable();
-        fprintf(stderr, "DR lasers: %s read, %s\n", name, dr.upper ? "upper VRAM half on" : "no upper VRAM half, the arcade's beam");
+        LOG_AS(INFO, "DR lasers", "%s read, %s", name, dr.upper ? "upper VRAM half on" : "no upper VRAM half, the arcade's beam");
     }
     free(text);
 }
@@ -207,18 +202,22 @@ int tekken3_ps2_effects_pack_version(void) {
     return atoi(text);
 }
 
+int tekken3_ps2_effects_pack_readable(int version) {
+    return version >= TEKKEN3_PS2_EFFECTS_PACK_OLDEST && version <= TEKKEN3_PS2_EFFECTS_PACK_VERSION;
+}
+
 static void ps2_laser_activate(void) {
     dr_activate();
     const char *dir = pack_dir();
     long size[2] = { 0, 0 };
     int v = tekken3_ps2_effects_pack_version();
     if (!v) {
-        fprintf(stderr, "PS2 lasers: no pack in %s (the setup makes it from the TTT PS2 disc), the arcade's beam\n", dir);
+        LOG_WARNING("no pack in %s (the setup makes it from the TTT PS2 disc), the arcade's beam", dir);
         return;
     }
-    if (v != PACK_VERSION) {
-        fprintf(stderr, "PS2 lasers: pack version %d, this build reads %d (run the setup again), the arcade's beam\n",
-                v, PACK_VERSION);
+    if (!tekken3_ps2_effects_pack_readable(v)) {
+        LOG_WARNING("pack version %d, this build reads %d to %d (run the setup again), the arcade's beam",
+                v, TEKKEN3_PS2_EFFECTS_PACK_OLDEST, PACK_VERSION);
         return;
     }
     pack.file[0] = read_file(dir, "ps2-laser.tim", &size[0]);
@@ -229,13 +228,14 @@ static void ps2_laser_activate(void) {
     for (unsigned i = 0; good && i < TEKKEN3_PS2_LASER_IMAGES; i++)
         good = !memcmp(pack.pixels[i], angel_pixels[i], i < TEKKEN3_PS2_LASER_ORBS ? ORB_BYTES : SEGMENT_BYTES);
     if (!good) {
-        fprintf(stderr, "PS2 lasers: %s/ps2-laser.tim or ps2-laser-angel.tim missing or unreadable, the arcade's beam\n", dir);
+        LOG_WARNING("%s/ps2-laser.tim or ps2-laser-angel.tim missing or unreadable, the arcade's beam", dir);
         free(pack.file[0]); free(pack.file[1]); pack.file[0] = pack.file[1] = NULL;
         return;
     }
     pack.ok = 1;
     pack.upper = psx_mod_gpu_high_vram_enable();
-    fprintf(stderr, "PS2 lasers: pack version %d read, %s\n", v,
+    LOG_INFO("pack version %d read%s, %s", v,
+            v < PACK_VERSION ? " (an earlier setup's, without the endings' props)" : "",
             pack.upper ? "upper VRAM half on" : "no upper VRAM half, the arcade's beam");
 }
 
@@ -274,7 +274,7 @@ static void menu(void) {
     if (row < 0) {
         static int said;
         if (!drawable()) {
-            if (!said++) fprintf(stderr, "PS2 lasers: no PS2 EFFECTS row (%s), the arcade's beam\n",
+            if (!said++) LOG_WARNING("no PS2 EFFECTS row (%s), the arcade's beam",
                                  pack.ok ? "the renderer has no upper VRAM half" : "no pack");
             return;
         }
@@ -287,7 +287,7 @@ static void menu(void) {
     if (v >= 0 && v < SETTINGS && v != shown) {
         shown = v;
         if (!forced) { setting = v; save_setting(); }
-        fprintf(stderr, "PS2 lasers: PS2 EFFECTS set to %s\n", words[v]);
+        LOG_INFO("PS2 EFFECTS set to %s", words[v]);
     }
 }
 
@@ -338,8 +338,8 @@ static void choose(void) {
     if (want_dr) {
         if (n < DR_CELLS) {
             cells.dr_chosen = -1;
-            fprintf(stderr, "DR lasers: %u free cells of 16 x 64 in the upper VRAM half beside this stage%s, %u needed: "
-                    "the arcade's beam\n", n, wolf ? " and Unknown's wolf" : "", DR_CELLS);
+            LOG_AS(WARNING, "DR lasers", "%u free cells of 16 x 64 in the upper VRAM half beside this stage%s, %u needed: "
+                    "the arcade's beam", n, wolf ? " and Unknown's wolf" : "", DR_CELLS);
         } else {
             cells.dr_chosen = 1;
             for (unsigned c = 0; c < DR_CELLS; c++) { cells.dx[c] = fx[c]; cells.dy[c] = fy[c]; }
@@ -355,7 +355,7 @@ static void choose(void) {
                 }
                 cells.dr_image[i] = image_at(x, y, px, py + i);
             }
-            fprintf(stderr, "DR lasers: %u cells of the upper VRAM half taken, from (%u, %u) to (%u, %u)\n", DR_CELLS,
+            LOG_AS(INFO, "DR lasers", "%u cells of the upper VRAM half taken, from (%u, %u) to (%u, %u)", DR_CELLS,
                     cells.dx[DR_CELLS - 1], cells.dy[DR_CELLS - 1], cells.dx[0], cells.dy[0]);
         }
     }
@@ -363,8 +363,8 @@ static void choose(void) {
     if (!want_ps2) return;
     if (n < at + CELLS) {
         cells.chosen = -1;
-        fprintf(stderr, "PS2 lasers: %u free cells of 16 x 64 in the upper VRAM half beside this stage%s, %u needed: "
-                "the arcade's beam\n", n - at, wolf ? " and Unknown's wolf" : "", CELLS);
+        LOG_WARNING("%u free cells of 16 x 64 in the upper VRAM half beside this stage%s, %u needed: "
+                "the arcade's beam", n - at, wolf ? " and Unknown's wolf" : "", CELLS);
         return;
     }
     for (unsigned c = 0; c < CELLS; c++) { cells.x[c] = fx[at + c]; cells.y[c] = fy[at + c]; }
@@ -376,7 +376,7 @@ static void choose(void) {
             unsigned y = cells.y[c] + (i < TEKKEN3_PS2_LASER_ORBS ? 0 : (i - TEKKEN3_PS2_LASER_ORBS) % 2 * 32);
             cells.image[who][i] = image_at(cells.x[c], y, px, py + who * ANGEL_ROW + i);
         }
-    fprintf(stderr, "PS2 lasers: %u cells of the upper VRAM half taken, from (%u, %u) to (%u, %u)%s\n", CELLS,
+    LOG_INFO("%u cells of the upper VRAM half taken, from (%u, %u) to (%u, %u)%s", CELLS,
             cells.x[CELLS - 1], cells.y[CELLS - 1], cells.x[0], cells.y[0], wolf ? ", outside Unknown's wolf" : "");
 }
 /* The images and palettes in their cells, unless the half holds them already. */
@@ -404,7 +404,7 @@ static void place(void) {
         psx_mod_gpu_high_vram_upload((int)x, (int)y, 16, i < TEKKEN3_PS2_LASER_ORBS ? 64 : 32, pack.pixels[i]);
     }
     static int said;
-    if (!said++) fprintf(stderr, "PS2 lasers: images and palettes placed in the upper VRAM half\n");
+    if (!said++) LOG_INFO("images and palettes placed in the upper VRAM half");
 }
 /* For the PS2 strong-hit effects: PS2 EFFECTS on, with a pack read and an
  * upper half drawn. */
@@ -428,8 +428,8 @@ static int packets(void) {
     pack.packets_tried = 1;
     uint32_t a = psx_mod_alloc_gpu_dma_memory(4 * TEKKEN3_PS2_LASER_PACKET_BYTES, 16);
     if (!a || !psx_mod_gpu_high_vram_source(a, 4 * TEKKEN3_PS2_LASER_PACKET_BYTES)) {
-        fprintf(stderr, "PS2 lasers: no GPU-DMA packet memory (%u bytes) or no upper-half source left, "
-                "the arcade's beam\n", 4 * TEKKEN3_PS2_LASER_PACKET_BYTES);
+        LOG_WARNING("no GPU-DMA packet memory (%u bytes) or no upper-half source left, "
+                "the arcade's beam", 4 * TEKKEN3_PS2_LASER_PACKET_BYTES);
         return 0;
     }
     pack.packets = a;
@@ -458,7 +458,7 @@ static void place_dr(void) {
         psx_mod_gpu_high_vram_upload((int)x, (int)y, 8, i < TEKKEN3_DR_LASER_STARS ? 32 : 16, dr.pixels[i]);
     }
     static int said;
-    if (!said++) fprintf(stderr, "DR lasers: images and palettes placed in the upper VRAM half\n");
+    if (!said++) LOG_AS(INFO, "DR lasers", "images and palettes placed in the upper VRAM half");
 }
 /* Player p is the DR character with a laser pack, and its set is placed. */
 static int ready_dr(unsigned p) {
@@ -490,9 +490,9 @@ int tekken3_ps2_laser_frame(unsigned p, unsigned buffer, const Tekken3Ps2LaserIm
  * Devil, Angel or the DR character fights, before the first laser. */
 static void ps2_laser_tick(void) {
     if ((!pack.ok && !dr.ok) || !psx_mod_game_started()) return;
-    unsigned screen = psx_mod_read_word(SCREEN);
-    if (screen == OPTIONS) { if (pack.ok) menu(); }
-    else if (screen == FIGHT)
+    unsigned screen = tekken3_screen();
+    if (screen == TEKKEN3_SCREEN_OPTIONS) { if (pack.ok) menu(); }
+    else if (screen == TEKKEN3_SCREEN_FIGHT)
         for (unsigned p = 0; p < 2; p++)
             if (tekken3_ttt1_has_lasers(p) && !ready_dr(p) && pack.ok) (void)ready();
 }

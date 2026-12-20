@@ -186,9 +186,10 @@ def dress(base, animation):
 
 def plan_for(ref, moveset, clips):
     """The plan of a character's base, kept between runs (comparing every clip takes a minute): made
-    again when the referent's pack, the DR moveset or this module changed."""
+    again when the referent's pack, the DR moveset, the animations' fit or this module changed."""
     import hashlib, pickle
-    h = hashlib.sha1(ref.data + bytes(moveset.mot) + Path(__file__).read_bytes()).hexdigest()
+    h = hashlib.sha1(ref.data + bytes(moveset.mot) + clips.calibration.encode() + repr(sorted(moveset.baked)).encode()
+                     + Path(__file__).read_bytes()).hexdigest()
     path = DR.WORK / 'cache' / f'{clips.key}-plan.pkl'
     if path.is_file():
         saved = pickle.loads(path.read_bytes())
@@ -325,7 +326,13 @@ class Plan:
         try: animation = self.clips.poses(d)
         except Exception: return None
         travel = max(p[2] for p in base) - min(p[2] for p in base)
-        loop = ref.target(ref.words(k)[jmv.RECOVERY] & 0xffff) == k and m.end(d) == d and travel < STILL
+        # R196. A waiting loop is also two base records that end on each other: Paul's crouch (70 frames) ends on
+        # the stretch it starts at frame 60, which ends on the crouch. Left out, DR's crouch (60 frames) became a
+        # second record without the engine's number for the crouch: an opponent hit crouching stayed on Paul's
+        # crouch, stretch included, and Paul back from the stretch stood on the base's list, without DR's moves.
+        end = ref.target(ref.words(k)[jmv.RECOVERY] & 0xffff)
+        back = end is not None and end != k and ref.target(ref.words(end)[jmv.RECOVERY] & 0xffff) == k
+        loop = (end == k or back) and m.end(d) == d and travel < STILL
         if len(animation) == len(base): rule, how = 'R2', 'same place in the graph'
         elif loop: rule, how = 'R5', f"same place in the graph, a waiting loop: DR's {len(animation)} frames over TTT1's {len(base)}"
         else:

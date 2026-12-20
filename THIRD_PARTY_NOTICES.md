@@ -59,11 +59,20 @@ music are not included. The importer derives the needed assets from files
 the player provides locally. Original game rights are not licensed by this project.
 
 
-The easy setup package bundles portable CPython 3.12.13 from the toolchain's
-python-build-standalone distribution. Its notices are retained in
-`.runtime/python/LICENSE.txt`. Pillow 12.0.0 and its dependency notices are in
-`.runtime/python/Lib/site-packages/pillow-12.0.0.dist-info/licenses/`.
-The pinned distribution URLs and hashes are in `launcher/tools.lock.json`;
-the Python packages the Android build installs (Pillow, numpy, pip) are pinned
-with their hashes in `tools/requirements-import.txt` and
-`tools/requirements-pip.txt`.
+The Windows, macOS and Linux release archives bring the setup's Python in
+`runtime/` (macOS: `runtime/python-arm64` and `runtime/python-x86_64`):
+CPython 3.13 from python-build-standalone (PSF License Agreement), built with
+the libraries it bundles, such as Tcl/Tk, OpenSSL, SQLite, libffi, XZ, bzip2
+and zlib; their notices are retained in `LICENSE.txt` beside the interpreter
+(Windows: `runtime/python/LICENSE.txt`; macOS and Linux:
+`lib/python3.13/LICENSE.txt`), and Tcl/Tk's own in its `license.terms`. With it,
+Pillow 12.0.0 (MIT-CMU, with the image libraries in its wheel) and numpy 2.3.5
+(BSD-3-Clause, with OpenBLAS and the other libraries in its wheel); their
+notices are in their `*.dist-info` folders under `site-packages`. The same
+archives bring, in `runtime/deps/`, the unmodified sources of libchdr, and on
+macOS and Linux of SDL3 and zlib, that the build would otherwise download
+(their licenses are in each folder). The pinned download addresses and SHA-256
+of all of them are in `tools/release/runtime.lock.json`; the Windows build
+tools the setup downloads are pinned in `launcher/tools.lock.json`; the Python
+packages a source build installs (Pillow, numpy, pip) are pinned with their
+hashes in `tools/requirements-import.txt` and `tools/requirements-pip.txt`.

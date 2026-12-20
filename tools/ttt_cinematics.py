@@ -45,8 +45,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/ttt1'))       # glyphs (t3_music)
+sys.path.insert(0, str(ROOT / 'tools'))            # ttt_hand_shapes
 
-CINEMATICS_VERSION = 25
+CINEMATICS_VERSION = 26
 STAMP = 'version.txt'
 DATA = ROOT / 'tools/data/ttt_cinematics'
 WORK = ROOT / 'workspace/ttt1-import'
@@ -219,7 +220,7 @@ def effect(out):
         raise ValueError(f"Jin's red lightning is missing: run tools/ttt1_hitspark.py (made with the TTT1 characters)")
 
 
-def converted_cine(key, e, data, out):
+def converted_cine(key, e, data, out, catalogue=None):
     """A converted ending as a .cine file: its frames are the PS2 script's,
     everything as tools/ps2/ttt_to_cine.py found it."""
     turn = lambda c: [-c[2], c[1], c[0], -c[5], c[4], c[3]]   # the camera turned as the actors are
@@ -271,9 +272,24 @@ def converted_cine(key, e, data, out):
         # of the capture's closure (Michelle's clasped hands: the T3 model's
         # half-open fingers went through the other hand, a fist does not).
         held = (e['actors'][i].get('hands') or {}).get('pose') if i < len(e.get('actors', [])) else None
+        wanted = (e['actors'][i].get('hand_shapes') or []) if i < len(e.get('actors', [])) else []
         for h, steps in enumerate(hand_steps(a, data['first'])):
             if held is not None and steps: steps = [[data['first'], held]]
-            lines += [f'hand {i} {h} {t} {pose}' for t, pose in steps]
+            shaped = hand_shapes(a, h, data['first'], catalogue) if h in wanted and held is None and steps else None
+            if not shaped:
+                lines += [f'hand {i} {h} {t} {pose}' for t, pose in steps]
+                continue
+            # The declaration's "hand_shapes": this hand's vertices under the PS2 fingers
+            # (tools/ttt_hand_shapes.py), a list each time they move; each step keeps the level
+            # of the capture's closure, shown when the model in place is not the lists' one.
+            lists, changes = shaped
+            lines.append(f'hand-shapes {i} {h} {len(lists)} {len(lists[0])}')
+            lines += [' '.join(map(str, v)) for V in lists for v in V.tolist()]
+            level, shape = dict(map(tuple, steps)), dict(map(tuple, changes))
+            pose = k = None
+            for t in sorted(set(level) | set(shape)):
+                pose, k = level.get(t, pose), shape.get(t, k)
+                lines.append(f'hand {i} {h} {t} {pose}' + ('' if k is None else f' {k}'))
     lines += [f'eyes {i} {t} {closed}' for i, a in enumerate(data['actors']) for t, closed in a.get('eyes', [])]
     # The wings (cmd 28: Devil's ending): the TTT1 arcade wing pose of each frame (ttt_to_cine.py wings).
     lines += [f'wings {i} {t} {pose}' for i, a in enumerate(data['actors']) for t, pose in a.get('wings', [])]
@@ -298,7 +314,7 @@ def converted_cine(key, e, data, out):
 # TTT1 arcade has 17, the import keeps 4, convert.hand_steps). Their order is
 # the model's own (Baek's last one is his most open), so the .cine gives a
 # level, 0 open .. 3 fist, and the engine shows the pose of the model's table
-# nearest to it, measured on the table itself (src/tekken3_ttt1_mod.c,
+# nearest to it, measured on the table itself (src/tekken3_ttt1_hands.c,
 # hand_pose). A guest hand without a table (ttt1_characters.json "hands", '-')
 # gets nothing; a native's hand without one (Yoshimitsu's sword hand) ignores
 # its steps in the engine.
@@ -360,6 +376,21 @@ def hand_steps(actor, first):
                     kept = int(round(value))
                     if not out[h] or out[h][-1][1] != kept or t == seg['t']: out[h].append([t, kept])
     return out
+
+
+def hand_shapes(actor, h, first, catalogue):
+    """(vertex lists, [[frame, list]]) of an actor's hand h from the PS2 fingers, on the model the
+    engine draws for it: a Tekken 3 native's TTT1 model of its costume (0, 1, Start: variants 0, 1, 4),
+    else the guest's. None without the catalogue, the model, its ring map
+    (tools/data/ttt_hand_rings.json), or after a character change (the lists are one model's)."""
+    if catalogue is None or actor.get('swaps') or not actor.get('fingers'): return None
+    import ttt_hand_shapes
+    name, costume = actor['cast'].capitalize(), actor['costume']
+    wrist = ttt_hand_shapes.WRISTS[h] if actor.get('side', 0) == 0 else ttt_hand_shapes.WRISTS[1 - h]
+    for stem in (f'{name}-Native-TTT1-arcade-P{(1, 2, 5)[costume]}', f'{name}-TTT1-arcade-P{costume + 1}'):
+        model = Path(catalogue) / f'{stem}.3dm'
+        if model.is_file(): return ttt_hand_shapes.shapes(model, h, actor['fingers'][wrist], first)
+    return None
 
 
 def sprite_rows(rows, look):
@@ -430,7 +461,7 @@ def main(argv=None):
                 raise ValueError(f'{a.ttt_disc}: {key}\'s music was not found on it')
     # After the music: a .cine names it when it is there.
     for key, e in CONVERTED.items():
-        converted_cine(key, e, json.loads(gzip.decompress((DATA / f'{key}.json.gz').read_bytes())), out)
+        converted_cine(key, e, json.loads(gzip.decompress((DATA / f'{key}.json.gz').read_bytes())), out, a.catalogue)
     if not (out / 'ending-music.pcm').is_file() and (read_stamp(out) != CINEMATICS_VERSION or not (out / 't3-music.pcm').is_file()):
         t3_music(out)
     for key, e in CONVERTED.items():

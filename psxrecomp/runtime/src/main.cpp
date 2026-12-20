@@ -25,6 +25,7 @@
 #include "host_osd.h"
 #include "tekken3_outfits.h"
 #include "tekken3_sound_options.h"
+#include "tekken3_stick_dpad.h"
 #ifdef TEKKEN3_RUNTIME
 #include "tekken3_main_menu.h"
 #include "tekken3_cine_scene.h"
@@ -1860,6 +1861,7 @@ int      g_turbo_audio_sink_enabled = 0;
 int      g_turbo_audio_sink_active = 0;
 uint64_t g_turbo_audio_sink_frames = 0; /* guest SPU frames advanced, not queued */
 }
+static int g_turbo_audio_sink_config_enabled = 0;
 /* The CD predicate already excludes XA and holds across ordinary inter-file
  * gaps. A short engage debounce rejects a one-frame controller blip without
  * leaving a visible authentic-paced prefix on every real load. Once engaged,
@@ -4535,6 +4537,11 @@ static void dev_any_controller_sticks(uint8_t st[4]) {
     }
 }
 
+/* Tekken 3 never reads a DualShock's stick bytes (tekken3_stick_dpad.h): a pad
+ * presenting as analog also presses the d-pad with its left stick. One byte
+ * per pad: the directions its stick holds. */
+static uint8_t g_stick_dpad_held[PSX_MAX_PLAYERS];
+
 /* Debug-server input injection: drive the SAME pad model as a physical
  * device. The old path set only the button word and returned, which left the
  * pad type/sticks at whatever the real device last was — a hybrid P1 stayed
@@ -4547,12 +4554,11 @@ static void dev_any_controller_sticks(uint8_t st[4]) {
 static void apply_input_override_to_sio(int override_word) {
     PlayerInput& p = g_players[0];
     tekken3_outfits_connect(0, 1);
-    const uint16_t w = tekken3_outfits_input(0, (uint16_t)override_word);
-    sio_set_pad_state_slot(0, w);
+    uint16_t w = (uint16_t)override_word;
 
     uint8_t st[4] = { 0x80, 0x80, 0x80, 0x80 };
     int axes = 0;
-#ifndef PSX_NO_DEBUG_TOOLS
+#if !defined(PSX_NO_DEBUG_TOOLS) || defined(PSX_DEBUG_SERVER_LITE)
     axes = debug_server_get_axis_override(st);
 #endif
     const bool stick_live = axes != 0 && (st[0] != 0x80 || st[1] != 0x80 ||
@@ -4577,6 +4583,14 @@ static void apply_input_override_to_sio(int override_word) {
         else if (dpad_live) p.hybrid_analog = false;
         eff_analog = p.hybrid_analog ? 1 : 0;
     }
+    /* The injected stick presses the d-pad as a controller's does (see
+     * g_stick_dpad_held), before the game's own menus read the word. */
+    if (eff_analog && stick_live)
+        w = tekken3_stick_dpad(w, st[0], st[1], &g_stick_dpad_held[0]);
+    else
+        g_stick_dpad_held[0] = 0;
+    w = tekken3_outfits_input(0, w);
+    sio_set_pad_state_slot(0, w);
     /* Pinned-ANALOG folds injected D-pad onto the left stick (same as a real
      * DualShock seat). Without this, stick-only menu/move paths ignore
      * button-bit injection even though pad_status shows the bits pressed. */
@@ -4673,6 +4687,10 @@ static int capture_pad_slot(int s, PsxNetPad* out) {
         if (src.all_pads)
             dev_any_controller_sticks(st);
     }
+    if (eff_analog)
+        btn = tekken3_stick_dpad(btn, st[0], st[1], &g_stick_dpad_held[s]);
+    else
+        g_stick_dpad_held[s] = 0;
 
     out->buttons = btn;
     out->lx = st[0]; out->ly = st[1]; out->rx = st[2]; out->ry = st[3];
@@ -4722,6 +4740,10 @@ static int capture_pad_slot_exclusive(int s, PsxNetPad* out, int present_sio_slo
     } else if (eff_analog) {  /* HYBRID, currently presenting analog */
         pad_sticks_for(p, player, st, /*fold_dpad=*/false);
     }
+    if (eff_analog)
+        btn = tekken3_stick_dpad(btn, st[0], st[1], &g_stick_dpad_held[s]);
+    else
+        g_stick_dpad_held[s] = 0;
 
     out->buttons = btn;
     out->lx = st[0]; out->ly = st[1]; out->rx = st[2]; out->ry = st[3];
@@ -4833,7 +4855,7 @@ static void capture_override_pad(int override_word, PsxNetPad* out) {
     const uint16_t w = (uint16_t)override_word;
     uint8_t st[4] = { 0x80, 0x80, 0x80, 0x80 };
     int axes = 0;
-#ifndef PSX_NO_DEBUG_TOOLS
+#if !defined(PSX_NO_DEBUG_TOOLS) || defined(PSX_DEBUG_SERVER_LITE)
     axes = debug_server_get_axis_override(st);
 #endif
     const bool stick_live = axes != 0 && (st[0] != 0x80 || st[1] != 0x80 ||
@@ -10396,6 +10418,7 @@ int main(int argc, char** argv) {
                     gc.runtime.has_offer_turbo_loads ? "offer_turbo_loads" : "");
             }
             if (gc.runtime.turbo_audio_sink) {
+                g_turbo_audio_sink_config_enabled = 1;
                 g_turbo_audio_sink_enabled = 1;
                 std::fprintf(stdout,
                     "psxrecomp: turbo_audio_sink enabled (opt-in)\n");
@@ -11958,6 +11981,7 @@ int main(int argc, char** argv) {
     g_mod_load_release_frames = -1;
     g_mod_disc_speed_divisor = -1;
     g_mod_disc_instant_rate = -1;
+    g_turbo_audio_sink_enabled = g_turbo_audio_sink_config_enabled;
     g_turbo_load_wall_multiplier = 0;
     g_turbo_load_release_frames = TURBO_LOADS_RELEASE_FRAMES;
     if (!turbo_loads_offered)
@@ -11972,6 +11996,11 @@ int main(int argc, char** argv) {
         g_turbo_loads_enabled = 1;
         g_turbo_load_wall_multiplier = g_mod_load_wall_multiplier;
         g_turbo_load_release_frames = g_mod_load_release_frames;
+        /* Fast Loading advances the guest at a host rate greater than real
+         * time. Keep the canonical SPU/CD stream running, but discard the
+         * accelerated presentation-side audio until pacing resumes; otherwise
+         * the SDL bridge overflows and the load becomes observably unstable. */
+        g_turbo_audio_sink_enabled = g_turbo_load_wall_multiplier > 1;
         if (g_turbo_load_wall_multiplier) {
             std::fprintf(stdout,
                 "psxrecomp: mod selected %dx load acceleration "

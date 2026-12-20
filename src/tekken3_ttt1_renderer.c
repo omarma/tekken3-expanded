@@ -13,6 +13,8 @@
 #include "tekken3_ttt1_ps2_weapons.h"
 #include "tekken3_cine.h"
 #include "tekken3_cine_props.h"
+#define LOG_MODULE "TTT1 renderer"
+#include "tekken3_log.h"
 
 extern void __real_func_80036CAC(CPUState *cpu);
 
@@ -39,7 +41,7 @@ static void native_probe_record(CPUState *cpu, const uint32_t in[4],
     }
     if(!state) return;
     if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { seen=0; return; }
-    uint32_t m1=psx_mod_read_word(0x8009bd28u), m2=psx_mod_read_word(0x8009bd2cu);
+    uint32_t m1=psx_mod_read_word(TEKKEN3_MODELS), m2=psx_mod_read_word(TEKKEN3_MODELS + 4);
     if(!m1 || !m2) return;
     uint32_t k=psx_mod_read_word(m1+80)-m1+(psx_mod_read_word(m2+80)-m2)*65536u;
     for(unsigned i=0;i<ndone;i++) if(done_keys[i]==k) return;
@@ -78,7 +80,7 @@ static void native_probe_record(CPUState *cpu, const uint32_t in[4],
             if(f) { for(int y=0;y<512;y++) for(int x=0;x<1024;x++){uint16_t p=gpu_vram_peek(x,y);fwrite(&p,2,1,f);} fclose(f); }
         }
         if(ndone<8) done_keys[ndone++]=k;
-        fprintf(stderr,"native probe: %u calls recorded for P1=%08X P2=%08X\n",
+        LOG_INFO("probe: %u calls recorded for P1=%08X P2=%08X",
                 NATIVE_PROBE_CALLS,m1,m2);
     }
     (void)cpu;
@@ -396,7 +398,7 @@ static uint32_t body_light(const uint32_t *ctrl,const double r[9],const int16_t 
     for(unsigned i=0;i<3;i++) w[i]=(r[i*3]*n[0]+r[i*3+1]*n[1]+r[i*3+2]*n[2])/4096.0;
     for(unsigned j=0;j<3;j++) {
         double d=0;
-        for(unsigned k=0;k<3;k++) d+=(int16_t)psx_mod_read_half(0x8009e5a0u+(j*3+k)*2)*w[k];
+        for(unsigned k=0;k<3;k++) d+=(int16_t)psx_mod_read_half(TEKKEN3_LIGHT_MATRIX+(j*3+k)*2)*w[k];
         ir[j]=d<0?0:d>32767?32767:d;
     }
     int16_t c[9]={(int16_t)ctrl[16],(int16_t)(ctrl[16]>>16),(int16_t)ctrl[17],(int16_t)(ctrl[17]>>16),
@@ -607,21 +609,22 @@ static void draw_blade(const uint32_t *ctrl,uint32_t ot,unsigned p) {
 }
 
 void __wrap_func_80036CAC(CPUState *cpu) {
+    if(cpu->pc==0 || cpu->pc==0x80036cacu) tekken3_ttt1_own_bone_mesh(cpu);   /* a second mesh on bone 22 / 23 */
     {
         uint32_t in[4]={cpu->gpr[4],cpu->gpr[5],cpu->gpr[6],cpu->gpr[7]}, pc0=cpu->pc, ra=cpu->gpr[31], actor=cpu->gpr[17];
         uint32_t ctrl[32], data[32];
         memcpy(ctrl,cpu->gte_ctrl,sizeof ctrl); memcpy(data,cpu->gte_data,sizeof data);
-        /* TEKKEN3_GUEST_NATIVE_LOG=1: logs each part of the guest's native
+        /* Trace topic native (TEKKEN3_GUEST_NATIVE_LOG=1): logs each part of the guest's native
          * model on entry to and exit from the native renderer (first calls
          * only). An entry without an exit points at the part that hangs. */
         static int nlog=-1; static unsigned nlogged;
-        if(nlog<0) nlog=getenv("TEKKEN3_GUEST_NATIVE_LOG")?1:0;
-        uint32_t m1=psx_mod_read_word(0x8009bd28u), m2=psx_mod_read_word(0x8009bd2cu);
+        if(nlog<0) nlog=tekken3_trace_on(TEKKEN3_TRACE_NATIVE);
+        uint32_t m1=psx_mod_read_word(TEKKEN3_MODELS), m2=psx_mod_read_word(TEKKEN3_MODELS + 4);
         int mine=nlog && nlogged<400 && m1 && in[0]>=m1 && in[0]<m1+27*56+24;
-        if(mine) { fprintf(stderr,"native log: enter row %u (a0=%08X)\n",(in[0]-m1-16)/56,in[0]); fflush(stderr); }
+        if(mine) LOG_TRACE(TEKKEN3_TRACE_NATIVE, "enter row %u (a0=%08X)",(in[0]-m1-16)/56,in[0]);
         /* A cinematic drops, at the end of the part, its packets behind the
          * camera (src/tekken3_cine_near.c): they start at a1. */
-        if(pc0==0 || pc0==0x80036cacu) tekken3_cine_near_begin(in[1]);
+        if(pc0==0 || pc0==0x80036cacu) tekken3_cine_near_begin(cpu,in[1]);
         __real_func_80036CAC(cpu);
         /* After the head (row 19): the beam and blade of the player drawn. Its
          * two calls (0x80037A00, 0x80037A30) read the row and the packets in
@@ -637,14 +640,14 @@ void __wrap_func_80036CAC(CPUState *cpu) {
         /* The Embu (state 6): 0x8009BD28 is 0, its active models at 0x800ADEC8 + 4 * side. */
         if(tekken3_screen()==TEKKEN3_SCREEN_EMBU)
             for(unsigned p=0;p<2;p++) {
-                uint32_t m=psx_mod_read_word(0x800adec8u+p*4);
+                uint32_t m=psx_mod_read_word(TEKKEN3_EMBU_MODELS+p*4);
                 if(m && in[0]==m+16+19*56 && (who<0 || (unsigned)who==p)) { draw_stick(ctrl,in[2],p); draw_tail(ctrl,in[2],p); }
             }
-        if(mine) { nlogged++; fprintf(stderr,"native log: exit row %u pc=%08X\n",(in[0]-m1-16)/56,cpu->pc); fflush(stderr); }
+        if(mine) { nlogged++; LOG_TRACE(TEKKEN3_TRACE_NATIVE, "exit row %u pc=%08X",(in[0]-m1-16)/56,cpu->pc); }
         {
             static unsigned said;
             if(said<3 && getenv("TEKKEN3_NATIVE_PROBE")) { said++;
-                fprintf(stderr,"native probe: call a0=%08X pc entry=%08X ra=%08X pc exit=%08X\n",
+                LOG_INFO("probe: call a0=%08X pc entry=%08X ra=%08X pc exit=%08X",
                         in[0],pc0,ra,cpu->pc); }
         }
         native_probe_record(cpu,in,ctrl,data,0);

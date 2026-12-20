@@ -36,5 +36,9 @@ MOVE_SHEET = dict(
 # tools/ttt1/combos.py: his square of the Practice grid (Tekken 3 number).
 COMBOS = dict(DR_NATIVE=0)
 
+# tools/psp/dr_v2/win_cameras.py: the opening shot of Win D passes by his raised arm, whose upper arm Tekken 3's model
+# holds nearer DR's eye than DR's: the whole picture was his shoulder; 300 back to frame 18, none from 32 (2026-12-19).
+WIN_CAMERA = dict(BACK={'Pl_Win_D': (300, 18, 32)})
+
 # tools/psp/dr_camera.py: the just frame's late press, played with the just frame's take.
 DR_CAMERA = dict(SHARED={'Pl_hazlp01': 'Pl_hazlpJST'})

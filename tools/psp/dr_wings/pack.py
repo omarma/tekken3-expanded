@@ -48,7 +48,7 @@ Recipe (dr/<fighter>/model/body.json, key "wings"):
               equals the one that shares it most evenly (tools/psp/dr_wings/sheet.py gives both)
 
 The flap. The engine plays the wings of a model with a state machine of the game's own (True Ogre's, which the mod
-runs for the guests: src/tekken3_ttt1_mod.c, wings_step) and two tables of pose numbers in the game's data:
+runs for the guests: src/tekken3_ttt1_hands.c, wings_step) and two tables of pose numbers in the game's data:
 
     0x80095888   poses 0 .. 16: the opening, two poses a frame while the fighter is in the air (8 frames), and the
                  same poses back, one a frame, when it lands (16 frames) ;

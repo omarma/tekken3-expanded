@@ -20,7 +20,7 @@ to x 208..239 of page 3, which keeps every UV; Jin uses x < 136. Their
 
 All 37 poses come along with Angel's table of poses (graft_model, flap): the PS1 engine
 picks the pose from the airborne state for True Ogre only, and the runtime does the same
-for these wings (tekken3_ttt1_mod.c, wings_step). `flap=False` keeps a single pose.
+for these wings (tekken3_ttt1_hands.c, wings_step). `flap=False` keeps a single pose.
 """
 import struct
 import sys
@@ -135,7 +135,7 @@ def _variant_starts(model, r):
 def graft_model(jin, angel, variant=0, scale=1, back=0, flap=True):
     """Jin's TTT1 model with Angel's wings in row 24. With `flap`, all of Angel's pose variants
     come along with his table of poses (word 13 of row 1), put on row 23 whose positions the
-    wings read; the runtime plays them (tekken3_ttt1_mod.c wings_step) as it does Angel's."""
+    wings read; the runtime plays them (tekken3_ttt1_hands.c wings_step) as it does Angel's."""
     if nrows(jin) <= HOST_ROW or row(jin, HOST_ROW)[10] or row(jin, HOST_ROW - 1)[12] > 2:
         raise ValueError(f'row {HOST_ROW} of the host model is not free')
     keep, borrowed = _wing_prims(angel)

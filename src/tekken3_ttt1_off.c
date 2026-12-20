@@ -8,17 +8,19 @@
 #include <stdint.h>
 
 #include "mod_plugins.h"
+#include "tekken3_game.h"
 #include "tekken3_ttt1_roster.h"
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_wolf.h"
 #include "tekken3_ttt1_ps2_weapons.h"
 #include "tekken3_ttt1_ps2_laser.h"
 #include "tekken3_select_name.h"
+#include "tekken3_dr_camera.h"
 /* No guest page: the fighter in a cell of the state-10 grid (index y * 7 + x)
  * is the stock table's (0x80022768, 6 bytes a cell, fighter * 4 at +4),
  * 22 for none (src/tekken3_stage_select.c, the Practice dummy's card). */
 unsigned tekken3_ttt1_grid_character(unsigned cell) {
-    return cell >= 22 ? 22 : psx_mod_read_byte(0x80022768 + cell * 6 + 4) / 4;
+    return cell >= 22 ? 22 : psx_mod_read_byte(TEKKEN3_GRID_CELLS + cell * 6 + 4) / 4;
 }
 
 /* No cinematic engine: the pace stays the player's (psxrecomp main.cpp). */
@@ -40,6 +42,12 @@ int tekken3_ttt1_roster_high_vram_used(int x, int y, int w, int h) { (void)x; (v
 int tekken3_cine_props_high_vram_used(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; return 0; }
 int tekken3_ttt1_roster_high_vram_mode(void) { return 0; }
 const uint16_t *tekken3_ttt1_stock_face_hd(unsigned id) { (void)id; return NULL; }
+
+/* No DR movesets: the round's end camera stays the game's (src/tekken3_arcade_stages.c). */
+int tekken3_dr_win_scene_begin(CPUState *cpu, uint32_t scene) { (void)cpu; (void)scene; return 0; }
+void tekken3_dr_win_scene_end(uint32_t scene) { (void)scene; }
+void tekken3_dr_win_pair(CPUState *cpu) { (void)cpu; }
+void tekken3_dr_win_pair_reset(void) {}
 
 /* Without the mod's voices, the name is mixed here, as they mix it. */
 extern void __real_spu_render(int16_t *out, int frames);

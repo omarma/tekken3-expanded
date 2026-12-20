@@ -45,10 +45,11 @@ int tekken3_arcade_stages_source_ready(int source);
  * (added once, when two values at least can be drawn). From the routine that
  * picks the fight's arena (0x8004F3B0): the fight's stage, for `mode`
  * (0x800AFA88), the deciding player (-1 none), its guest's key (NULL for a
- * native) and the arena its record gives. Every VBlank: Continues (the same
+ * native), the TTT stage the guest fights on whatever its arena (its engine
+ * data: Unknown's 14; -1 none) and the arena its record gives. Every VBlank: Continues (the same
  * fight again, the same stage). */
 void tekken3_stage_source_menu(void);
-void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int arena);
+void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int guest_stage, int arena);
 void tekken3_stage_source_tick(void);
 /* After a decision that gave Gon's or Dr. B's arena a TTT stage (B122): the
  * arena the game must load instead (Eddy's 10 for Eddy-A, Nina's 9), which

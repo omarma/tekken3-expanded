@@ -11,6 +11,8 @@
 #include "tekken3_cine.h"
 #include "tekken3_ttt1_assets.h"
 #include <stdio.h>
+#define LOG_MODULE "Cine trigger"
+#include "tekken3_log.h"
 
 /* A cinematic's frame while the engine plays one, -1 otherwise. */
 int tekken3_cine_frame(void) { return tekken3_cine_engine_active()?tekken3_cine_engine_frame():-1; }
@@ -94,7 +96,7 @@ void __wrap_func_80063EEC(CPUState *cpu) {
     __real_func_80063EEC(cpu);
 }
 
-/* Every frame (embu_tick, src/tekken3_ttt1_mod.c). */
+/* Every frame (embu_tick, src/tekken3_ttt1_embu.c). */
 void tekken3_cine_hooks_tick(void) {
     unsigned state=tekken3_screen();
     tekken3_cine_trigger_tick(state);
@@ -111,7 +113,7 @@ static void activate_cinematics(void) {
     char dir[4096];
     if(done || !root || snprintf(dir,sizeof dir,"%s/../ttt-cinematics",root)>=(int)sizeof dir) return;
     if(tekken3_cine_triggers_load(dir)) { done=1; return; }
-    fprintf(stderr,"TTT Cinematics: no %s/triggers.txt (run the setup with the TTT endings)\n",dir);
+    LOG_WARNING("no %s/triggers.txt (run the setup with the TTT endings)",dir);
 }
 PSX_MOD_CONSTRUCTOR(register_ttt_cinematics) {
     (void)psx_mod_register_activation_plugin("tekken3.ttt-cinematics",activate_cinematics);

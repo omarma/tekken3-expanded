@@ -1,0 +1,22 @@
+{
+ "about": "Roger's Tekken Tag Tournament (PS2) ending (scene 27): Roger and Yoshimitsu play rock-paper-scissors, the glove always plays rock. Converted by tools/ps2/ttt_to_cine.py. Alex's ending is the same scene with Alex as actor 0: copy this declaration, change actor 0's cast, skeleton and trigger (\"cast_of\": \"roger\").",
+ "scene": "roger",
+ "arena": 0,
+ "dark": 0,
+ "trigger": "arcade-end p1=roger",
+ "ttt_stage": {
+  "stage": 0,
+  "why": "the PS2 script's stage 0 (scene table 0x51B388), TTT arcade's stage 0, Paul's: every TTT cinematic on its TTT stage (2026-10-21); without TTT Stages, the T3 arena 0 above (tools/ps2/ttt_endings.json)"
+ },
+ "retarget_why": "Neither actor stands in stance here (Roger seated, Yoshimitsu seated cross-legged): the arms' bases on the last frame turned the hands 60 to 104 degrees off the PS2's (2026-12-07: Yoshimitsu's palm for his back at 120 and 340, Roger's glove a quarter turn off). --twist-calib identity: the PS2 arm nodes have the TTT1 rows' frames (tools/ttt_hand_shapes.py; Kunimitsu's ending's calibrated bases were within 4 degrees of it, where its stance held). On it, Roger's gloves need no turn (-90 left them a quarter turn off, judged on the video and a sheet of both turns, 2026-12-07), Yoshimitsu's sword 18:x:0 (laid along his knees, 60 and 480; -90 put its glow over the screen at 580). Yoshimitsu also as in Kunimitsu's ending: --upper-arms, --hips",
+ "actors": [
+  {"cast": "roger", "costume": 0, "skeleton": "roger",
+   "retarget": ["--basis", "canonical:90", "--twists", "--twist-calib", "identity", "--collars", "--world"],
+   "why": "TTT costume -1 (the player's): T3 costume 0"},
+  {"cast": "yoshimitsu", "costume": 1, "skeleton": "kunimitsu", "idle": "roster/Yoshimitsu-TTT1-idle.poses",
+   "retarget": ["--calib", "{actor0}", "--twists", "--collars", "--upper-arms", "--hips", "--twist-calib", "identity", "--hand-turn", "18:x:0"],
+   "hand_shapes": [0],
+   "why": "the Tekken 3 native on Kunimitsu's TTT1 skeleton (no TTT1 guest of his), his TTT1 stance; TTT costume 2: T3 costume 1 (design choice, 2026-10-13)"}
+ ],
+ "ignore": []
+}

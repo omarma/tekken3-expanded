@@ -1,8 +1,8 @@
 # Tekken 3 Expanded
 
-**Tekken 3 Expanded** brings Tekken Tag Tournament, and a first taste of Tekken 5: Dark Resurrection, into Tekken 3. You get the 18 characters TTT added to the roster, playable in every mode and fought by the CPU, TTT movesets and TTT models for Tekken 3's own cast, the stages of TTT and of Tekken 3 arcade with their music, TTT endings played in the game's engine and the arcade's 2D art. From Tekken 5 DR (experimental) come Devil Jin and Jin's and Paul's DR movesets. It runs on [Tekken3Recompiled](https://github.com/FishB0nes98/Tekken3Recompiled), the PC recompilation of Tekken 3, on Windows, macOS, Linux and Android.
+**Tekken 3 Expanded** brings Tekken Tag Tournament, and a first taste of Tekken 5: Dark Resurrection, into Tekken 3. You get the 18 characters TTT added to the roster, playable in every mode and fought by the CPU, TTT movesets and TTT models for Tekken 3's own cast, the stages of TTT and of Tekken 3 arcade with their music, TTT endings played in the game's engine and the arcade's 2D art. From Tekken 5 DR (experimental) come Devil Jin and Jin's, Paul's and King's DR movesets. It runs on [Tekken3Recompiled](https://github.com/FishB0nes98/Tekken3Recompiled), the PC recompilation of Tekken 3, on Windows, macOS, Linux and Android.
 
-**Video:** [Tekken 3 Expanded 1.6.0](https://youtu.be/FQufRihkLnc)
+**Video:** [Tekken 3 Expanded 1.6.5](https://youtu.be/Pno6Fd4Tn70)
 
 > **No game files are included.** You provide your own Tekken 3 disc image and your own Tekken Tag Tournament and Tekken 3 arcade ROMs, and for the optional content your Tekken Tag Tournament PS2 disc and Tekken: Dark Resurrection PSP disc. The setup builds everything from them on your machine.
 
@@ -20,7 +20,7 @@
 - **Unknown** works as in Tekken Tag Tournament: she fights with the TTT movesets and switches style with **L1**, from 23 styles, and goes back to Jun's style each round. Her wolf spirit follows her in every fight. As the CPU she switches style as in TTT, and in Arcade she regenerates like TTT's final boss: about 2 life points a second, up to 40% of each hit she takes.
 - **Tetsujin** draws a random moveset every round from the TTT characters added to the game, and wears gold on **Start** (Kinjin). His metal shine scrolls with the camera; he holds a sword and a dagger on Yoshimitsu's and Kunimitsu's moves, and grows a tail on Roger's and Alex's, shaped like Mokujin's in Tekken 5 DR. The announcer calls his name with TTT's voice, and holding **Down** before the round gives him his metal sounds.
 - **Devil and Angel** fire the arcade's laser beams along their facing, Air Inferno upwards. The CPU side-steps them, and the Jacks go haywire when hit.
-- **PS2 effects:** with your Tekken Tag Tournament PS2 disc, Devil's and Angel's lasers are drawn as on the PS2 (the orb on the forehead, the textured beam), Jin, Heihachi, Kazuya, Devil, Angel and Unknown hit with their PS2 strong-hit sparks (Angel's in gold), and Unknown holds her own PS2 katana in Yoshimitsu's style and her dagger in Kunimitsu's, instead of the arcade's energy blade. Turn **PS2 EFFECTS** to ON in **Options → GAME OPTION** (off by default: the arcade's look).
+- **PS2 effects:** with your Tekken Tag Tournament PS2 disc, Devil's and Angel's lasers are drawn as on the PS2 (the orb on the forehead, the textured beam), every Tekken Tag Tournament fighter hits with their PS2 strong-hit effect (Angel's sparks in gold, Mokujin's leaves, Ganryu's rocks, Paul's ring of fire, and the particles that fly from most of them), and Unknown holds her own PS2 katana in Yoshimitsu's style and her dagger in Kunimitsu's, instead of the arcade's energy blade. Turn **PS2 EFFECTS** to ON in **Options → GAME OPTION** (off by default: the arcade's look).
 - **Panda and Tiger** show their own TTT portraits.
 - **A hidden skin** is waiting to be found.
 
@@ -46,8 +46,10 @@ Tick **Add-on: Tekken 5 DR Content** in the setup and choose your **Tekken: Dark
 - **Devil Jin**, on the **DARK RESURRECTION** page of the character select (**L2 / R2**), where the other DR fighters wait in the dark: his DR moveset with his lasers, and his model made from DR's on your PSP disc and from your `tektagt.zip`, wings included.
 - **Jin's traditional karate moveset**: Jin's MOVESET card gets a third choice, **TEKKEN 5 DR**: his Kazama-style moves from Dark Resurrection, with DR's own animations, throws, throw cameras, reactions, Power Stance charge and 10 hit combo (COMBO TRAINING), and DR's sounds (his DR voice, swings, impacts), on his own Tekken 3 / TTT model. Lingering Soul and the Soul Rage moves are left out.
 - **Paul's DR moveset**, the same third choice on his MOVESET card.
+- **King's DR moveset**, the same third choice on his MOVESET card: his Dark Resurrection throws and chain throws, with their throw cameras.
+- **Their win poses** on a DR moveset play with Dark Resurrection's own cameras: four poses each for Jin, Devil Jin, Paul and King, one per attack button held at the end of the last round. Devil Jin lifts the loser off the ground in one of his.
 
-The three DR movesets are built on Tekken Tag Tournament's base: stance, steps and ground game are TTT's, in DR's animations, with DR's moves and reactions on top. **DR BALANCE** in **Options → GAME OPTION** sets their numbers: ON (the default) brings the DR moves' damage, recovery, throws and juggles near the same moves in Tekken Tag Tournament; OFF plays them as they are in Dark Resurrection. It is experimental. The CPU plays a DR moveset only when **CPU MOVESET** in **Options → GAME OPTION** is set to TEKKEN 5 DR, never on RANDOM.
+The four DR movesets are built on Tekken Tag Tournament's base: stance, steps and ground game are TTT's, in DR's animations, with DR's moves and reactions on top. **DR BALANCE** in **Options → GAME OPTION** sets their numbers: ON (the default) brings the DR moves' damage, recovery, throws and juggles near the same moves in Tekken Tag Tournament; OFF plays them as they are in Dark Resurrection. It is experimental. The CPU plays a DR moveset when **CPU MOVESET** in **Options → GAME OPTION** is set to TEKKEN 5 DR, and one time in three on RANDOM, as Team Battle's Random fill does: Tekken 3, TTT and DR get the same chance.
 
 Turn it off with **Tekken 5 DR Content** on the **Mods** page of the game's launcher (PC and Android), then restart the game: the card and CPU MOVESET go back to Tekken 3 and TTT. Untick the add-on in the setup to remove the content from the game. Unticked, or without the disc, nothing changes.
 
@@ -98,7 +100,7 @@ Don't want the extra step? Set **STAGE SELECT** to **OFF** in **Options**, **GAM
 - **Difficulty:** the arcade levels, EASY to EX SUPER HARD, are in the Options menu.
 - **Screen shape:** in **True Widescreen**'s options on the launcher's **Mods** page, **Match screen** (the default) fills a 4:3, 16:10 or 16:9 screen or window with more of the scene (wider screens keep 16:9); 16:9, 16:10 and 4:3 are fixed shapes. **Fill the black bands** (on by default) shows the scene in the PS1's black bands above and below the picture, in fights, the options and the movie theater. Restart the game after changing them.
 - **16:9:** fixes for the stages, Tekken Ball and the VS handicap screen.
-- **Music by round:** with **BGM SELECT** on **ARCADE**, a Tekken 3 stage's music moves on to its next part at each round, joined on the beat, as on the arcade.
+- **Music by round:** with **BGM SELECT** on **ARCADE**, a Tekken 3 stage's music moves on to its next part at each round, joined on the beat, as on the arcade (past the third round, parts 2 and 3 take turns).
 - **Unlocks:** everything is unlocked from the start.
 - **Steadier 3D:** **Perspective textures** (on by default) stop floors, walls and fighters' textures from swimming as the camera moves. **Geometry correction** (off by default, PGXP-style) draws polygons between whole pixels so models stop wobbling; tiny gaps can flicker at some joints. Both are in the launcher's display settings.
 - **Screen model:** **CRT**, **Composite** and **Trinitron** in the launcher's display settings draw scanlines and a tube's mask under OpenGL, at any supersampling (Timothy Lottes' CRT shader). The software renderer keeps the tube's colours only.
@@ -112,8 +114,8 @@ The setup offers each as a checkbox. Leave one unticked and nothing changes.
 
 | Add-on | What it does | Extra file needed |
 |---|---|---|
-| **Tekken 5 DR Content** *(experimental)* | Tekken 5: Dark Resurrection content copied from your PSP disc: Devil Jin, and Jin's and Paul's DR movesets, a third choice on their MOVESET card ([details](#tekken-5-dr-content-experimental)). | Your **Tekken: Dark Resurrection (USA) PSP disc** (ULUS-10139), PPSSPP (installed or portable), and your `tektagt.zip` for Devil Jin's model |
-| **TTT Cinematics** | Finish Arcade with Kazuya, Armor King, Michelle, Kunimitsu, Baek, Angel, Jun, Wang, Lee, Jack-2, P.Jack, Devil or Ganryu: their Tekken Tag Tournament ending plays in Tekken 3's engine, on its TTT stage, in place of the ending movie. Thirteen endings so far. With the PS2 disc, Unknown's ending movie plays too. | None: it plays over Tekken 3's music, or the ending's original music with your **Tekken Tag Tournament (USA) PS2 disc** (SLUS-20001), which also gives Ganryu's bouquet and Unknown's ending movie |
+| **Tekken 5 DR Content** *(experimental)* | Tekken 5: Dark Resurrection content copied from your PSP disc: Devil Jin, and Jin's, Paul's and King's DR movesets, a third choice on their MOVESET card ([details](#tekken-5-dr-content-experimental)). | Your **Tekken: Dark Resurrection (USA) PSP disc** (ULUS-10139), PPSSPP (installed or portable), and your `tektagt.zip` for Devil Jin's model |
+| **TTT Cinematics** | Finish Arcade with Kazuya, Armor King, Michelle, Kunimitsu, Baek, Angel, Jun, Wang, Lee, Jack-2, P.Jack, Devil, Ganryu, Roger or Alex: their Tekken Tag Tournament ending plays in Tekken 3's engine, on its TTT stage, in place of the ending movie. Fifteen endings so far. With the PS2 disc, Unknown's ending movie plays too. | None: it plays over Tekken 3's music, or the ending's original music with your **Tekken Tag Tournament (USA) PS2 disc** (SLUS-20001), which also gives Ganryu's bouquet and Unknown's ending movie |
 
 Jin's red lightning, an add-on until 1.3.0, is now part of **TTT Hitspark** (see [Features](#the-tag-tournament-roster)).
 
@@ -133,7 +135,6 @@ builds the add-ons of your PC folder into the APK too: only what an add-on puts 
 ## Coming in a future release
 
 - **More Tekken Tag Tournament endings** for TTT Cinematics.
-- **PS2 strong-hit sparks** for the rest of the cast.
 - **More Tekken 5 DR characters**, one at a time.
 
 ---
@@ -145,8 +146,8 @@ builds the add-ons of your PC folder into the APK too: only what an add-on puts 
 | **Tekken 3** (PlayStation) | USA **SLUS-00402**, Europe **SCES-01237** or Japan **SLPS-01300** (Redump "Tekken 3 (USA)", "(Europe)" or "(Japan)"): a `.cue` with its `.bin` files, one `.bin` per track or a single `.bin` holding all three. The setup converts the European and Japanese discs for the game, which is the USA version: menus and texts in English. With the Japanese disc, the opening and Xiaoyu's ending keep their Japanese text, and Anna's ending is the Japanese one, uncut |
 | **Tekken Tag Tournament arcade ROM** | For the TTT characters, the [TTT stages](#ttt-stages) and their music; with the Tekken 5 DR content, Devil Jin's model is built from it and from the PSP disc, so keep it where the setup found it (the setup asks for it again when it has moved). `tektagt.zip`: MAME set `tektagt`, *Tekken Tag Tournament (World, TEG2/VER.C1, set 1)*, or `tektagtuc1` *(US, TEG3/VER.C1)*, `tektagtub` *(US, TEG3/VER.B)*, `tektagtjc1` *(Japan, TEG1/VER.C1)*, **non-merged** (a merged zip holding one of them works too) |
 | **Tekken 3 arcade ROM** *(optional)* | `tekken3.zip`: MAME set `tekken3`, *Tekken 3 (World, TET2/VER.E1)*, for the [arcade stages](#arcade-stages), the arcade's 2D art (fonts, round timer and round marks, the select screen) and the arcade difficulty levels. Without it, an update keeps the arcade stages an earlier setup made |
-| **Tekken Tag Tournament** (PlayStation 2) *(optional)* | USA, **SLUS-20001**, version 1.00 or 2.00 (Greatest Hits): a `.cue`/`.bin` or `.iso`. Adds the PS2 version of the [TTT stages](#ttt-stages)' music (BGM SELECT: REMIXED; about 60 MB copied beside the game), the PS2 effects (PS2 EFFECTS: Devil's and Angel's lasers, the Mishimas' and Unknown's strong-hit sparks, Unknown's katana and dagger) and, with TTT Cinematics, the endings' music, Ganryu's bouquet and Unknown's ending movie. Unknown's movie is read from version 1.00; version 2.00 has not been checked. Without the disc, the TTT stages play their arcade music and the effects stay the arcade's |
-| **Tekken: Dark Resurrection** (PSP) *(optional, experimental)* | USA, **ULUS-10139**, as an `.iso`. For the [Tekken 5 DR Content](#tekken-5-dr-content-experimental) add-on: for now Devil Jin, and Jin's and Paul's Tekken 5 DR movesets (a few minutes to convert; Devil Jin also needs `tektagt.zip`). Needs the TTT1 characters and **PPSSPP** on the computer that runs the setup, installed or portable, on any drive: its `assets/vfpu` tables compute DR's animations exactly as the PSP does. The setup looks for it; if it doesn't find it, click **Browse** beside **PPSSPP folder** and choose PPSSPP's folder (on Linux, its assets folder; an AppImage must be extracted first with `--appimage-extract`), or set `PPSSPP_VFPU` to its `assets/vfpu` folder. Nothing from PPSSPP is copied |
+| **Tekken Tag Tournament** (PlayStation 2) *(optional)* | USA, **SLUS-20001**, version 1.00 or 2.00 (Greatest Hits): a `.cue`/`.bin` or `.iso`. Adds the PS2 version of the [TTT stages](#ttt-stages)' music (BGM SELECT: REMIXED; about 60 MB copied beside the game), the PS2 effects (PS2 EFFECTS: Devil's and Angel's lasers, the fighters' PS2 strong-hit effects, Unknown's katana and dagger) and, with TTT Cinematics, the endings' music, Ganryu's bouquet and Unknown's ending movie. Both versions give all of it. Without the disc, the TTT stages play their arcade music and the effects stay the arcade's |
+| **Tekken: Dark Resurrection** (PSP) *(optional, experimental)* | USA, **ULUS-10139**, as an `.iso`. For the [Tekken 5 DR Content](#tekken-5-dr-content-experimental) add-on: for now Devil Jin, and Jin's, Paul's and King's Tekken 5 DR movesets (a few minutes to convert; Devil Jin also needs `tektagt.zip`). Needs the TTT1 characters and **PPSSPP** on the computer that runs the setup, installed or portable, on any drive: its `assets/vfpu` tables compute DR's animations exactly as the PSP does. The setup looks for it; if it doesn't find it, click **Browse** beside **PPSSPP folder** and choose PPSSPP's folder (on Linux, its assets folder; an AppImage must be extracted first with `--appimage-extract`), or set `PPSSPP_VFPU` to its `assets/vfpu` folder. Nothing from PPSSPP is copied |
 
 The exact versions:
 
@@ -177,9 +178,9 @@ On macOS or Linux without the setup window, drag each file onto the terminal win
 1. Install the tools with [Homebrew](https://brew.sh):
    ```bash
    xcode-select --install
-   brew install cmake ninja sdl3 python@3.13 python-tk@3.13
+   brew install cmake ninja sdl3
    ```
-   `python-tk` gives the setup its window; without it, the setup asks its questions in Terminal instead. MAME is not needed: the TTT1 characters, the arcade difficulty levels and the arcade stages come straight from your ROM zips.
+   The release ZIP brings its own Python. With a `git clone`, also `brew install python@3.13 python-tk@3.13`: `python-tk` gives the setup its window; without it, the setup asks its questions in Terminal instead. MAME is not needed: the TTT1 characters, the arcade difficulty levels and the arcade stages come straight from your ROM zips.
 2. Get the mod: download **Tekken3Expanded-x.y.z-macOS.zip** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract it, or
    ```bash
    git clone https://github.com/omarma/tekken3-expanded.git
@@ -189,10 +190,10 @@ On macOS or Linux without the setup window, drag each file onto the terminal win
 
 ## Install on Windows
 
-1. Install [Python](https://www.python.org/downloads/) 3.13 (3.10 to 3.15 work). In the installer, keep **py launcher** and **tcl/tk and IDLE** ticked. Nothing else is needed: the setup downloads its own compiler, without installing it on the system and without admin rights.
-2. `git clone https://github.com/omarma/tekken3-expanded.git`, or download **Tekken3Expanded-x.y.z-Windows.zip** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract **all** of it with [7-Zip](https://www.7-zip.org/). Do not start the setup from inside the ZIP (double-clicking it in the ZIP's window): Windows then runs it from a temporary folder holding only part of the files. Windows' own extractor can silently skip files whose path is too long: the setup then stops with a confusing error.
+1. Download **Tekken3Expanded-x.y.z-Windows.zip** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest). It brings its own Python: nothing to install. The setup downloads its own compiler (about 210 MB, once), without installing it on the system and without admin rights. With a `git clone` instead, install [Python](https://www.python.org/downloads/) 3.13 (3.10 to 3.15 work) first; in the installer, keep **py launcher** and **tcl/tk and IDLE** ticked.
+2. Extract **all** of the ZIP with [7-Zip](https://www.7-zip.org/) (or `git clone https://github.com/omarma/tekken3-expanded.git`). Do not start the setup from inside the ZIP (double-clicking it in the ZIP's window): Windows then runs it from a temporary folder holding only part of the files. Windows' own extractor can silently skip files whose path is too long: the setup then stops with a confusing error.
 3. Put the `tekken3-expanded` folder on a short path without special characters, outside OneDrive (for example `C:\Games\tekken3-expanded`): the build creates deep paths that Windows may refuse otherwise.
-4. Double-click **Setup Tekken 3.cmd**. The setup downloads its own compiler, then asks for your files (see [Where to put your game files](#where-to-put-your-game-files)).
+4. Double-click **Setup Tekken 3.cmd** (or **Tekken 3 Expanded.exe**). The setup asks for your files, then downloads its own compiler (see [Where to put your game files](#where-to-put-your-game-files)).
 5. When it is done, the game's launcher opens: click **PLAY**. Next time, double-click **Tekken 3 Expanded.exe** in the same folder (see [The launcher](#the-launcher)). You can pin it to Start or send a shortcut to the desktop.
 
 ## Install on Linux (experimental)
@@ -202,23 +203,23 @@ The setup builds the game natively for your Linux, as on a Mac: no Wine, no Prot
 1. Install the tools. The setup checks them and prints this command for your distribution if something is missing.
    - **Ubuntu, Debian, Linux Mint, Pop!_OS:**
      ```bash
-     sudo apt install build-essential cmake ninja-build pkg-config python3-venv python3-tk libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev
+     sudo apt install build-essential cmake ninja-build pkg-config libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev
      ```
    - **Arch, EndeavourOS, Manjaro:**
      ```bash
-     sudo pacman -S --needed base-devel cmake ninja python tk sdl3 libx11 libxext libxrandr libxcursor libxi libxkbcommon libpulse alsa-lib
+     sudo pacman -S --needed base-devel cmake ninja sdl3 libx11 libxext libxrandr libxcursor libxi libxkbcommon libpulse alsa-lib
      ```
    - **Fedora:**
      ```bash
-     sudo dnf install gcc gcc-c++ cmake ninja-build pkgconf-pkg-config python3 python3-tkinter libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel libXi-devel libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel libdecor-devel mesa-libGL-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel alsa-lib-devel pulseaudio-libs-devel dbus-devel systemd-devel
+     sudo dnf install gcc gcc-c++ cmake ninja-build pkgconf-pkg-config libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel libXi-devel libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel libdecor-devel mesa-libGL-devel mesa-libEGL-devel mesa-libgbm-devel libdrm-devel alsa-lib-devel pulseaudio-libs-devel dbus-devel systemd-devel
      ```
-   The development files (`-dev`, `-devel`) are for SDL3, which the setup builds itself when your distribution has no SDL3 3.4 or later: without them the game would have no window and no sound. The Tk package gives the setup its window; without it, the setup asks its questions in the terminal, for the same files and add-ons. In a folder already set up, `./"Setup Tekken 3.sh" --choose-files` asks for them again, for example to add the PS2 or PSP disc later. MAME is not needed.
-2. Get the mod: `git clone https://github.com/omarma/tekken3-expanded.git`, or download **Tekken3Expanded-x.y.z-Linux.zip** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract all of it (`unzip`, or your file manager).
+   The development files (`-dev`, `-devel`) are for SDL3, which the setup builds itself when your distribution has no SDL3 3.4 or later: without them the game would have no window and no sound. The release brings its own Python, with the Tk that gives the setup its window. With a `git clone`, also install Python and Tk (`python3-venv python3-tk`; Arch: `python tk`; Fedora: `python3 python3-tkinter`); without Tk, the setup asks its questions in the terminal, for the same files and add-ons. In a folder already set up, `./"Setup Tekken 3.sh" --choose-files` asks for them again, for example to add the PS2 or PSP disc later. MAME is not needed.
+2. Get the mod: download **Tekken3Expanded-x.y.z-Linux.tar.xz** (or the `.zip`) from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract all of it (`tar xf`, or your file manager), or `git clone https://github.com/omarma/tekken3-expanded.git`.
 3. In a terminal, in the `tekken3-expanded` folder:
    ```bash
    ./"Setup Tekken 3.sh"
    ```
-   (if it says *Permission denied*, the extractor dropped the executable flag: run `bash "Setup Tekken 3.sh"` instead). Choose your files (see [Where to put your game files](#where-to-put-your-game-files)), tick the add-on if you want it, and start. Only Python packages are downloaded, into `.setup/venv`; nothing is installed on the system.
+   (if it says *Permission denied*, the extractor dropped the executable flag: run `bash "Setup Tekken 3.sh"` instead). Choose your files (see [Where to put your game files](#where-to-put-your-game-files)), tick the add-on if you want it, and start. Nothing is downloaded or installed on the system (with a `git clone`, only Python packages, into `.setup/venv`).
 4. When it is done, the game's launcher opens: click **PLAY**. Next time, start **Tekken 3 Expanded** from your applications menu, or run `./"Tekken 3 Expanded.sh"` in the folder (see [The launcher](#the-launcher)). The menu entry is `~/.local/share/applications/tekken3-expanded.desktop`; delete it if you remove the folder.
 
 The game, its memory cards and its settings all stay in the `tekken3-expanded` folder, as on Windows and macOS. It uses OpenGL; on Wayland desktops SDL may open its window through XWayland, which is expected.
@@ -260,7 +261,7 @@ To update, update the folder on the PC, then copy it to the Deck again.
    sudo pacman -Syu
    sudo pacman -S --needed base-devel cmake ninja git python tk sdl3 libx11 libxext libxrandr libxcursor libxi libxkbcommon libpulse alsa-lib
    ```
-4. Download **Tekken3Expanded-x.y.z-Linux.zip** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract it to `/home/deck/Games/tekken3-expanded`. Then, still inside the container:
+4. Download **Tekken3Expanded-x.y.z-Linux.tar.xz** from the [latest release](https://github.com/omarma/tekken3-expanded/releases/latest) and extract it to `/home/deck/Games/tekken3-expanded`. Then, still inside the container:
    ```bash
    cd /home/deck/Games/tekken3-expanded
    ./"Setup Tekken 3.sh"
@@ -292,7 +293,9 @@ If something goes wrong, please tell me in an [issue](https://github.com/omarma/
 **Build Android APK** makes the game for an Android phone: an APK file you install on the phone. It is the same game, with the characters and add-ons you choose, built on your computer from your own files. It needs no PC install: it asks for your files itself.
 
 **What you need:**
-- A Mac or a Windows PC to build it, prepared as for the PC game: on macOS, the Homebrew tools of [Install on macOS](#install-on-macos) step 1; on Windows, Python as in [Install on Windows](#install-on-windows) step 1.
+- A Mac or a Windows PC to build it, with Python 3.13 (3.10 to 3.15 work): the Android ZIP does not bring its own, unlike the PC ones.
+  - On Windows, install [Python](https://www.python.org/downloads/); in the installer, keep **py launcher** and **tcl/tk and IDLE** ticked. The setup downloads the compiler itself (about 210 MB, once).
+  - On macOS, with [Homebrew](https://brew.sh): `xcode-select --install`, then `brew install cmake ninja python@3.13 python-tk@3.13`.
 - Your game files, as for the PC game (see [What you need](#what-you-need)).
 - A 64-bit Android phone (arm64) with Android 9 or later. A controller is recommended; touch controls are built in.
 - About 7 GB free on the computer the first time: the setup downloads Google's Android tools (about 1 GB) and a portable Java if you have none, into `.setup/android`. Nothing is installed on the system.
@@ -317,11 +320,46 @@ The first start copies the game data out of the APK, with a progress bar. Later 
 
 ## The launcher
 
-The setup puts **Tekken 3 Expanded** (`.exe` on Windows, `.app` on macOS, `.sh` and an applications-menu entry on Linux) next to the setup script: double-click it to play; it opens the setup instead when an update needs it. **Setup Tekken 3** always opens the setup window, to set up again or change your files and options.
+**Tekken 3 Expanded** (`.exe` on Windows, `.app` on macOS, `.sh` on Linux, where the setup also adds an applications-menu entry) sits next to the setup script: double-click it to play; it opens the setup instead when the game is not set up yet or an update needs it. **Setup Tekken 3** always opens the setup window, to set up again or change your files and options.
 
 The game opens on its launcher, where you set the controls, the display and the audio, then click **PLAY**. To go straight into the game, tick **Skip launcher on boot**. To bring the launcher back, in Terminal or the command prompt, in the `tekken3-expanded` folder, run `"Setup Tekken 3.cmd" --settings` (macOS: `./"Setup Tekken 3.command" --settings`, Linux: `./"Setup Tekken 3.sh" --settings`), then untick it.
 
 The mouse pointer over the game window is set by **Mouse cursor** in the launcher's display settings: **Hidden when idle** (the default: it disappears after 3 seconds without moving the mouse), **Hidden in fullscreen**, **Always hidden** or **Visible**.
+
+## Command line
+
+**Tekken 3 Expanded** also sets the game up without a window and without a question, for game launchers and scripts: give it your files, and it builds the game (or skips that when it is already built from them), then starts it. In the `tekken3-expanded` folder (Windows: `"Tekken 3 Expanded.exe"`; macOS: `"./Tekken 3 Expanded.app/Contents/MacOS/Tekken 3 Expanded"`):
+
+```bash
+./"Tekken 3 Expanded.sh" --prepare --disc "Tekken 3 (USA).cue" --ttt-rom tektagt.zip --t3-rom tekken3.zip
+./"Tekken 3 Expanded.sh" --play
+```
+
+On Windows, a launcher or a script (a `.cmd` file, a program) waits for `Tekken 3 Expanded.exe`, but a console where you type it does not: it is a program without a console window, so that a double-click opens none. In a console, start it with `start "" /wait` (cmd) or end the line with `| Write-Output` (PowerShell): the console then shows the setup's lines until it is done and keeps its exit code. Without them, the prompt comes back at once and the lines arrive under it.
+
+```bat
+start "" /wait "Tekken 3 Expanded.exe" --prepare --disc "Tekken 3 (USA).cue" --ttt-rom tektagt.zip --t3-rom tekken3.zip
+```
+
+```powershell
+& ".\Tekken 3 Expanded.exe" --prepare --disc "Tekken 3 (USA).cue" --ttt-rom tektagt.zip --t3-rom tekken3.zip | Write-Output
+```
+
+| Option | What it does |
+|---|---|
+| `--disc FILE` | The Tekken 3 disc (`.cue`, `.bin` or `.iso`). Left out: the one of the last setup |
+| `--ttt-rom FILE` | `tektagt.zip`: the Tekken Tag Tournament content |
+| `--t3-rom FILE` | `tekken3.zip` |
+| `--ttt-ps2 FILE` | The Tekken Tag Tournament PS2 disc (needs `--ttt-rom`) |
+| `--dr-psp FILE`, `--ppsspp FOLDER` | The Dark Resurrection PSP disc and, if the setup does not find it, PPSSPP's folder (needs `--ttt-rom`) |
+| `--ttt-cinematics` | The TTT Cinematics add-on |
+| `--skip-addon ID` | Leaves out one of the [optional add-ons](#optional-add-ons) in `addons/` (repeat it for more) |
+| `--allow-downloads` | Windows: lets the setup download its compiler (about 210 MB, once). Without it, a PC that does not have it yet stops with a message |
+| `--prepare` | Sets up, then stops instead of starting the game |
+| `--play` | Starts the game straight away, without its launcher |
+| `--launcher=auto` | Opens the game's launcher first, unless **Skip launcher on boot** is ticked in it (`always`: even then; `never`: the default) |
+
+An empty value (`--t3-rom=`) is the same as leaving the option out. While it works, the setup prints `progress <0 to 1> <step>` lines; when it is done, it leaves `.setup/complete.json`. Exit codes: 0 done; 1 the setup failed (the last line says why, and the line `Log:` names the full log); 2 a wrong option; 3 one of the files given is not the right one (the last line is `wrong-input <option> <reason>`); 4 `--play` found nothing set up in the folder. `recomplauncher.json` describes these options in [RecompLauncher](https://recomplauncher.com)'s open format: from there, **Play** opens the game's launcher first, and a setting on the game's page goes straight into the game instead.
 
 ## Updating to a new version
 
@@ -331,6 +369,11 @@ Update the folder you already set up: no full reinstall. The setup keeps its too
    - with git: `git pull` in the folder;
    - with a ZIP (the one for your system: Windows, macOS, Linux or Android): extract it, then copy **the contents** of its `tekken3-expanded-x.y.z` folder into your existing folder, replacing every file (7-Zip: *Yes to All*).
 2. Start **Setup Tekken 3.cmd** (or **Setup Tekken 3.command**, or **Setup Tekken 3.sh**). The setup window opens with your files already filled in: click **Update & play**. Changes to the TTT1 characters are applied to your install, without a new import when the update allows it; otherwise the setup imports them again from your `tektagt.zip`. When the arcade stages change, the setup converts them again from your `tekken3.zip` (a few seconds). An install set up with `tekken3.zip` before the arcade stages existed gets them at its next update; to add them to an install set up without it, choose `tekken3.zip` in the setup window. The same goes for the TTT stages and their music with your `tektagt.zip`: an install with the TTT1 characters gets them at its next update.
+
+**From 1.6.0 to 1.6.5:**
+- **Update & play** brings the TTT1 characters up to date without a new import and rebuilds the TTT endings (Roger's and Alex's join them). With your Tekken Tag Tournament PS2 disc it also reads every fighter's PS2 strong-hit effect. With the Tekken 5 DR content it converts the DR movesets again and adds King's: about 5 minutes then.
+- The PC ZIPs now bring their own Python: the one you installed for 1.6.0 is no longer needed by a folder updated from a ZIP. A `git clone` and the Android ZIP still use it.
+- With TMST's add-on: keep it up to date (1.2.0).
 
 **From 1.5.1 or 1.5.0 to 1.6.0:**
 - **Update & play** brings the TTT1 characters up to date without a new import, converts the Tekken 3 arcade stages again from your `tekken3.zip` (with the arcade's 2D art) and rebuilds the TTT endings (Ganryu's joins them, and Unknown's ending movie with your PS2 disc). With the Tekken 5 DR content it also makes Devil Jin and Paul's DR moveset: about 5 minutes then, up to 8 on a slower PC; about a minute without it.
@@ -380,7 +423,7 @@ A finished install takes several GB, but only part of it is the game. Inside the
 | `build-release` | The game, its mods and the imported TTT characters | Yes |
 | `disc` | The setup's copy of your Tekken 3 disc, read by the game | Yes |
 | `saves` | Your memory cards | Yes |
-| `.setup/venv`, `.setup/ready.json` | What lets **Tekken 3 Expanded** start the game directly | Yes |
+| `runtime` (`.setup/venv` with a `git clone`), `.setup/ready.json` | The setup's Python, and what lets **Tekken 3 Expanded** start the game directly | Yes |
 | `.setup/tools`, `.setup/downloads` | Windows only: the compiler the setup downloaded | No |
 | `.setup/android` | Android only: the Android tools and **the APK's signing key** (keep `release.keystore`) | For the APK |
 | `.setup/android/downloads` | Android only: the Android tools' archives, already unpacked | No |

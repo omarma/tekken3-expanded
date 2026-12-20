@@ -17,8 +17,8 @@ release.password
 /.runtime/
 /Play Tekken 3.exe
 /Tekken 3 Expanded.exe
-/Tekken 3 Expanded.app/
-/Tekken 3 Expanded.sh
+# The release's Python (tools/release/export.py puts it in the ZIPs)
+/runtime/
 /psxrecomp/generated/
 /psxrecomp/recompiler/build*/
 /psxrecomp/recompiler/lib/rabbitizer/include/generated/
@@ -69,3 +69,4 @@ packaging/macos/icon.png
 packaging/macos/icon.icns
 *.apk
 toolchain.broken
+/.release-cache/

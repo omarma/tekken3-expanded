@@ -14,7 +14,7 @@ endif()
 
 if(WIN32)
     add_executable(tekken3-play WIN32 launcher/bootstrap.c)
-    target_link_libraries(tekken3-play PRIVATE user32)
+    target_link_libraries(tekken3-play PRIVATE user32 shell32)
     set_target_properties(tekken3-play PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
     # The T3E icon (launcher/icon.rc) on both executables, when a resource
     # compiler is there; without one they keep the default icon.
@@ -84,6 +84,12 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_high_vram_test.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_arcade_stages.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_arcade_cameras.c"
+    # The mod's log: one line per event on stderr, the trace topics.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_log.c"
+    # Where the game is: the scene, the mode, who drives each side (read only).
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_context.c"
+    # Ogre's hands in the game's cutscene before True Ogre, as on the arcade board.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ogre_scene.c"
 )
 # A folder of content put beside the game at each link, as mods/<name>.
 # MARKER: the file the folder's maker writes last. Without it there is nothing
@@ -131,14 +137,10 @@ add_custom_command(TARGET psx-runtime POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ARCADE_STAGES_PACKAGE}" "$<TARGET_FILE_DIR:psx-runtime>/mods/packages/tekken3.stage.arcade-stages/1.0.0/manifest.toml"
     COMMENT "Staging the Arcade Stages package"
     VERBATIM)
-tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/arcade-stages/pack" arcade-stages
-    MARKER version.txt REPLACE COMMENT "Staging the arcade stage packs")
-# TTT Stages (TTT Stages S3): the TTT stage packs (tools/arcade_stages/pack.py
-# --game ttt, from the player's tektagt.zip), drawn by the same engine when the
-# TTT1 package's feature ttt-stages is on; staged beside the game as
-# mods/ttt-stages, never committed.
-tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/pack" ttt-stages
-    MARKER version.txt REPLACE COMMENT "Staging the TTT stage packs")
+# The arcade stage packs, and TTT's (TTT Stages S3: tools/arcade_stages/pack.py
+# --game ttt, from the player's tektagt.zip, drawn by the same engine when the
+# TTT1 package's feature ttt-stages is on), are staged with the setup's other
+# content below (tools/content_registry.json).
 # Tekken-only hooks inside the shared psxrecomp runtime (upstream guards them
 # with TEKKEN3_LAUNCHER, which also brings its launcher).
 target_compile_definitions(psx-runtime PRIVATE TEKKEN3_RUNTIME=1)
@@ -528,9 +530,29 @@ set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS
 option(TEKKEN3_TTT1_CHARACTERS "Build the TTT1 characters mod" ON)
 if(TEKKEN3_TTT1_CHARACTERS)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_mod.c")
+    # Glows on the grafted models: Yoshimitsu's sword, the Supercharge (red on DR moves), their sparks.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_glows.c")
+    # Natives on their TTT1 models, the Devil Jin easter egg, Jin's DR body.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_native_models.c")
+    # The Embu (attract mode) with guests and natives on their TTT1 models.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_embu.c")
+    # Command icons, COMMAND LIST, COMBO TRAINING and ATTACK DATA of the grafted fighters.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_practice.c")
+    # Wings and hands of the grafted models.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_hands.c")
+    # Faces of the grafted models: expressions, reflections, the natives' faces and cries.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_faces.c")
+    # Weapons, tail, hilt and accessory springs of the grafted models.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_accessories.c")
+    # Readers of a guest's model files.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_model_files.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_renderer.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_motion.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_combat.c")
+    # The strong-hit effects (32 x 32 guest packs, TTT Hitspark, PS2 EFFECTS).
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_hit_effects.c")
+    # The CPU's spacing table and Tekken Force's boss routes, with rows for the guests.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_cpu.c")
     # Dark Resurrection's move cameras on a DR moveset (<prefix>-camera.txt).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_camera.c")
     # The hands of a model on its DR moves (<prefix>-hands.bin).
@@ -567,25 +589,20 @@ if(TEKKEN3_TTT1_CHARACTERS)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_voices.c")
     # TTT stage music (TTT Stages S5), mixed by the voices' spu_render wrapper.
     # Its file is made from the player's tektagt.zip
-    # (tools/ttt_stages/music_install.py), staged beside the game as
-    # mods/ttt-music, never committed.
+    # (tools/ttt_stages/music_install.py), and their PS2 version (BGM SELECT:
+    # REMIXED) and Devil's and Angel's PS2 laser textures from the player's TTT
+    # PS2 disc: staged with the setup's other content below.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt_music.c")
-    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/music-pack" ttt-music
-        MARKER version.txt REPLACE COMMENT "Staging the TTT stage music")
-    # Their PS2 version (BGM SELECT: REMIXED), copied from the player's TTT
-    # PS2 disc (tools/ttt_stages/ps2_music_install.py) as mods/ttt-ps2-music.
-    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-stages/ps2-music-pack" ttt-ps2-music
-        MARKER version.txt REPLACE COMMENT "Staging the TTT stage PS2 music")
-    # Devil's and Angel's PS2 laser textures, read on the same disc
-    # (tools/ps2/ttt_laser_install.py) as mods/ttt-ps2-laser, never committed.
-    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt-ps2/laser-pack" ttt-ps2-laser
-        MARKER version.txt REPLACE COMMENT "Staging Devil's and Angel's PS2 laser textures")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_sfx.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_selector.c")
     # Natives on their TTT1 moves, chosen on the selector's MOVESET card
     # (src/tekken3_native_moves.c), drawn in the display list 8007E0B8 hands over.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_native_moves.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_roster.c")
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_catalog.c")
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_tiles.c")
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_modes.c")
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_fight_setup.c")
     # The cinematic engine's hooks (TTT Cinematics: the TTT endings and Embu),
     # and phase 20's reload (0x8002A40C, src/tekken3_native_moves.c).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_hooks.c")
@@ -610,6 +627,9 @@ if(TEKKEN3_TTT1_CHARACTERS)
     tekken3_wrap_symbol(func_80031BFC DEFINED_IN "${TTT1_PUSH_HOOKS}")
     tekken3_wrap_symbol(func_8003172C DEFINED_IN "${TTT1_PUSH_HOOKS}")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_records.c")
+    # Who a player is, one record a player, which the mod's questions of who
+    # a player is read.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_player.c")
 else()
     # What the always-built code calls in the mod's sources (B88,
     # tools/test_ttt1_off_link.py).
@@ -678,18 +698,8 @@ tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/xiaoyu-cherry-blosso
     COMMENT "Staging Xiaoyu Cherry Blossom Ribbon textures")
 tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/anna-jessica-rabbit" anna-jessica-rabbit
     COMMENT "Staging Anna Jessica Rabbit textures")
-# Arcade CPU levels come from the player's own ROMs (tools/difficulty/import.py)
-# and are never committed: staged only when the import has been run.
-set(TEKKEN3_DIFFICULTY_LEVELS "${CMAKE_CURRENT_SOURCE_DIR}/workspace/difficulty/levels.bin")
-if(EXISTS "${TEKKEN3_DIFFICULTY_LEVELS}")
-    set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${TEKKEN3_DIFFICULTY_LEVELS}")
-    add_custom_command(TARGET psx-runtime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:psx-runtime>/mods/difficulty"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${TEKKEN3_DIFFICULTY_LEVELS}"
-            "$<TARGET_FILE_DIR:psx-runtime>/mods/difficulty/levels.bin"
-        COMMENT "Staging arcade CPU difficulty levels"
-        VERBATIM)
-endif()
+# Arcade CPU levels come from the player's own ROMs (tools/difficulty/import.py):
+# staged with the setup's other content below, only when the import has been run.
 file(GLOB TEKKEN3_GALLERY_ASSETS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/mods/assets/outfit-menu/*")
 file(GLOB TEKKEN3_KUMA_ASSETS CONFIGURE_DEPENDS
@@ -732,10 +742,52 @@ if(TEKKEN3_TTT1_CHARACTERS)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DR_PACKAGE}" "$<TARGET_FILE_DIR:psx-runtime>/mods/packages/tekken3.character.dr/1.0.0/manifest.toml"
         COMMENT "Staging the TTT1 characters, TTT Cinematics and Tekken 5 DR Content packages"
         VERBATIM)
-    # TTT1 guests gathered by tools/ttt1_stage_roster.py, switched at the selector.
-    tekken3_stage_pack("${CMAKE_CURRENT_SOURCE_DIR}/workspace/ttt1-import/roster" ttt1
-        MARKER guests.txt COMMENT "Staging private TTT1 guests")
 endif()
+
+# The content the setup makes from the player's files, one entry each in
+# tools/content_registry.json, staged beside the game as mods/<name> (PC and
+# Android), never committed: the folder the setup wrote (tekken3_stage_pack:
+# nothing before its marker is there), for stage "always", and for "ttt1" in
+# a build with the TTT1 characters (TTT1 guests gathered by
+# tools/ttt1_stage_roster.py, switched at the selector; TTT's music, the PS2
+# music and effects); for "file", the marker alone. The setup puts the "setup"
+# ones there itself.
+set(TEKKEN3_CONTENT_REGISTRY "${CMAKE_CURRENT_SOURCE_DIR}/tools/content_registry.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TEKKEN3_CONTENT_REGISTRY}")
+file(READ "${TEKKEN3_CONTENT_REGISTRY}" _content_registry)
+string(JSON _content_count LENGTH "${_content_registry}" contents)
+math(EXPR _content_last "${_content_count} - 1")
+foreach(_content RANGE ${_content_last})
+    string(JSON _content_stage GET "${_content_registry}" contents ${_content} stage)
+    if(_content_stage STREQUAL "setup" OR (_content_stage STREQUAL "ttt1" AND NOT TEKKEN3_TTT1_CHARACTERS))
+        continue()
+    endif()
+    string(JSON _content_made GET "${_content_registry}" contents ${_content} made)
+    string(JSON _content_installed GET "${_content_registry}" contents ${_content} installed)
+    string(JSON _content_marker GET "${_content_registry}" contents ${_content} marker)
+    string(JSON _content_staging GET "${_content_registry}" contents ${_content} staging)
+    set(_content_folder "${CMAKE_CURRENT_SOURCE_DIR}/${_content_made}")
+    if(_content_stage STREQUAL "file")
+        if(EXISTS "${_content_folder}/${_content_marker}")
+            set_property(TARGET psx-runtime APPEND PROPERTY LINK_DEPENDS "${_content_folder}/${_content_marker}")
+            add_custom_command(TARGET psx-runtime POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:psx-runtime>/${_content_installed}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_content_folder}/${_content_marker}"
+                    "$<TARGET_FILE_DIR:psx-runtime>/${_content_installed}/${_content_marker}"
+                COMMENT "${_content_staging}"
+                VERBATIM)
+        endif()
+    else()
+        string(JSON _content_replace GET "${_content_registry}" contents ${_content} replace)
+        string(REGEX REPLACE "^mods/" "" _content_name "${_content_installed}")
+        set(_content_mode "")
+        if(_content_replace)
+            set(_content_mode REPLACE)
+        endif()
+        tekken3_stage_pack("${_content_folder}" ${_content_name}
+            MARKER ${_content_marker} ${_content_mode} COMMENT "${_content_staging}")
+    endif()
+endforeach()
 
 tekken3_stage_addons()
 

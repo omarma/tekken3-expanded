@@ -39,8 +39,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Cine"
+#include "tekken3_log.h"
 
-enum { ACTORS_MAX=8, PLAYED=2, MODELS_MAX=8, FADES_MAX=64, BONES_MAX=32, CHANNELS=57, HAND_STEPS=512, WING_STEPS=1024 };
+enum { ACTORS_MAX=8, PLAYED=2, MODELS_MAX=8, FADES_MAX=64, BONES_MAX=32, CHANNELS=57, HAND_STEPS=2048, HAND_SHAPE_VERTICES=120, WING_STEPS=1024 };
 enum { SPARKS_MAX=64, SPRITES_MAX=64, SPRITE_POINTS_MAX=32, SWAPS_MAX=16, LOADS_MAX=2*(SWAPS_MAX+1), SHOWS_MAX=64, STORMS_MAX=64 };
 typedef struct { int from,to,a,b; } Fade;
 /* `filter`: a screen filter over frames from..to (both drawn). */
@@ -56,7 +58,9 @@ typedef struct {
     char effect[512];
     int aura_from,aura_to,aura_step,aura_bones[BONES_MAX],aura_bone_count;
     int pose_first,pose_count; uint16_t (*poses)[CHANNELS];
-    struct { int frame,index; } hands[2][HAND_STEPS]; int hand_count[2];
+    struct { int frame,index,shape; } hands[2][HAND_STEPS]; int hand_count[2];
+    /* `hand-shapes`: per hand, vertex lists (x y z each) a `hand` step can name instead of a level. */
+    struct { int count,vertices; int16_t (*p)[3]; } shapes[2];
     /* `swap`: from each frame on, another character (segment i; -1 the actor's own). */
     struct { int frame; char character[32]; int costume; } swaps[SWAPS_MAX]; int swap_count;
     /* `hide` / `show`: from each frame on, drawn or not (shown before the first). */
@@ -101,7 +105,7 @@ static void (*done)(void);
 
 static void cine_free(Cine *c) {
     if(!c) return;
-    for(int i=0;i<ACTORS_MAX;i++) free(c->actors[i].poses);
+    for(int i=0;i<ACTORS_MAX;i++) { free(c->actors[i].poses); free(c->actors[i].shapes[0].p); free(c->actors[i].shapes[1].p); }
     for(int i=0;i<c->sprite_count;i++) free(c->sprites[i].p);
     free(c->cam); free(c);
 }
@@ -138,7 +142,7 @@ static int block(FILE *f,int n,int width,void *out,int as16) {
 }
 static Cine *cine_read(const char *path) {
     FILE *f=fopen(path,"r");
-    if(!f) { fprintf(stderr,"Cine: no %s\n",path); return NULL; }
+    if(!f) { LOG_WARNING("no %s",path); return NULL; }
     Cine *c=calloc(1,sizeof *c);
     if(!c) { fclose(f); return NULL; }
     snprintf(c->dir,sizeof c->dir,"%s",path);
@@ -154,7 +158,7 @@ static Cine *cine_read(const char *path) {
         if(!n) continue;
         Actor *a;
         if(!strcmp(w[0],"cine") && n==2) version=num(w[1]);
-        else if(!version) { fprintf(stderr,"Cine: %s does not start with \"cine 1\"\n",path); ok=0; }
+        else if(!version) { LOG_WARNING("%s does not start with \"cine 1\"",path); ok=0; }
         else if(!strcmp(w[0],"name") && n==2) snprintf(c->name,sizeof c->name,"%s",w[1]);
         else if(!strcmp(w[0],"length") && n==2) c->length=num(w[1]);
         else if(!strcmp(w[0],"arena") && n==2) c->arena=num(w[1]);
@@ -176,11 +180,20 @@ static Cine *cine_read(const char *path) {
             snprintf(a->models[a->model_count].prefix,sizeof a->models[0].prefix,"%s",w[2]);
             a->models[a->model_count++].frame=num(w[3]);
         }
-        else if(!strcmp(w[0],"hand") && n==5 && (a=actor_of(c,w[1])) && num(w[2])>=0 && num(w[2])<2) {
+        else if(!strcmp(w[0],"hand") && (n==5 || n==6) && (a=actor_of(c,w[1])) && num(w[2])>=0 && num(w[2])<2) {
             int h=num(w[2]);
             if(a->hand_count[h]<HAND_STEPS) {
-                a->hands[h][a->hand_count[h]].frame=num(w[3]); a->hands[h][a->hand_count[h]++].index=num(w[4]);
+                a->hands[h][a->hand_count[h]].frame=num(w[3]); a->hands[h][a->hand_count[h]].index=num(w[4]);
+                a->hands[h][a->hand_count[h]++].shape=n==6?num(w[5]):-1;
             }
+        }
+        else if(!strcmp(w[0],"hand-shapes") && n==5 && (a=actor_of(c,w[1])) && num(w[2])>=0 && num(w[2])<2) {
+            int h=num(w[2]),count=num(w[3]),vertices=num(w[4]);
+            free(a->shapes[h].p); a->shapes[h].p=NULL; a->shapes[h].count=a->shapes[h].vertices=0;
+            ok=count>0 && count<=HAND_STEPS && vertices>0 && vertices<=HAND_SHAPE_VERTICES
+               && (a->shapes[h].p=malloc(sizeof *a->shapes[h].p*(size_t)count*(size_t)vertices))
+               && block(f,count*vertices,3,a->shapes[h].p,1);
+            if(ok) { a->shapes[h].count=count; a->shapes[h].vertices=vertices; }
         }
         else if(!strcmp(w[0],"swap") && n==5 && (a=actor_of(c,w[1]))) {
             int frame=num(w[4]);
@@ -235,7 +248,7 @@ static Cine *cine_read(const char *path) {
             if(n!=8 || c->filter_count==FILTERS_MAX) ok=0;
             else c->filters[c->filter_count++]=(Filter){num(w[1]),num(w[2]),FILTER_IRIS,{num(w[4]),num(w[5]),num(w[6]),num(w[7])}};
         }
-        else if(!strcmp(w[0],"filter")) fprintf(stderr,"Cine: %s line %d: filter \"%s\" not played\n",path,lineno,n>3?w[3]:"");
+        else if(!strcmp(w[0],"filter")) LOG_INFO("%s line %d: filter \"%s\" not played",path,lineno,n>3?w[3]:"");
         else if(!strcmp(w[0],"stage-off") && (n==3 || n==4)) {
             if(n==4) c->stage_off_actor=num(w[3]);
             if(c->stage_off_count==STAGE_OFFS_MAX || c->stage_off_actor<0 || c->stage_off_actor>=PLAYED) ok=0;
@@ -296,20 +309,20 @@ static Cine *cine_read(const char *path) {
         }
         else if(!strcmp(w[0],"sound") || !strcmp(w[0],"devil")) {}
                                                          /* reserved: not played by version 1 */
-        else fprintf(stderr,"Cine: %s line %d: \"%s\" ignored\n",path,lineno,w[0]);
-        if(!ok) fprintf(stderr,"Cine: %s line %d: bad \"%s\"\n",path,lineno,w[0]);
+        else LOG_WARNING("%s line %d: \"%s\" ignored",path,lineno,w[0]);
+        if(!ok) LOG_WARNING("%s line %d: bad \"%s\"",path,lineno,w[0]);
     }
     fclose(f);
     if(ok && (version!=1 || c->length<=0 || c->actor_count<1)) {
-        fprintf(stderr,"Cine: %s: version %d, %d frames, %d actors: not playable\n",path,version,c->length,c->actor_count);
+        LOG_WARNING("%s: version %d, %d frames, %d actors: not playable",path,version,c->length,c->actor_count);
         ok=0;
     }
     if(!ok) { cine_free(c); return NULL; }
-    fprintf(stderr,"Cine: %s \"%s\", %d frames, %d actors, camera %d frames, %d fades, %d filters, %d sparks, %d sprite blocks, %d character changes\n",
+    LOG_INFO("%s \"%s\", %d frames, %d actors, camera %d frames, %d fades, %d filters, %d sparks, %d sprite blocks, %d character changes",
             path,c->name,c->length,c->actor_count,c->cam_count,c->fade_count,c->filter_count,c->spark_count,c->sprite_count,
             c->actors[0].swap_count+c->actors[1].swap_count);
     if(c->actor_count>PLAYED)
-        fprintf(stderr,"Cine: actors %d and after are not drawn yet (two players only)\n",PLAYED);
+        LOG_WARNING("actors %d and after are not drawn yet (two players only)",PLAYED);
     return c;
 }
 
@@ -351,7 +364,7 @@ const char *tekken3_cine_model(unsigned player,int *known) {
     return out;
 }
 /* A player's hand level (0 open .. 3 fist; the pose of the model's own table nearest
- * to it is shown, tekken3_ttt1_mod.c hand_pose) at this frame,
+ * to it is shown, tekken3_ttt1_hands.c hand_pose) at this frame,
  * from its "hand" steps (the first one held before it), -1 for the game's own. */
 int tekken3_cine_hand(unsigned player,unsigned hand) {
     if(!playing || player>=PLAYED || player>=(unsigned)cine->actor_count || hand>1) return -1;
@@ -361,8 +374,22 @@ int tekken3_cine_hand(unsigned player,unsigned hand) {
     for(int i=0;i<a->hand_count[hand] && a->hands[hand][i].frame<=f;i++) out=a->hands[hand][i].index;
     return out;
 }
+/* The vertex list a player's hand shows at this frame instead of a pose of its model's table
+ * (`hand-shapes`, named by the `hand` step in force): its `*vertices` x y z, in the hand bone's
+ * frame, or NULL (the step's level, tekken3_cine_hand). Made for one model's hand: the caller
+ * shows it only on a list of as many vertices. */
+const int16_t (*tekken3_cine_hand_shape(unsigned player,unsigned hand,unsigned *vertices))[3] {
+    if(!playing || player>=PLAYED || player>=(unsigned)cine->actor_count || hand>1) return NULL;
+    const Actor *a=&cine->actors[player];
+    if(!a->hand_count[hand] || !a->shapes[hand].p) return NULL;
+    int f=frame_or_zero(),shape=a->hands[hand][0].shape;
+    for(int i=0;i<a->hand_count[hand] && a->hands[hand][i].frame<=f;i++) shape=a->hands[hand][i].shape;
+    if(shape<0 || shape>=a->shapes[hand].count) return NULL;
+    *vertices=(unsigned)a->shapes[hand].vertices;
+    return a->shapes[hand].p+(size_t)shape*(size_t)a->shapes[hand].vertices;
+}
 /* A player's wing pose at this frame (`wings`: an index into the model's wing table,
- * src/tekken3_ttt1_mod.c wings_step), the first step held before it; -1 for the game's own. */
+ * src/tekken3_ttt1_hands.c wings_step), the first step held before it; -1 for the game's own. */
 int tekken3_cine_wings(unsigned player) {
     if(!playing || player>=PLAYED || player>=(unsigned)cine->actor_count) return -1;
     const Actor *a=&cine->actors[player];
@@ -374,7 +401,7 @@ int tekken3_cine_wings(unsigned player) {
 /* A player's eyes at this frame (`eyes`, `face`): 1 closed (the blink image),
  * 0 open, CINE_FACE + n open on expression n (`face`, n > 0), -1 the game's
  * own (its blinking; before the first step of either), for the guests' faces
- * (src/tekken3_ttt1_mod.c, tekken3_ttt1_face_tick). */
+ * (src/tekken3_ttt1_faces.c, tekken3_ttt1_face_tick). */
 enum { CINE_FACE=0x100 };
 int tekken3_cine_eyes(unsigned player) {
     if(!playing || player>=PLAYED || player>=(unsigned)cine->actor_count) return -1;
@@ -434,7 +461,7 @@ int tekken3_cine_music_mix(int16_t *out,int frames,int audible,int gain,int *mut
             free(music); music=malloc((size_t)size);
             if(music && fread(music,1,(size_t)size,f)==(size_t)size) { music_frames=(uint32_t)(size/4); music_from=at[k]; }
             fclose(f);
-            fprintf(stderr,"Cine: music %s, %u frames from frame %d\n",paths[k],music_frames,music_from);
+            LOG_INFO("music %s, %u frames from frame %d",paths[k],music_frames,music_from);
         }
     }
     *mute=1;
@@ -518,7 +545,7 @@ static int cut_at(int f) {
  * 489, 621 and 1169). Paul's spark on Hwoarang (Embu, 1834) stayed on in
  * Jun's shot from 1849; the PS2 has none. Not while an aura plays: Kazuya's
  * lightning goes on across his ending's cuts. */
-enum { EFFECTS=0x800a3408u, LIGHT_TIMER=0x8009e5ecu }; enum { EFFECT_SIZE=0x40, EFFECT_COUNT=3 };
+enum { EFFECT_SIZE=0x40, EFFECT_COUNT=3 };
 static int cut_last=-1;
 static void cuts(void) {
     int f=tekken3_cine_engine_frame(),n=0;
@@ -530,10 +557,10 @@ static void cuts(void) {
         if(a->aura_bone_count && f>=a->aura_from && f<=a->aura_to) return;
     }
     for(uint32_t k=0;k<EFFECT_COUNT;k++)
-        if((int16_t)psx_mod_read_half(EFFECTS+k*EFFECT_SIZE+2)>0) { psx_mod_write_half(EFFECTS+k*EFFECT_SIZE+2,0); n++; }
+        if((int16_t)psx_mod_read_half(TEKKEN3_FX_SPRITES+k*EFFECT_SIZE+2)>0) { psx_mod_write_half(TEKKEN3_FX_SPRITES+k*EFFECT_SIZE+2,0); n++; }
     if(!n) return;
-    if((int32_t)psx_mod_read_word(LIGHT_TIMER)>1) psx_mod_write_word(LIGHT_TIMER,1);
-    fprintf(stderr,"Cine: cut at %d, %d hit effect(s) put out\n",f,n);
+    if((int32_t)psx_mod_read_word(TEKKEN3_LIGHT_TIMER)>1) psx_mod_write_word(TEKKEN3_LIGHT_TIMER,1);
+    LOG_INFO("cut at %d, %d hit effect(s) put out",f,n);
 }
 
 /* ---- Calling the game ---------------------------------------------------- */
@@ -551,11 +578,11 @@ static void cuts(void) {
 enum { ENTRY=0x80050450u, EPILOGUE=0x80050ec0u }; enum { FRAME=64, SCRATCH=32 };
 static int tracing(void) {
     static int t=-1;
-    if(t<0) t=getenv("TEKKEN3_CINE_TRACE")!=NULL;
+    if(t<0) t=tekken3_trace_on(TEKKEN3_TRACE_CINE);
     return t;
 }
 static void issue(CPUState *cpu,uint32_t fn,int argc,const uint32_t *args) {
-    if(tracing()) { fprintf(stderr,"Cine: tick %d calls %08X sp %08X\n",tick,fn,cpu->gpr[29]); fflush(stderr); }
+    if(tracing()) { LOG_TRACE(TEKKEN3_TRACE_CINE, "tick %d calls %08X sp %08X",tick,fn,cpu->gpr[29]); }
     for(int i=0;i<argc && i<4;i++) cpu->gpr[4+i]=args[i];
     if(argc>4) psx_mod_write_word(cpu->gpr[29]+16,args[4]);
     cpu->gpr[31]=ENTRY; cpu->pc=fn;
@@ -570,15 +597,11 @@ static void issue(CPUState *cpu,uint32_t fn,int argc,const uint32_t *args) {
 
 static uint32_t tiles;          /* the black tile at the display list's far end, one per buffer */
 static uint32_t ot(void) { return psx_mod_read_word(psx_mod_read_word(TEKKEN3_OT)+4); }
-/* TEKKEN3_DRAW_SKIP is the game's frame skip, not the dark arena
- * (TEKKEN3_DARK_ARENA) these tests were written for. Only the fight's own
- * loop sets it, and that loop does not run while a cinematic plays: the tile
- * is linked every frame, in a dark arena too (under the tile 0x8006D7CC links
- * for it), and the loop's call of 0x80048374 below never runs. It must not:
- * 0x8006D7CC has called it for a dark arena already, and a primitive linked
- * twice loops the display list. */
+/* Linked every frame, under whatever the arena's own drawing (0x8006D7CC)
+ * links there: the panorama, arena 11's tile, a dark arena's tile. That
+ * routine calls 0x80048374 itself for a dark arena: calling it again here
+ * would link the same primitive twice. */
 static void far_tile(void) {
-    if(psx_mod_read_word(TEKKEN3_DRAW_SKIP)) return;          /* never set here */
     uint32_t t=tiles+16*(psx_mod_read_word(TEKKEN3_DRAW_BUFFER)&1);
     psx_mod_write_word(t+4,0x60000000u); psx_mod_write_word(t+8,0); psx_mod_write_word(t+12,0x01e00170u);
     uint32_t at=ot()+0xffc;
@@ -587,7 +610,7 @@ static void far_tile(void) {
     for(unsigned k=0;k<16384 && (n&0x00ffffffu)!=0x00ffffffu;k++) {
         if((n&0x00ffffffu)==(t&0x00ffffffu)) {
             static int told;
-            if(!told++) fprintf(stderr,"Cine: the far tile was linked already (tick %d)\n",tick);
+            if(!told++) LOG_INFO("the far tile was linked already (tick %d)",tick);
             return;
         }
         n=0x80000000u|(psx_mod_read_word(0x80000000u|(n&0x00ffffffu))&0x00ffffffu);
@@ -609,12 +632,12 @@ enum { NEAR_PX=120, PUFFS_MAX=96, SEGMENTS=10, PUFF_WORDS=1+SEGMENTS*6+2*SEGMENT
 static uint32_t puffs;              /* PUFFS_MAX packets per buffer */
 static void sprites(CPUState *cpu) {
     int f=tekken3_cine_engine_frame();
-    if(getenv("TEKKEN3_CINE_GTE") && f>=0 && !(f%60))   /* the projection, against the PS2's focal */
-        fprintf(stderr,"Cine: frame %d, GTE H %u, OFX %d, OFY %d\n",f,cpu->gte_ctrl[26]&0xffff,(int32_t)cpu->gte_ctrl[24]>>16,(int32_t)cpu->gte_ctrl[25]>>16);
+    if(f>=0 && !(f%60))   /* the projection, against the PS2's focal */
+        LOG_TRACE(TEKKEN3_TRACE_CINE_GTE, "frame %d, GTE H %u, OFX %d, OFY %d",f,cpu->gte_ctrl[26]&0xffff,(int32_t)cpu->gte_ctrl[24]>>16,(int32_t)cpu->gte_ctrl[25]>>16);
     if(f<0 || !cine->sprite_count) return;
     if(!puffs && !(puffs=psx_mod_alloc_gpu_dma_memory(2*PUFFS_MAX*4*(1+PUFF_WORDS),16))) {
         static int told;
-        if(!told++) fprintf(stderr,"Cine: no GPU-DMA memory left for the sprites' puffs, they are not drawn\n");
+        if(!told++) LOG_WARNING("no GPU-DMA memory left for the sprites' puffs, they are not drawn");
         return;
     }
     /* The view's rotation from the world-view matrix, as its translation: the
@@ -862,7 +885,7 @@ static void filters(void) {
     if(f<0 || !cine->filter_count) return;
     if(!filter_area && !(filter_area=psx_mod_alloc_gpu_dma_memory(2*4*FILTER_WORDS,16))) {
         static int told;
-        if(!told++) fprintf(stderr,"Cine: no GPU-DMA memory left for the screen filters, they are not drawn\n");
+        if(!told++) LOG_WARNING("no GPU-DMA memory left for the screen filters, they are not drawn");
         return;
     }
     margin=psx_mod_widescreen_x_margin(); if(margin<0) margin=0;
@@ -924,7 +947,7 @@ static void background(void) {
     int arena=psx_mod_read_byte(TEKKEN3_ARENA);
     if(arena!=cine->arena) {
         static int told;
-        if(!told++) fprintf(stderr,"Cine: played in arena %d, not its own %d\n",arena,cine->arena);
+        if(!told++) LOG_INFO("played in arena %d, not its own %d",arena,cine->arena);
     }
     int colour=cine->background;
     if(colour<0) colour=cine->dark || arena>=14?0:(int)(psx_mod_read_word(0x80097a64+(uint32_t)arena*4)&0x00ffffffu);
@@ -1048,7 +1071,7 @@ static void plan_loads(void) {
         int preloaded=load_count;
         for(unsigned p=0;p<PLAYED && p<(unsigned)cine->actor_count;p++)
             for(int k=0;k<preloaded;k++) if(loads[k].player==p) { loads[load_count++]=(Load){p,-1}; break; }
-        if(load_count) fprintf(stderr,"Cine: %d characters read ahead for the changes\n",preloaded);
+        if(load_count) LOG_INFO("%d characters read ahead for the changes",preloaded);
         return;
     }
     int f=frame_or_zero();
@@ -1060,13 +1083,13 @@ static void plan_loads(void) {
 /* Before the game loads the actor: who it is to the roster and the moves. */
 static int load_begin(unsigned p,int s,int *id,int *costume) {
     const char *who=segment_character(&cine->actors[p],s,costume);
-    if((*id=tekken3_cine_character_id(who))<0) { fprintf(stderr,"Cine: no character \"%s\" for actor %u\n",who,p); return 0; }
+    if((*id=tekken3_cine_character_id(who))<0) { LOG_WARNING("no character \"%s\" for actor %u",who,p); return 0; }
     tekken3_guest_follow(p,(unsigned)*id,(unsigned)*costume);
     if(*id<NATIVES) {
         /* A native plays the poses on its TTT1 moves (mode 4), as the scene loads it. */
-        if(!tekken3_native_moves_force(p,(unsigned)*id)) fprintf(stderr,"Cine: no TTT1 moves for native %d, its poses will not play\n",*id);
+        if(!tekken3_native_moves_force(p,(unsigned)*id)) LOG_WARNING("no TTT1 moves for native %d, its poses will not play",*id);
     } else tekken3_native_moves_set(p,0,NULL,0,NULL);
-    fprintf(stderr,"Cine: actor %u becomes %s (%d, costume %d) at tick %d\n",p,who,*id,*costume,tick);
+    LOG_INFO("actor %u becomes %s (%d, costume %d) at tick %d",p,who,*id,*costume,tick);
     tekken3_cine_swap_loading(1,0);
     return 1;
 }
@@ -1146,7 +1169,7 @@ static int run(CPUState *cpu) {
     }
     if(tick==0) {
         CALL(0x800482b0,6);
-        psx_mod_write_byte(0x800afaa1,1);
+        psx_mod_write_byte(TEKKEN3_FIXED_ARENA,1);
         CALL(0x8004b688,0);
         CALL(0x8003c258,p1);
         CALL(0x8003c258,p2);
@@ -1181,7 +1204,7 @@ static int run(CPUState *cpu) {
             psx_mod_write_word(x,(uint32_t)pl[0]); psx_mod_write_word(x+4,(uint32_t)pl[1]); psx_mod_write_word(x+8,(uint32_t)pl[2]);
             psx_mod_write_half(x+0x0e,(uint16_t)pl[3]); psx_mod_write_half(x+0x2c,(uint16_t)pl[3]);
         }
-        if(!records()) fprintf(stderr,"Cine: no stance record to copy\n");
+        if(!records()) LOG_WARNING("no stance record to copy");
         far_tile();
     } else if(tick==1) {
         CALL0(0x80062a10);
@@ -1213,8 +1236,7 @@ static int run(CPUState *cpu) {
         draw_props(cpu);            /* `prop`: held or set down, sorted by depth */
         CALL(0x8007745c,1);         /* the hit effects (Jin's lightning), as the fight's loop runs them */
         CALL0(0x8006d7cc);
-        if(!psx_mod_read_word(TEKKEN3_DRAW_SKIP)) far_tile();
-        else CALL(0x80048374,psx_mod_read_word(TEKKEN3_DRAW_BUFFER));    /* never run: see far_tile */
+        far_tile();
         CALL(0x80039ddc,(uint32_t)psx_mod_read_half(TEKKEN3_ARENA));
         CALL(0x8003ec64,p1,p2);
         CALL0(0x80039f84);
@@ -1256,7 +1278,7 @@ static void storms(void) {
     storm_last=f;
     for(int i=0;i<cine->storm_count;i++)
         if(cine->storms[i].frame==f && !tekken3_ttt_stage_flash(cine->storms[i].type))
-            fprintf(stderr,"Cine: no TTT stage for the lightning at %d\n",f);
+            LOG_WARNING("no TTT stage for the lightning at %d",f);
 }
 /* The prepared cinematic's TTT arcade stage, -1 none (src/tekken3_cine_trigger.c). */
 int tekken3_cine_ttt_stage(void) { return cine?cine->ttt_stage:-1; }
@@ -1283,12 +1305,12 @@ static void let_go(void) {
 void tekken3_cine_abandon(void) {
     if(!playing) return;
     let_go(); done=NULL;
-    fprintf(stderr,"Cine: \"%s\" left after %d frames\n",cine->name,tick-2-preroll);
+    LOG_INFO("\"%s\" left after %d frames",cine->name,tick-2-preroll);
 }
 
 static void finish(void) {
     let_go();
-    fprintf(stderr,"Cine: \"%s\" over after %d frames\n",cine->name,tick-2-preroll);
+    LOG_INFO("\"%s\" over after %d frames",cine->name,tick-2-preroll);
     void (*then)(void)=done; done=NULL;
     if(then) { then(); return; }
     /* Nobody takes over (a test in a fight): the fight goes on where it was. */
@@ -1385,7 +1407,7 @@ static int held(void) {
     while(next<count && frames[next]<f) next++;
     if(next<count && frames[next]==f) {
         next++; left=ticks-1;
-        fprintf(stderr,"Cine: hold frame %d\n",f); fflush(stderr);
+        LOG_INFO("hold frame %d",f);
         return 1;
     }
     return 0;
@@ -1393,11 +1415,11 @@ static int held(void) {
 void __wrap_func_80050450(CPUState *cpu) {
     if(playing && (cpu->pc==0 || cpu->pc==ENTRY) && (line || !cpu->gpr[2])) {
         if(!line) {                 /* the phase machine's turn, not paused: a frame begins */
-            if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { tekken3_cine_abandon(); fprintf(stderr,"Cine: the fight ended under it\n"); }
+            if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { tekken3_cine_abandon(); LOG_INFO("the fight ended under it"); }
             else {
                 cpu->gpr[29]-=FRAME; psx_mod_write_half(TEKKEN3_PHASE,TEKKEN3_FIGHT_PHASE_OGRE_SCENE_END);
                 caller_prims=psx_mod_read_word(0x800adf64);
-                psx_mod_write_word(0x800adf64,psx_mod_read_word(0x800ae040+28*psx_mod_read_word(TEKKEN3_DRAW_BUFFER)+24));
+                psx_mod_write_word(0x800adf64,psx_mod_read_word(TEKKEN3_DISPLAY_BUFFERS+28*psx_mod_read_word(TEKKEN3_DRAW_BUFFER)+24));
             }
         }
         if(playing) {
@@ -1428,7 +1450,7 @@ static FILE *recorder(void) {
     if(!tried) {
         tried=1;
         const char *e=getenv("TEKKEN3_CINE_RECORD");
-        if(e && (recording=fopen(e,"wb"))) fprintf(stderr,"Cine: recording to %s\n",e);
+        if(e && (recording=fopen(e,"wb"))) LOG_INFO("recording to %s",e);
     }
     return tekken3_cine_frame()>=0?recording:NULL;
 }
@@ -1478,7 +1500,7 @@ int tekken3_cine_prepare(const char *path) {
  * `pre` black frames (actors still settling), then calls `on_done`. */
 int tekken3_cine_play(const char *path,int pre,void (*on_done)(void)) {
     if(playing || (path && !tekken3_cine_prepare(path)) || !cine) return 0;
-    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { fprintf(stderr,"Cine: not in a fight\n"); return 0; }
+    if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT) { LOG_WARNING("not in a fight"); return 0; }
     if(!tiles && !(tiles=psx_mod_alloc_gpu_dma_memory(32,16))) return 0;
     playing=1; tick=0; preroll=pre<0?0:pre; done=on_done; loaded[0]=loaded[1]=-1;
     /* Its close shots: a polygon near the camera spans more than the PS1 GPU
@@ -1496,9 +1518,9 @@ int tekken3_cine_play(const char *path,int pre,void (*on_done)(void)) {
     tekken3_ttt1_embu_effects_reset();         /* its own lightning packs */
     storm_last=-1; cut_last=-1;
     if(cine->ttt_stage>=0 && !(stage_forced=tekken3_ttt_stage_force(cine->ttt_stage)))
-        fprintf(stderr,"Cine: TTT stage %d unavailable, the arena's own\n",cine->ttt_stage);
+        LOG_WARNING("TTT stage %d unavailable, the arena's own",cine->ttt_stage);
     psx_mod_write_half(TEKKEN3_PHASE,TEKKEN3_FIGHT_PHASE_OGRE_SCENE_END);
-    fprintf(stderr,"Cine: \"%s\" plays, %d frames after %d of pre-roll\n",cine->name,cine->length,preroll);
+    LOG_INFO("\"%s\" plays, %d frames after %d of pre-roll",cine->name,cine->length,preroll);
     return 1;
 }
 

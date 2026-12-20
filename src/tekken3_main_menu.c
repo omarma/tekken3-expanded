@@ -5,6 +5,7 @@
 #include "cpu_state.h"
 #include "mod_plugins.h"
 #include "tekken3_game.h"
+#include "tekken3_context.h"
 #include "tekken3_game_options.h"
 #include "tekken3_bgm_select.h"
 #include "tekken3_select_name.h"
@@ -113,6 +114,7 @@ void __wrap_func_800753BC(CPUState *cpu) {
 
 void tekken3_main_menu_vblank(void) {
     if (turbo_hold > 0) --turbo_hold;
+    tekken3_context_tick();               /* the Continue, read by the ticks below and the fights' set-up */
     tekken3_bgm_select_tick();            /* BGM SELECT's row before the rows are copied */
     tekken3_game_options_tick();
     tekken3_arcade_hud_tick();            /* the fight HUD with the board's art (F41 trial) */

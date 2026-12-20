@@ -31,6 +31,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define LOG_MODULE "Cine movie"
+#include "tekken3_log.h"
 
 enum {
     PLAY_RETURN = 0x800FDC98u,      /* ending_movie_play, after its call of cd_disc_kind_get */
@@ -38,7 +40,6 @@ enum {
     PLAY_TABLE = 0x800B91ACu,
     MOVIE_TABLE = 0x800B8D58u,
     MOVIE_START = 0x801143F8u,      /* ending_movie_ctl +0: the movie's start (minute, second, sector in BCD) */
-    HUMAN = 0x800ADF10u             /* fight_human_mask: 1 or 2, the human player */
 };
 enum {
     JAL_DISC_KIND = 0x0C01AB46,     /* the word at PLAY_CALL */
@@ -85,7 +86,7 @@ static void restore(void) {
     if (movie) {
         cdrom_set_sector_source(NULL);
         free(movie); movie = NULL;
-        fprintf(stderr, "Cine movie: over, the game's tables back\n");
+        LOG_INFO("over, the game's tables back");
     }
 }
 
@@ -106,7 +107,7 @@ static uint8_t *read_movie(const char *path, uint32_t *sectors) {
  * of a player with a movie trigger takes the entry. */
 static void prepare(unsigned entry) {
     restore();
-    unsigned human = psx_mod_read_word(HUMAN);
+    unsigned human = psx_mod_read_word(TEKKEN3_HUMAN_MASK);
     if (psx_mod_read_byte(TEKKEN3_MODE) != TEKKEN3_MODE_ARCADE || (human != 1 && human != 2) || entry >= PLAY_ENTRIES) return;
     unsigned who = psx_mod_read_half(TEKKEN3_FIGHTER_IDS + 2 * (human - 1));
     int frames, width, height;
@@ -114,7 +115,7 @@ static void prepare(unsigned entry) {
     if (!path) return;
     uint32_t sectors = 0;
     uint8_t *data = read_movie(path, &sectors);
-    if (!data) { fprintf(stderr, "Cine movie: %s cannot be read, the game's ending movie\n", path); return; }
+    if (!data) { LOG_WARNING("%s cannot be read, the game's ending movie", path); return; }
     play_at = PLAY_TABLE + 16 * entry;
     unsigned file = psx_mod_read_byte(play_at);
     if (file >= MOVIE_ENTRIES) { free(data); return; }
@@ -132,7 +133,7 @@ static void prepare(unsigned entry) {
     for (int i = 0; i < 4; i++) psx_mod_write_byte(MOVIE_START + i, 0);
     movie = data; movie_sectors = sectors; movie_base = -1;
     cdrom_set_sector_source(movie_source);
-    fprintf(stderr, "Cine movie: arcade-end, player %u (%u): %s, %u sectors, %d frames, %d x %d, in place of entry %u\n",
+    LOG_INFO("arcade-end, player %u (%u): %s, %u sectors, %d frames, %d x %d, in place of entry %u",
             human, who, path, sectors, frames, width, height, entry);
 }
 

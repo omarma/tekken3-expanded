@@ -14,7 +14,7 @@ Kept free of other imports: launcher/setup_backend.py reads it at every start.
 """
 from pathlib import Path
 
-TTT1_IMPORT_VERSION = 31
+TTT1_IMPORT_VERSION = 37
 STAMP = 'import-version.txt'
 
 # Update steps (implemented in tools/ttt1_setup.py, update_step): name ->
@@ -48,6 +48,12 @@ STEPS = {
     'tetsujin-weapons': ('workspace', "Tetsujin's sword and dagger (Yoshimitsu's and Kunimitsu's moves)"),
     'window-kinds': ('roster', "Lows pass under Yoshimitsu's Flea and the other TTT1 low crushes"),
     'tetsujin-tail': ('roster', "Tetsujin's tail (Roger's and Alex's moves)"),
+    'hand-rest': ('roster', "Unknown's open hands at rest, whatever style she takes"),
+    'spring-pieces': ('workspace', "Skirts, coat tails and hair that swing on their own (TTT1 models)"),
+    'guest-engine': ('roster', "Guests' VS colours, Tekken Force bosses, hidden bosses and fist glows, in their own files"),
+    'guest-hit-limbs': ('workspace', "Guests' hits with their swinging pieces (Roger's tail)"),
+    'tetsujin-donors': ('workspace', "Tetsujin's movesets: Wang's among those he draws"),
+    'training-combos': ('roster', "COMBO TRAINING: the 10 hit combos that were missing"),
 }
 
 # What brings a roster from version n - 1 to n: its update steps, in order, or
@@ -205,6 +211,44 @@ UPDATES = {
     # out of her hips, stiff, when she lay on the floor (B195, GH#246). Only the .acc of
     # Anna-Native-TTT1-arcade-P1 / P2 change.
     31: ['native-models'],
+    # 32 (B199, GH#259): a piece the arcade swings, put on row 25 / 26 when the model has more
+    # pieces than the four accessory parts PS1 draws, keeps its own bone, 22 / 23, instead of being
+    # baked into its host's: it no longer turns with its neighbour around the neighbour's joint
+    # (Xiaoyu's school skirt and hair, Heihachi's coat tail, Julia, Anna, Michelle...). The .3dm
+    # of those models and their .acc (six entries, then the bones 22 / 23 hang from) change,
+    # guests' and natives'.
+    32: ['spring-pieces'],
+    # 33 (B223, GH#282): the hand pose the game asks for at rest (a new move without damage, the
+    # frames before a hit) is the guest's own, TTT1's table by model (0x80194458, hand_rest in
+    # tools/data/ttt1_characters.json): Unknown's open hand, not the fist of Jin's model, which
+    # she kept after any move of a style whose moves do not open it again (Xiaoyu's, Paul's...).
+    # guests.txt's fourth column gets a third letter; no model changes.
+    33: ['hand-rest'],
+    # 34: what the game read of each guest from tables of its own (the VS screen's tint, the
+    # Tekken Force bosses, Devil's, Angel's and Unknown's place as hidden bosses, the fist reach
+    # of the Supercharge's glows, Unknown's TTT stage) comes from tools/data/ttt1_characters.json,
+    # as a DR character's from its engine.json: <Name>-TTT1-engine.txt beside its files. The
+    # values are the same; the game keeps the old table for a catalogue without those files.
+    34: ['guest-engine'],
+    # 35 (B235): the guests' move packs hit with the bones of their models. Version 32 put the
+    # pieces the arcade swings on their own bones, 22 / 23, and its step converted the models
+    # again but not the move packs, which kept the old host bone: Roger's tail moves hit at bone
+    # 19, one segment short of the tail tip (bone 22) a new import gives them. Each record's
+    # accessory limbs are made again from its TTT1 record (tools/ttt1_retrofit_hit_limbs.py),
+    # and every later step that converts a guest's models again does the same.
+    35: ['guest-hit-limbs'],
+    # 36 (B239, GH#294): Wang among the movesets Tetsujin draws at each round. The cabinet's draw
+    # (0x801293F0) allows every code of the ROM mask 0x8001EC1C but 14, 15, 20, 29 and 33: Wang's
+    # 24 is in it, but Tetsujin's donor list in tools/data/ttt1_characters.json predated Wang's
+    # import. The step imports the donors the list names and the catalogue lacks (Tetsujin@Wang:
+    # combat, tables, idle, sounds, move list, combos) and writes Tetsujin-TTT1-donors.txt again.
+    36: ['tetsujin-donors'],
+    # 37 (B250, GH#297): the 10 hit combos of Tekken Tag Tournament's own command list that COMBO
+    # TRAINING lacked on the TTT1 moves (Xiaoyu's, Hwoarang's and Eddy's two, some of Jin's, Law's,
+    # Heihachi's, Yoshimitsu's, Nina's and the Jacks'), measured since (tools/data/combos). Only
+    # the <Name>-TTT1-combos.bin packs change; a game older than COMBO_MAX 9 leaves out a pack of
+    # more than 7.
+    37: ['training-combos'],
 }
 
 

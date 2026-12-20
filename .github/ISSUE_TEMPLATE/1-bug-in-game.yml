@@ -23,7 +23,8 @@ body:
       label: Version
       description: The release you downloaded, or "git clone" if you build from the repository.
       options:
-        - v1.6.0 (latest release)
+        - v1.6.5 (latest release)
+        - v1.6.0
         - v1.5.1
         - v1.5.0
         - v1.4.1
@@ -103,8 +104,8 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Console output
-      description: If the game printed something in its console window around the bug (lines like `Jin combat:` or `[FPS]`), paste it here. On Android, the output of `adb logcat -d -s psxrecomp`.
+      label: Game log
+      description: Attach `.setup/game.log` from the `tekken3-expanded` folder (hidden folder on macOS, Cmd+Shift+. in Finder), written each time the setup starts the game; the start before is `game.log.1`. Its paths may show your user folder's name. On Android, the game menu's Share log, or the output of `adb logcat -d -s psxrecomp`.
       render: text
   - type: textarea
     id: extra
