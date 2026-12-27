@@ -128,6 +128,12 @@ static inline int psx_sdl_get_display_usable_bounds(
     return SDL_GetDisplayUsableBounds(display, bounds) ? 0 : -1;
 }
 
+static inline int psx_sdl_get_window_borders_size(
+    SDL_Window *window, int *top, int *left, int *bottom, int *right)
+{
+    return SDL_GetWindowBordersSize(window, top, left, bottom, right) ? 0 : -1;
+}
+
 static inline int psx_sdl_get_current_display_mode(
     SDL_DisplayID display, SDL_DisplayMode *mode)
 {
@@ -218,6 +224,8 @@ static inline int psx_sdl_cond_wait_timeout(
 #define SDL_GL_GetDrawableSize psx_sdl_gl_get_drawable_size
 #undef SDL_GetDisplayUsableBounds
 #define SDL_GetDisplayUsableBounds psx_sdl_get_display_usable_bounds
+#undef SDL_GetWindowBordersSize
+#define SDL_GetWindowBordersSize psx_sdl_get_window_borders_size
 #undef SDL_GetCurrentDisplayMode
 #define SDL_GetCurrentDisplayMode psx_sdl_get_current_display_mode
 #undef SDL_GetKeyboardState

@@ -1,5 +1,5 @@
 {
- "_doc": "King's DR move sounds (tools/psp/dr_move_sounds.py), not measured move by move: `moves` is empty and every move takes the rules (swing by hitting limb, impact by limb and DR's damage, measured on Jin). Read in DR on 2026-12-09 by logging its SAS calls with the ranks and codes of a throw rewritten in memory: voice, his bank (group +12) at 0x800; attack ranks 0-5 = samples 0-5, hurt ranks 0-5 = 6, 7, 8, 9, 4, 5 (the engine reads a rank modulo its list, as DR does); K.O. 10 and 11 by elimination (12 is his name said by the announcer); victory not measured (DR plays nothing for his category 5 outside a round's end), two of the roars his win poses use; the draw, 12 cries in 35 jabs among samples 1, 3, 5 (the engine draws among the first `pool`: all six here). gain: the cries' median loudness at the TTT1 guests' cries. sounds, timed: samples of DR's common bank 4991 at the pitch DR plays each (codes 0x1013, 0x1018, 0x1019, 0x1021, 0x1023 off 0x5CE).",
+ "_doc": "King's DR move sounds (tools/psp/dr_move_sounds.py), not measured move by move: `moves` holds the throw attempts only, silent (DR plays a cry at most), and every other move takes the rules (swing by hitting limb, impact by limb and DR's damage, measured on Jin). Read in DR on 2026-12-09 by logging its SAS calls with the ranks and codes of a throw rewritten in memory: voice, his bank (group +12) at 0x800; attack ranks 0-5 = samples 0-5, hurt ranks 0-5 = 6, 7, 8, 9, 4, 5 (the engine reads a rank modulo its list, as DR does); K.O. 10 and 11 by elimination (12 is his name said by the announcer); victory not measured (DR plays nothing for his category 5 outside a round's end), two of the roars his win poses use; the draw, 12 cries in 35 jabs among samples 1, 3, 5 (the engine draws among the first `pool`: all six here). gain: the cries' median loudness at the TTT1 guests' cries. sounds, timed: samples of DR's common bank 4991 at the pitch DR plays each (codes 0x1013, 0x1018, 0x1019, 0x1021, 0x1023 off 0x5CE).",
  "radical": "King",
  "voice": {
   "dr": "King",
@@ -206,6 +206,15 @@
     0
    ]
   ],
+  "none": [
+   [
+    4991,
+    30,
+    1486,
+    0,
+    0
+   ]
+  ],
   "s11.5ce-30.5ce": [
    [
     4991,
@@ -337,7 +346,101 @@
    ]
   ]
  },
- "moves": {},
+ "moves": {
+  "ThrmvBB2_L0": {
+   "swing": "none"
+  },
+  "ThrmvBB2_R0": {
+   "swing": "none"
+  },
+  "ThrmvDWN_00": {
+   "swing": "none"
+  },
+  "ThrmvDWN_01": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00F": {
+   "swing": "none"
+  },
+  "ThrmvLOW_00": {
+   "swing": "none"
+  },
+  "ThrmvLOW_01": {
+   "swing": "none"
+  },
+  "ThrmvLOW_02": {
+   "swing": "none"
+  },
+  "ThrmvLOW_03": {
+   "swing": "none"
+  },
+  "ThrmvLOW_ARMOR": {
+   "swing": "none"
+  },
+  "ThrmvLOW_ARMORmiss": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00F": {
+   "swing": "none"
+  },
+  "Thrmv_B0_00": {
+   "swing": "none"
+  },
+  "Thrmv_B0_01": {
+   "swing": "none"
+  },
+  "Thrmv_B0_02": {
+   "swing": "none"
+  },
+  "Thrmv_B1_00": {
+   "swing": "none"
+  },
+  "Thrmv_B1_L0": {
+   "swing": "none"
+  },
+  "Thrmv_B1_R0": {
+   "swing": "none"
+  },
+  "Thrmv_B2_00": {
+   "swing": "none"
+  },
+  "Thrmv_B2_01": {
+   "swing": "none"
+  },
+  "Thrmv_B2_02": {
+   "swing": "none"
+  },
+  "Thrmv_B2_03": {
+   "swing": "none"
+  },
+  "Thrmv_B2_04": {
+   "swing": "none"
+  },
+  "Thrmv_B2_05": {
+   "swing": "none"
+  },
+  "Thrmv_B2_06": {
+   "swing": "none"
+  },
+  "Thrmv_B2_07": {
+   "swing": "none"
+  },
+  "Thrmv_B2_08": {
+   "swing": "none"
+  },
+  "Thrmv_B2_R0": {
+   "swing": "none"
+  },
+  "Thrmv_WD_00": {
+   "swing": "none"
+  }
+ },
  "rules": {
   "swing": {
    "punch": "s30.5ce",

@@ -10,6 +10,7 @@
 #include "psx_runtime.h"
 #include "tekken3_cine.h"
 #include "tekken3_ttt1_assets.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #define LOG_MODULE "Cine trigger"
 #include "tekken3_log.h"
@@ -117,4 +118,8 @@ static void activate_cinematics(void) {
 }
 PSX_MOD_CONSTRUCTOR(register_ttt_cinematics) {
     (void)psx_mod_register_activation_plugin("tekken3.ttt-cinematics",activate_cinematics);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(cine_hooks,cine_clear_tiles);
 }

@@ -26,6 +26,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_cine.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1166,4 +1167,16 @@ void tekken3_roster_portraits_tick(unsigned state) {
          * during the loading screen itself, which would load it again. */
         else if(state!=TEKKEN3_SCREEN_LOADING && alt_face_character(id))psx_mod_write_byte(HELD_PORTRAIT+p,NO_PORTRAIT);
     }
+}
+/* What this module keeps in save states (tekken3_state.h): what the pages drew over in video memory, and which cells hold what. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(tiles,tile_pixels); TEKKEN3_KEEP(tiles,tile_backup); TEKKEN3_KEEP(tiles,palette_pixels);
+    TEKKEN3_KEEP(tiles,palette_backup); TEKKEN3_KEEP(tiles,tekken3_roster_tiles_active);
+    TEKKEN3_KEEP(tiles,more_active); TEKKEN3_KEEP(tiles,place_owner); TEKKEN3_KEEP(tiles,entry_place);
+    TEKKEN3_KEEP(tiles,place_grey); TEKKEN3_KEEP(tiles,place_asked);
+    TEKKEN3_KEEP(tiles,tekken3_roster_tiles_frame); TEKKEN3_KEEP(tiles,grey_row);
+    TEKKEN3_KEEP(tiles,grey_rows_used); TEKKEN3_KEEP(tiles,card_x); TEKKEN3_KEEP(tiles,card_y);
+    TEKKEN3_KEEP(tiles,face_backup); TEKKEN3_KEEP(tiles,face_palette_backup); TEKKEN3_KEEP(tiles,face_lent);
+    TEKKEN3_KEEP(tiles,tekken3_roster_faces_held); TEKKEN3_KEEP(tiles,icon_palettes);
+    TEKKEN3_KEEP(tiles,tekken3_roster_icon_palettes_saved); TEKKEN3_KEEP_BLOCK(tiles,results_icons);
 }

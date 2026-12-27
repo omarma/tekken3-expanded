@@ -4,6 +4,12 @@ The letters of a name touch: cut on the columns without dark ink (indices
 1..5), then, if a name gives fewer blocks than letters, split the widest block
 at its lightest column. Each name being hand-drawn, the same letter varies from
 one name to another: the first one found in the order of NAMES is kept.
+
+Indices: 1 the letter's brightest ink, 2..9 its edges (each lighter shade nearer
+the outline), 10 and 11 the dark outline, 0 transparent. The outline only hugs
+the ink: a glyph drawn here gets it from its ink (outlined), never as a block
+the size of its cell (B254: the dark blocks behind the "-2" of JACK-2 and the
+"." of P.JACK).
 """
 import struct
 from pathlib import Path
@@ -15,6 +21,9 @@ NAMES = {161: 'KUMA', 129: 'XIAOYU', 73: 'PAUL', 81: 'LAW', 89: 'LEI', 97: 'KING
          153: 'JULIA', 165: 'PANDA', 169: 'BRYAN', 177: 'HEIHACHI', 185: 'OGRE',
          193: 'MOKUJIN', 217: 'ANNA', 221: 'TIGER'}
 INK, SURROUND, FADE = 1, 10, 6
+# The only punctuation of the font: the period of DOCTOR B. (entry 249), on its
+# columns 63..65 (the B ends on column 62).
+PERIOD = (249, 63, 66)
 
 def name_bitmap(bundle):
     off, ln = struct.unpack_from('<II', bundle, 4); sec = bundle[off:off + ln]
@@ -102,34 +111,66 @@ def alphabet():
             for ch, r in zip(text, runs):
                 s, e = r[:2]
                 out.setdefault(ch, (entry, s, e, r[2] if len(r) > 2 else im.crop((s, 0, e, 16))))
+        entry, s, e = PERIOD
+        im = name_bitmap(arc.read_at(table[entry].offset, table[entry].size))
+        out['.'] = (entry, s, e, period(im.crop((s, 0, e, 16))))
     return out
+
+def outlined(g):
+    """The glyph's ink (1..9) kept, the outline on every other pixel next to it
+    (8-neighbourhood), transparent elsewhere, like the letters of the disc."""
+    W, H = g.size; src = g.load(); out = Image.new('L', (W, H), 0); px = out.load()
+    for y in range(H):
+        for x in range(W):
+            if 1 <= src[x, y] <= 9: px[x, y] = src[x, y]
+            elif any(0 <= x + i < W and 0 <= y + j < H and 1 <= src[x + i, y + j] <= 9
+                     for i in (-1, 0, 1) for j in (-1, 0, 1)): px[x, y] = SURROUND
+    return out
+
+def period(cut):
+    """The disc's period, a soft 3 x 3 dot on rows 12..14, with a column on
+    each side for its outline."""
+    g = Image.new('L', (cut.width + 2, 16), 0); g.paste(cut, (1, 0))
+    return outlined(g)
 
 # Glyphs missing from the font, drawn on the metrics of the E (bars at 1-2 and
 # 13-14, two-pixel stem): '#' ink, '.' background.
 DRAWN = {
     'Z': ["......", "######", "######", "....##", "....##", "...##.", "...##.", "..##..",
           "..##..", ".##...", ".##...", "##....", "##....", "######", "######", "......"],
-    '-': ["....", "....", "....", "....", "....", "....", "....", "####",
-          "####", "....", "....", "....", "....", "....", "....", "...."],
-    '.': ["..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "..", "##", "##", ".."],
     'V': ["......", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##", "##..##",
           "##..##", ".####.", ".####.", ".####.", "..##..", "..##..", "..##..", "......"],
-    '2': [".....", ".###.", "##.##", "...##", "...##", "...##", "..##.", "..##.",
-          ".##..", ".##..", "##...", "##...", "##...", "#####", "#####", "....."],
-    # F, 5: for the name plates of more characters; F is the font's E without its bottom bar
-    'F': [".......", ".######", ".######", ".#.....", ".#.....", ".#.....", ".#.....", ".#####.",
-          ".#####.", ".#.....", ".#.....", ".#.....", ".#.....", ".#.....", ".#.....", "......."],
+    # 5: for the name plates of more characters
     '5': [".....", "#####", "#####", "##...", "##...", "##...", "####.", "#####",
           "...##", "...##", "...##", "...##", "##.##", "#####", ".###.", "....."],
 }
 
+# Glyphs missing from the font, drawn with its shades (B254): '1'..'9' the ink
+# as the letters of the disc shade it, '.' background. The 2 takes the top of the S
+# (rows 1..3) and the bottom bar of the E (rows 12..14), the dash its middle bar. The F is
+# the E as it is, its stem going on in place of the bottom bar.
+SHADED = {
+    'F': [".......", "3111111", "3111111", "3156777", "316....", "316....", "315888.", "311111.",
+          "311111.", "315888.", "316....", "316....", "316....", "316....", "316....", "......."],
+    '2': ["......", ".521138", "7111113", "3146412", "....811", "...9113", "...5117", "..9114.",
+          "..5118.", ".9114..", ".5118..", "7114...", "3115777", "3111111", "3111111", "......."],
+    '-': [".....", ".....", ".....", ".....", ".....", ".....", "78887", "31113",
+          "31113", "78887", ".....", ".....", ".....", ".....", ".....", "....."],
+}
+
 def draw(ch):
-    rows = DRAWN[ch]; g = Image.new('L', (len(rows[0]), 16), SURROUND); p = g.load()
+    if ch in SHADED:
+        rows = SHADED[ch]; g = Image.new('L', (max(map(len, rows)), 16), 0); p = g.load()
+        for y, r in enumerate(rows):
+            for x, c in enumerate(r):
+                if c != '.': p[x, y] = int(c)
+        return outlined(g)
+    rows = DRAWN[ch]; g = Image.new('L', (len(rows[0]), 16), 0); p = g.load()
     for y, r in enumerate(rows):
         for x, c in enumerate(r):
             if c == '#': p[x, y] = INK
             elif 0 < y < 15 and rows[y - 1][x] == '#' and rows[y + 1][x] != '#': p[x, y] = FADE
-    return g
+    return outlined(g)
 
 def name_image(text, max_width=76):
     """Bitmap 16 px high, width a multiple of 4. Letter spacing is reduced if
@@ -139,8 +180,8 @@ def name_image(text, max_width=76):
         if ch == ' ': glyphs.append(None); continue          # space: width chosen below
         if ch in abc:
             e, s, t, g = abc[ch]; glyphs.append(g); prov[ch] = dict(bns_entry=e, columns=[s, t])
-        elif ch in DRAWN:
-            glyphs.append(draw(ch)); prov[ch] = 'dessine'
+        elif ch in DRAWN or ch in SHADED:
+            glyphs.append(draw(ch)); prov[ch] = 'drawn'
         else:
             raise ValueError(f'letter {ch!r} missing from the font and not drawn')
     for gap, margin, space in ((1, 1, 3), (0, 1, 3), (0, 0, 2), (0, 0, 1)):
@@ -168,7 +209,7 @@ def name_image(text, max_width=76):
     return img, prov
 
 def sheet(path):
-    abc = alphabet(); order = sorted(abc) + sorted(DRAWN)
+    abc = alphabet(); order = sorted(abc) + sorted(DRAWN) + sorted(SHADED)
     S = 8; W = sum(((abc[c][3] if c in abc else draw(c)).width) * S + 10 for c in order)
     out = Image.new('L', (W, 16 * S), 0); x = 0
     for c in order:

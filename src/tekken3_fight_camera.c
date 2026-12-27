@@ -1,5 +1,6 @@
 #include "tekken3_fight_camera.h"
 #include "mod_plugins.h"
+#include "tekken3_state.h"
 #include <string.h>
 
 static int wide_fights_enabled;
@@ -40,4 +41,8 @@ PSX_MOD_CONSTRUCTOR(register_fight_camera)
 {
     (void)psx_mod_register_activation_plugin("tekken3.fight-camera",
                                             activate_fight_camera);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(fight_camera,fight_yaw);
 }

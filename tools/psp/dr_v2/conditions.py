@@ -18,7 +18,13 @@ becomes:
   - an attack that touched an opponent in the air (26 to 33: the throw situations of an air
     throw), alone on its entry: the engine's condition for it, the situation packed with the
     reach;
-  - dropped: walls and floors, the tag partner, rare states, random idle variants; the base's
+  - an attack that touched a standing opponent behind one's back (18 to 21, by the side of the opponent
+    one stands on): the engine's own situations for the front and the back, its condition for the two
+    sides, the side packed with the reach;
+  - the opponent is DR character n (145, R204): kept, its entry made once for each moveset key of the
+    engine that character is (ENGINE_KEYS), each held by the engine's rule on the opponent; a character
+    with no key in the engine drops the entry, as DR passes over it for an opponent who is not n;
+  - dropped: walls and floors, the tag partner, random idle variants; the base's
     own locks are let go (the base has its own); other characters' variables are unknown.
 
 Each verdict carries the label of its rule (the strings in translate()), which the coverage
@@ -42,6 +48,12 @@ TWIN.update({106 + k: 58 + k for k in range(3)})          # throw escapes: the f
 TWIN.update({65: 37, 66: 38, 117: 62, 118: 63})
 # The engine's own additions for TTT1 (not back turned, the side the opponent is on).
 TWIN.update({58: 76, 59: 77, 60: 78})
+# "My attack touched, I am turned away, the opponent stands": 18 I am in front of him, 19 behind him, the engine's
+# numbers; 20 and 21 on his sides (the quadrants 1 and 3 of both games, read on the animations: the attacker's
+# place about the victim is the one of the side throws 4 and 5), the engine's condition 92. Its parameter is the
+# reach in its low 13 bits and the situation (DR's number less 18) above, as condition 91's.
+TWIN.update({18: 18, 19: 19, 20: 92, 21: 92})
+BACK_HIT_SIDES, BACK_HIT_REACH = {20: 2, 21: 3}, 0x1fff
 HIGH_COMING = 48
 # "My angle to the opponent is under P" with P an eighth of a turn less one unit: the opponent is in the
 # front quadrant (69), which holds one unit further each side.
@@ -50,6 +62,16 @@ ANGLE_UNDER, EIGHTH_TURN, IN_FRONT = 62, 0x1fff, 69
 ALWAYS = {0, 109, 142}
 I_AM, I_AM_NOT, MY_ROW, NOT_MY_ROW, WHO_PLAYS = 143, 144, 147, 148, 151
 OPPONENT_IS, OPPONENT_IS_NOT = 145, 146
+OPPONENT_APPLIED = 0x100                  # the flag of a DYNC row the engine applies (tools/ttt1/moves.py)
+# R204: a DR character number -> the moveset keys the engine's rule on the opponent reads (rules_key in
+# src/tekken3_player.c: the game's moves key of a native, actor + 0x16, up to 18; a guest's TTT1 moveset key;
+# a fighter on a drawn moveset is the drawn one's). DR tests the opponent's moveset number (11 = 32, 8 = 33).
+# Read in the game on 2026-12-21 for the natives (Ogre and True Ogre 14, Gun Jack 16, fighter ID 18 17,
+# Dr. B 18, Gon 19), from the TTT1 catalogue for the guests; Devil Jin's moves test TTT1 Jin's rules (9). A number
+# without a key is a character the game does not have.
+ENGINE_KEYS = {n: (n,) for n in range(14)}
+ENGINE_KEYS.update({32: (11,), 33: (8,), 14: (18,), 15: (23,), 18: (16, 19, 20), 19: (31,), 20: (17,),
+                    21: (22,), 22: (25,), 24: (29,), 25: (30,), 26: (9,), 29: (24,)})
 # An ordinary fight: no story, no recorded script, default options. These hold nothing then
 # (their entries are the game's modes' own); the report lists the entries they removed.
 MODES = {127, 155, 241, 242, 243, 244, 245, 246, 247, 248, 249, 253, 254, 263}
@@ -59,7 +81,6 @@ WALL_VARIABLE = 190
 PARTNER = set(range(220, 228))                            # the tag partner
 LOCKS = {169, 178}                                        # the base's own locks
 OTHERS = {172, 175, 180, 181, 183, 189, 191, 209, 210, 211, 212}       # other characters' variables
-RARE = {18, 19, 20, 21}                                   # rare states
 # "My attack touched an opponent in the air": 26 to 29 by the side the attacker stands on, 30 to 33 the
 # same with the opponent's state 0x200. The engine's condition 91 takes the reach in the low 13 bits of
 # its parameter and the situation (DR's number less 26) above.
@@ -73,7 +94,9 @@ PARRIES = set(range(294, 330))                            # parries
 # always read it: a close twin). The sixth of each group, the opponent's move in a list, is dropped.
 PARRY = {294 + k: 0x45 + k for k in range(5)}
 PARRY_ANY_ATTACK = {c + 18: t for c, t in PARRY.items()}
-PARRY_LISTS = {299, 317}
+# R205: the sixth of every group (299, 305, 311, 317, 323, 329: the opponent's move is in a list, the opponent
+# facing or turned, the attack marked or not) is dropped alike.
+PARRY_LISTS = {299, 305, 311, 317, 323, 329}
 HIT_TAKEN = 0x45
 # Sets of twins the engine tests together (its composed conditions), by their engine numbers, sorted.
 # hit unguarded (26) and the opponent standing (34), crouching (35), down (53): the runtime's 85, 86, 87.
@@ -84,14 +107,28 @@ CONDITION_LIST = 90
 # The engine's contact tests (a hit taken: its parries) run in its hit pass, not in a list.
 CONTACT_TESTS = range(69, 76)
 
-Verdict = collections.namedtuple('Verdict', 'state rule condition parameter counter variable notes tests')
+Verdict = collections.namedtuple('Verdict', 'state rule condition parameter counter variable notes tests opponents')
 
 
-def verdict(state, rule, condition=0, parameter=0, counter=None, variable=None, notes=(), tests=()):
-    return Verdict(state, rule, condition, parameter, counter, variable, tuple(notes), tuple(tests))
+def verdict(state, rule, condition=0, parameter=0, counter=None, variable=None, notes=(), tests=(), opponents=()):
+    return Verdict(state, rule, condition, parameter, counter, variable, tuple(notes), tuple(tests), tuple(opponents))
 
 
 def translate(conditions, me, row=None):
+    """What a DR requirement list becomes (see _translate); with R204 for 145: `opponents` is the sorted tuple of
+    the engine's moveset keys the entry holds against, the entry dropped when the character has none."""
+    wanted = [p for c, p in conditions if c == OPPONENT_IS]
+    if not wanted: return _translate(conditions, me, row)
+    keys = set(ENGINE_KEYS.get(wanted[0], ()))
+    for p in wanted[1:]: keys &= set(ENGINE_KEYS.get(p, ()))
+    v = _translate([(c, p) for c, p in conditions if c != OPPONENT_IS], me, row)
+    if v.state != 'kept': return v
+    if not keys:
+        return verdict('dropped', 'R204', notes=[f'character {wanted[0]} has no moveset key in the game'])
+    return v._replace(rule=v.rule if v.rule not in ('', 'R21') else 'R204', opponents=tuple(sorted(keys)))
+
+
+def _translate(conditions, me, row=None):
     """What a DR requirement list becomes for character number `me` (its hit-table row `row`).
     state: 'kept', 'dropped' or 'unknown'. counter: (91 / 92 / 93, n) for the entry's window.
     variable: (171 / 188, n) for the doubled records (the engine has no variable: such a record is made
@@ -116,7 +153,9 @@ def translate(conditions, me, row=None):
         elif c in MODES: return verdict('dropped', 'R21', notes=[f'mode or option {c}'])
         elif c in RANDOM: return verdict('dropped', 'A8')
         elif c in PARTNER: return verdict('dropped', 'A3')
-        elif c in RARE: return verdict('dropped', 'A6')
+        elif c in BACK_HIT_SIDES:
+            if p > BACK_HIT_REACH: return verdict('dropped', 'A6', notes=['a reach the parameter cannot hold'])
+            left.append((c, p | BACK_HIT_SIDES[c] << 13))
         elif c in AIR_HIT_SITUATIONS: air = (c, p)
         elif c in LOCKS: notes.append('A4')
         elif c in COUNTER: counter = (c, p)
@@ -133,15 +172,16 @@ def translate(conditions, me, row=None):
     if any(c in OTHERS for c in numbers):
         return verdict('unknown', 'A5', notes=[f'variable test {sorted(set(numbers) & OTHERS)}'])
     if len(left) == 1 and numbers[0] in PARRY_LISTS:
-        return verdict('dropped', 'A7', notes=['a parry of given moves of the opponent'])
+        return verdict('dropped', 'A7' if numbers[0] in (299, 317) else 'R205', notes=['a parry of given moves of the opponent'])
     if len(left) == 1 and (numbers[0] in PARRY or numbers[0] in PARRY_ANY_ATTACK):
         c, p = left[0]
         return verdict('kept', 'R22' if c in PARRY else 'R22 close', PARRY.get(c) or PARRY_ANY_ATTACK[c], p,
                        counter, variable, notes)
     if any(c in PARRIES for c in numbers):
         return verdict('unknown', 'R22', notes=['parry: the opponent turned away, or a composed test'])
-    if any(c in (OPPONENT_IS, OPPONENT_IS_NOT) for c in numbers):
-        return verdict('unknown', 'R21', notes=['the opponent is a given character: not translated yet'])
+    if OPPONENT_IS_NOT in numbers:
+        # No file of the game's characters uses it (2026-12-21); its rule would be the engine's on a set of keys.
+        return verdict('unknown', 'R21', notes=['the opponent is not a given character: not translated'])
     if sorted(numbers) == [34, 52, 81] or sorted(numbers) == [34, 52, 81, 85]:      # a high attack coming
         return verdict('kept', 'R19', HIGH_COMING, 0, counter, variable, notes)
     if len(left) == 1:

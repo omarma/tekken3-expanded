@@ -16,7 +16,7 @@ foremost vertex of the middle line), the chin (the lowest vertex of the front of
 """
 from __future__ import annotations
 
-import argparse, json, os, sys
+import argparse, json, os, sys, time
 from pathlib import Path
 import numpy as np
 
@@ -90,12 +90,30 @@ def donor(slot, eyes_from=None):
     return out
 
 
+def write_shared(out, text, tries=20, wait=0.1):
+    """The file written whole or not at all: two fighters on the same donor, built at the same time, write and read it.
+    Windows refuses to replace a file another process holds open: when it already says the same, it is left as it is,
+    else the replacement is tried again."""
+    same = lambda: out.is_file() and out.read_text(encoding='utf-8') == text
+    if same(): return
+    aside = out.with_name(f'{out.name}.{os.getpid()}')
+    try:
+        aside.write_text(text, encoding='utf-8', newline='\n')
+        for left in reversed(range(tries)):
+            try: os.replace(aside, out); return
+            except PermissionError:
+                if same(): return
+                if not left: raise
+                time.sleep(wait)
+    finally: aside.unlink(missing_ok=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('slot', type=int); ap.add_argument('--out'); ap.add_argument('--eyes-from', type=int, help='slot of the same face the TTT1 study computed the eyes on')
     a = ap.parse_args(argv)
     d = donor(a.slot, a.eyes_from); out = Path(a.out) if a.out else DATA / 'donors' / f'mask-{a.slot}.json'
-    out.parent.mkdir(parents=True, exist_ok=True); out.write_text(json.dumps(d, indent=1) + '\n', encoding='utf-8', newline='\n')
+    out.parent.mkdir(parents=True, exist_ok=True); write_shared(out, json.dumps(d, indent=1) + '\n')
     print(f"{d['name']} v{d['variant']} (slot {a.slot}): {len(d['polygons'])} polygons, {d['triangles']} triangles, {len(d['vertices'])} vertices, image {d['image']}, landmarks {d['landmarks']} -> {out}")
     return 0
 

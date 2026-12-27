@@ -37,6 +37,21 @@ BUDGET = 1_500_000           # rays x triangles tested at once, by all the threa
 THREADS = max(1, min(8, os.cpu_count() or 1))   # cast(): its rays shared out, numpy working outside the GIL
 
 
+def mesh_normals(m):
+    """The normal DR stores with each vertex of a mesh (study/corpus.py Mesh), in the mesh's own order (n, 3)."""
+    import struct
+    import dr_model as DM, ge_dump as GD
+    out = []
+    for o in m.objects:
+        for c in o['chunks']:
+            if struct.unpack_from('<H', m.nd, c + 4)[0] != 0x11: continue
+            for vt, va, count, prim, uvs in DM.chunk_prims(m.nd, c)[1]:
+                vf = GD.vformat(vt)
+                out += [v.get('n') or (0.0, 0.0, 0.0) for v in GD.decode_vertices(m.nd[va:va + count * vf['stride']], vf, count)]
+    N = np.array(out, float).reshape(-1, 3)
+    return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+
+
 class Dr:
     """DR's body as the bake reads it: the triangles of dr_body's Source (rest pose, body only, no additive pass)
     with their texture coordinates, image and how they are drawn."""
@@ -44,7 +59,7 @@ class Dr:
     def __init__(s, src, variant=0, skip_images=()):
         import sheets as SH
         m = src.m; M = src.M
-        s.P = src.P; s.UV = m.UV[src.T]; s.side = src.tside; s.part = src.tpart
+        s.mesh = m; s.T = src.T; s.P = src.P; s.UV = m.UV[src.T]; s.side = src.tside; s.part = src.tpart
         blend = np.array([SH.blend_mode(o) for o in m.objects]); s.blend = blend[src.tobj]
         s.images = []; idx = {}; img = np.zeros(len(src.T), int) - 1; s.image_of_object = {}
         for oi in np.unique(src.tobj):
@@ -57,6 +72,17 @@ class Dr:
         if (s.blend == 2).any(): keep &= s.blend != 4          # a glossy layer: its colour texture, not the reflection under it
         s.keep = keep
         s.lo = s.P.min(1); s.hi = s.P.max(1); s.relief = np.zeros(len(s.P), bool)
+
+    def reflected(s, tri, bary, chart, eyes):
+        """Texture coordinates (n, 2) of points of a surface DR paints by reflection: its image is not laid on the
+        surface, each point reads it where its normal points as the eye sees it (the middle of the image faces the
+        eye). A baked texel has no eye: `eyes` of them stand round the tube, evenly, and each point is seen by the
+        nearest, so that from any side the highlight DR shows there is there, once."""
+        if not hasattr(s, 'N'): s.N = mesh_normals(s.mesh)[s.T]
+        n = (bary[:, :, None] * s.N[tri]).sum(1); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        a = chart.axis[1]; u, v = chart.frame; step = 2 * math.pi / eyes
+        th = np.arctan2(n @ v, n @ u); off = th - np.rint(th / step) * step; r = np.sqrt((n @ u) ** 2 + (n @ v) ** 2)
+        return np.stack([0.5 + 0.499 * (n @ a), 0.5 - 0.499 * r * np.sin(off)], 1)
 
     def near(s, lo, hi, side='', parts=None, only=None, hide=None):
         """Triangles whose box meets the box (lo, hi), not of the other side of the body, of the parts named ; or
@@ -92,13 +118,14 @@ class Dr:
         gu, gv = s._grad[0][tri], s._grad[1][tri]
         return np.sqrt((gu * d).sum(1) ** 2 + (gv * d).sum(1) ** 2)
 
-    def colour(s, tri, bary, smooth=False):
+    def colour(s, tri, bary, smooth=False, uv=None):
         """(rgb (n, 3) float, alpha (n,) 0..1) of points given by triangle and barycentric weights: the nearest
         texel of the triangle's image, the image repeating ; alpha as DR draws the object.
         smooth: the four texels around the point, mixed as the PSP mixes them when it draws (DR's images are small,
         64 x 64 for half a face, and shown smoothed ; read by the nearest texel, their blocks of 3 mm come into the
-        bake as steps and, across a grid that is not theirs, as saw teeth)."""
-        uv = (bary[:, :, None] * s.UV[tri]).sum(1)
+        bake as steps and, across a grid that is not theirs, as saw teeth).
+        uv: the points' own coordinates on the image, instead of those of the triangles' corners."""
+        if uv is None: uv = (bary[:, :, None] * s.UV[tri]).sum(1)
         rgb = np.zeros((len(tri), 3)); al = np.zeros(len(tri))
         for i in np.unique(s.img[tri]):
             sel = s.img[tri] == i; im = s.images[i]; h, w = im.shape[:2]
@@ -177,13 +204,16 @@ def samples(B, chart, size, n):
     return np.concatenate(X), np.concatenate(Y), np.concatenate(PT), np.concatenate(FA)
 
 
-def bake(B, chart, size, dr, n=4, how='major', smooth=False, vivid=False):
+def bake(B, chart, size, dr, n=4, how='major', smooth=False, vivid=False, eyes=0, blend=False):
     """The chart painted from DR in a tile of `size` (w, h) texels.
     Returns dict(rgb (h, w, 3) float 0..255, cover (h, w) : share of the texel's points that found DR's paint,
     stats: points, outside (nothing of the chart's own parts on the ray), missed (nothing at all), gap and
     signed_gap (distance DR - built along the ray, mm), dr_fineness (texels per square millimetre of the DR
     triangles the points fell on, centile FINE) ; face_fine {face: (that fineness for the face, the 92nd centile of
     the fineness of what DR lays over the surface with alpha: zero when less than a twelfth of the face has any)}."""
+    # eyes: what DR paints by reflection is read by its normals (Dr.reflected) ; 0: as any other image
+    # blend: with how='object', the mean of the object's points even where DR's image is as fine as the tile: a thin line
+    # (a lash, the edge of a lip) fades over two texels instead of going down in steps ; for a tile fine enough
     w, h = size; X, Y, PT, FA = samples(B, chart, size, n)
     PT = PT - chart.moved                                    # back to where DR has the solid
     if chart.axis is not None:
@@ -191,7 +221,7 @@ def bake(B, chart, size, dr, n=4, how='major', smooth=False, vivid=False):
     else:
         C = np.broadcast_to(chart.inner - chart.moved, PT.shape)
     D = PT - C; sx = np.linalg.norm(D, axis=1); D = D / np.maximum(sx, 1e-9)[:, None]
-    smax = np.minimum(sx * WINDOW[0] + WINDOW[1] * B.scale, chart.reach)
+    win = chart.window or WINDOW; smax = np.minimum(sx * win[0] + win[1] * B.scale, chart.reach)
     reach = float(smax.max()) if len(sx) else 0.0
     lo = C.min(0) - reach; hi = C.max(0) + reach
     near = dr.near(lo, hi, chart.side, chart.parts, chart.only, chart.hide); P = dr.P[near]
@@ -212,7 +242,10 @@ def bake(B, chart, size, dr, n=4, how='major', smooth=False, vivid=False):
     for l in range(tri.shape[1]):
         sel = (tri[:, l] >= 0) & (left > 1e-3)
         if not sel.any(): break
-        c, al = dr.colour(near[tri[sel, l]], bary[sel, l], coarse[near[tri[sel, l]]])
+        at = near[tri[sel, l]]; uv = None
+        if eyes and chart.frame is not None and (dr.blend[at] == 4).any():
+            uv = np.where((dr.blend[at] == 4)[:, None], dr.reflected(at, bary[sel, l], chart, eyes), (bary[sel, l][:, :, None] * dr.UV[at]).sum(1))
+        c, al = dr.colour(at, bary[sel, l], coarse[at], uv)
         rgb[sel] += (left[sel] * al)[:, None] * c; left[sel] *= 1 - al
     got = 1 - left
     acc = np.zeros((h, w, 3)); wt = np.zeros((h, w)); cnt = np.zeros((h, w))
@@ -231,7 +264,7 @@ def bake(B, chart, size, dr, n=4, how='major', smooth=False, vivid=False):
         # (as fine as the tile, not finer: an image much finer than the tile, an ear on texels of 5 mm, is averaged like
         # any other ; the colour most points agree on then comes out as noise)
         fine = (~coarse & (1.0 / np.sqrt(np.maximum(dr.fineness(), 1e-9)) >= FINER * mm))[near[np.maximum(tri[:, 0], 0)]][ok]; won = np.zeros(len(uq), bool); won[pick] = True; mine = won[inv] & fine
-        if mine.any():
+        if mine.any() and not blend:
             c5 = np.clip(np.rint(col[mine] * 31.0 / 255.0), 0, 31).astype(np.int64); k2 = tex[mine] * 32768 + (c5[:, 0] | c5[:, 1] << 5 | c5[:, 2] << 10)
             u2, i2, n2 = np.unique(k2, return_inverse=True, return_counts=True); m2 = np.zeros((len(u2), 3)); np.add.at(m2, i2, col[mine]); m2 /= n2[:, None]
             t2 = u2 // 32768; share = np.bincount(tex[mine], minlength=w * h) / np.maximum(np.bincount(tex[won[inv]], minlength=w * h), 1)

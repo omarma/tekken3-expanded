@@ -441,9 +441,12 @@ def start(exe, guest, work, combo=False, choice=None, player=0):
         native = DR_NATIVE.get(guest[3:], JIN) if guest and dr_key(guest) else JIN
         for p in (0, 1):
             target = native if p == player else JIN
-            for move in [held(L)] + [held(R)] * 11 + [held(D)] + [held(R)] * 11:
+            # Twelve Rights: after eleven player 1 is on Gon's cell, where Down does nothing. The closing
+            # Up: player 2 starts on the cell player 1 confirmed, which can be on the second row.
+            for move in [held(L)] + [held(R)] * 12 + [held(D)] + [held(R)] * 11 + [held(U)] + [held(R)] * 12:
                 if g.u8(CURSOR + p) == target: break
                 g.tap(move); g.wait_frames(6)
+            if g.u8(CURSOR + p) != target: raise RuntimeError(f'Practice cell {target} not reached')
             g.tap(held(PAD[3])); g.wait_frames(30)
         if guest and not dr_key(guest) and choice is None: choice = GUEST_ID
         if choice is not None:

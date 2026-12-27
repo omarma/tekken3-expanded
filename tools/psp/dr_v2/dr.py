@@ -87,6 +87,7 @@ class Moveset:
         self._lists = {}
         self.baked = {}                   # move -> Playback, the moves read in game frames (bake_playback)
         self.unbaked = {}                 # move -> why its playback speed is not baked
+        self.untrimmed = {}               # move -> (its timed properties before trim(), the frames left out)
         self._properties = {}
 
     def o(self, a): return a - self.H
@@ -218,6 +219,43 @@ class Moveset:
                                     pid, value) for field, pid, value in self.properties(i)]
             self.baked[i] = play
 
+    def body_turns(self, clips, path):
+        """R314: the turns DR adds to a move beyond its animation, {move: (body, trunk)}, from the character's
+        body_turns.json (empty without the file). While a move plays, DR may turn the whole fighter (its player's
+        yaw against the animation's) and, more, the body above the legs (the trunk follows a direction of its own,
+        the legs stay). Neither is in the animation: a strike whose arm DR brings round to the opponent passes
+        beside him without them. The file gives, for a move by name, `body` and `trunk`: degrees, one value per
+        frame, measured in the game. They go with the animation: every move that plays it turns alike."""
+        import json
+        out = {}
+        if not path.is_file(): return out
+        for name, turn in json.loads(path.read_text(encoding='utf-8')).items():
+            if name.startswith('_'): continue
+            move = self.by_name(name)
+            if move in clips.baked: raise ValueError(f'{path}: {name} is read in game frames, its turns are not')
+            wrong = [k for k in ('body', 'trunk') if len(turn[k]) != clips.frames(move)]
+            if wrong: raise ValueError(f'{path}: {name}: {", ".join(wrong)} does not give {clips.frames(move)} frames')
+            for i in range(len(self.moves)):
+                if clips.animation(i) == clips.animation(move): out[i] = (turn['body'], turn['trunk'])
+        return out
+
+    def trim(self, move, cut, drop=()):
+        """Leaves out the first `cut` frames of a move (its record keeps the frames after them): every frame it
+        gives (length, active and air frames, its entries' windows and frames, its timed properties' frames) is
+        counted from the first frame kept. A timed property of the frames left out runs at the first frame kept
+        (a hand, a face or a line set there holds), unless its number is in `drop` (a sound of those frames)."""
+        mv = self.moves[move]
+        self.untrimmed[move] = self.properties(move), cut
+        at = lambda f: max(f - cut, 1) if f else 0
+        mv.frames -= cut
+        if mv.active_start or mv.active_end: mv.active_start, mv.active_end = at(mv.active_start), at(mv.active_end)
+        if mv.air_start or mv.air_end: mv.air_start, mv.air_end = at(mv.air_start), at(mv.air_end)
+        if mv.hold: mv.hold = at(mv.hold)
+        for c in self.cancels(move): c.start, c.end, c.frame = at(c.start), at(c.end), at(c.frame)
+        self._properties[move] = [(field & 0xe000 | at(field & 0x1fff), pid, value)
+                                  for field, pid, value in self.properties(move)
+                                  if not (pid in drop and not field & (FROM | UNTIL) and 0 < field & 0x1fff <= cut)]
+
 
 class Playback:
     """A move's frames in game frames: ticks[g - 1] is the move's frame (in 4096ths) at game frame g."""
@@ -342,6 +380,26 @@ class Clips:
         """How far two clips of the same length are, in degrees: the median over the frames of the
         median angle between their 18 rows' world rotations."""
         return apart(self.X, worlds(self.X, a), worlds(self.X, b))
+
+
+LEG_ROWS = (5, 6, 7, 8, 9, 10)        # thighs, shins, feet: the rows DR's trunk leaves where they are
+
+
+def turned(X, clip, body, trunk):
+    """R314: a clip turned about the hips' vertical, frame by frame: the legs by `body`, everything above them by
+    `body` + `trunk` (degrees, DR's sense: the engine's channels turn the other way). The hips stay where the
+    animation puts them, as in DR."""
+    import numpy as np
+    out, prev = [], None
+    for pose, b, t in zip(clip, body, trunk):
+        about = {}
+        for part, degrees in (('legs', -b), ('rest', -b - t)):
+            c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+            about[part] = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+        W = {r: about['legs' if r in LEG_ROWS else 'rest'] @ w for r, w in X.ttt1_world(pose).items()}
+        prev = X.ttt1_joints(W, prev)
+        out.append([*pose[:3], *(int(round(v)) & 0xffff for v in prev)])
+    return out
 
 
 def worlds(X, clip):

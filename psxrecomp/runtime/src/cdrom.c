@@ -3005,6 +3005,10 @@ int cdrom_savestate_boost_vblanks_remaining(void) {
 /* LE field wire — PendingCmd/QueuedCmd have host padding. */
 #include "pst_wire.h"
 
+/* The CD-audio volume matrix ends the wire: a state made before it was there
+ * is shorter by these bytes and still reads. */
+#define CDROM_SNAP_VOLUME_BYTES ((uint32_t)(sizeof cd_pending_vol + sizeof cd_decode_vol))
+
 static int cdrom_snap_emit(PstW *w) {
 #define W8(f)  do { if (!pst_w_u8(w, (uint8_t)(f))) return 0; } while (0)
 #define WI(f)  do { if (!pst_w_i32(w, (int32_t)(f))) return 0; } while (0)
@@ -3038,6 +3042,7 @@ static int cdrom_snap_emit(PstW *w) {
     W8(pending.cmd); WI(pending.pending); WI(pending_rem_cycles()); WI(pending.phase);
     W8(queued_cmd.cmd); WB(queued_cmd.params); WI(queued_cmd.param_count); WI(queued_cmd.pending);
     W8(pending_dataready); W8(pending_dataready_stat);
+    WB(cd_pending_vol); WB(cd_decode_vol);
 #undef W8
 #undef WI
 #undef WU
@@ -3046,7 +3051,7 @@ static int cdrom_snap_emit(PstW *w) {
     return 1;
 }
 
-static int cdrom_snap_parse(PstR *r) {
+static int cdrom_snap_parse(PstR *r, int has_volume) {
     uint8_t b;
     int32_t i;
     uint32_t u;
@@ -3090,6 +3095,9 @@ static int cdrom_snap_parse(PstR *r) {
     R8(queued_cmd.cmd); RB(queued_cmd.params);
     RIR(queued_cmd.param_count, 0, PARAM_FIFO_SIZE); RI(queued_cmd.pending);
     R8(pending_dataready); R8(pending_dataready_stat);
+    /* Without it the matrix stays the one of the running game: a music resumed
+     * in another launch is then as loud as that launch last set it, often 0. */
+    if (has_volume) { RB(cd_pending_vol); RB(cd_decode_vol); }
 #undef R8
 #undef RI
 #undef RU
@@ -3118,9 +3126,10 @@ void cdrom_snapshot_write(uint8_t *p) {
 }
 int cdrom_snapshot_read(const uint8_t *p, uint32_t len) {
     PstR r;
-    if (len != cdrom_snapshot_bytes()) return 0;
+    const uint32_t full = cdrom_snapshot_bytes();
+    if (len != full && len != full - CDROM_SNAP_VOLUME_BYTES) return 0;
     pst_r_init(&r, p, len);
-    if (!cdrom_snap_parse(&r))
+    if (!cdrom_snap_parse(&r, len == full))
         return 0;
     /* Absolute host deadlines are not on the wire — rebuild from restored
      * relative read_delay (psx_cycle_count is resynced by the load caller). */

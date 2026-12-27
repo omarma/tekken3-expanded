@@ -19,6 +19,7 @@
 #include "tekken3_cine.h"
 #include "tekken3_ttt_music.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +66,7 @@ enum { SCRIPT_VOICE_RETURN=0x80041590u };
 /* Each player's guest has its own bank, following that guest's identity. */
 typedef struct {
     unsigned generation;
+    const char *cabinet;          /* F53: the native's cabinet voices this bank holds, else NULL */
     int attempted,loaded;
     int mute;                     /* the guest has no voice file: it does not speak (Tetsujin) */
     unsigned char *bank;
@@ -86,24 +88,45 @@ static uint32_t telemetry;
 static int16_t rd16(const unsigned char *p) {
     return (int16_t)(p[0] | (unsigned)p[1]<<8);
 }
-/* Devil Jin plays TTT1 moves (mode 2) but keeps Jin's cries (native_cry). */
 static int guest_active(unsigned p) {
     return p<2 && tekken3_player_guest_fights(tekken3_player(p));
 }
 static int load_bank(unsigned p);
+/* F53 (GH#300): the voices follow the moves. A native on its TTT1 moves (mode
+ * 4, Devil Jin on his) speaks with its cabinet voices, <Name>-TTT1-voices.juv
+ * (tools/ttt1_native_voices.py): Tekken 3 lacks some of those recordings and
+ * plays another cry for them (the shout of Jin's d/b+1), and all of them
+ * slower. The file is chosen by the voice number Tekken 3 gives the fighter
+ * (actor +0x1A, the index of its voice tables, 0x8001AD54): Panda has hers,
+ * Devil Jin has Jin's, and Mokujin has none, whoever's moves he draws. */
+enum { ACTOR_VOICE=0x1a };
+static const char *const cabinet_voices[]={
+    "Paul","Law","Lei","King","Yoshimitsu","Nina","Hwoarang","Xiaoyu","Eddy","Jin","Julia","Kuma","Panda",
+    "Bryan","Heihachi","Ogre",NULL,"Gunjack",NULL,"Anna",NULL,"Trueogre",
+};
+static int native_on_ttt1_moves(unsigned p) {
+    const Tekken3Player *pl=tekken3_player(p);
+    return !pl->kept_dr && (pl->motion_mode==4 || (pl->motion_mode==2 && tekken3_devil_jin_moves(p)));
+}
+static const char *cabinet_voice(unsigned p) {
+    unsigned voice=psx_mod_read_half(tekken3_actor(p)+ACTOR_VOICE);
+    return voice<sizeof cabinet_voices/sizeof *cabinet_voices?cabinet_voices[voice]:NULL;
+}
 /* F35: a native on its DR moves (mode 4) whose pack has <Name>-DR-voices.juv
  * (tools/psp/dr_sounds.py, from the player's DR ISO: Jin) speaks with that
- * bank, as a guest does, instead of its Tekken 3 cries. Its TTT1 moves have
- * no voice bank: those keep native_cry. Jin on his DR body too (mode 2): the
- * cries follow the moves, not the model. */
-static int dr_voiced(unsigned p) {
+ * bank. Jin on his DR body too (mode 2): the cries follow the moves, not the
+ * model. Without its bank (a catalogue before import version 39), a native
+ * keeps its Tekken 3 cries (native_cry). */
+static int native_with_bank(unsigned p) {
     if(p>1)return 0;
-    return tekken3_player_on_own_pack(tekken3_player(p)) && load_bank(p);
+    return native_on_ttt1_moves(p)?cabinet_voice(p)!=NULL:tekken3_player_on_own_pack(tekken3_player(p));
 }
-static int bank_voiced(unsigned p) { return guest_active(p) || dr_voiced(p); }
+static int native_voiced(unsigned p) { return native_with_bank(p) && load_bank(p); }
+static int bank_voiced(unsigned p) { return guest_active(p) || native_voiced(p); }
 enum { DR_DRAW=0xfff };
 static uint32_t dr_rand(void) {
     static uint32_t x;
+    TEKKEN3_KEEP_HERE("voices.dr_rand.x",x);
     if(!x)x=(uint32_t)time(NULL)*2654435761u|1u;
     x^=x<<13;x^=x>>17;x^=x<<5;
     return x>>8;
@@ -154,17 +177,19 @@ static void ko_fix(unsigned p,GuestBank *k) {
 static int load_bank(unsigned p) {
     GuestBank *k=&banks[p];
     unsigned generation=tekken3_guest_generation(p);
-    if(k->generation!=generation) {
+    const char *cabinet=native_on_ttt1_moves(p)?cabinet_voice(p):NULL;
+    if(k->generation!=generation || k->cabinet!=cabinet) {
         voices[p][CRY_VOICE].group=voices[p][KO_VOICE].group=0;
         free(k->bank);free(k->ko_pcm);
-        memset(k,0,sizeof *k);k->generation=generation;
+        memset(k,0,sizeof *k);k->generation=generation;k->cabinet=cabinet;
     }
     if(k->attempted)return k->loaded;
     k->attempted=1;
     const char *root=tekken3_ttt1_asset_root();
     if(!root)return 0;
     char path[4096];
-    if(snprintf(path,sizeof path,"%s/%s-voices.juv",root,tekken3_guest_data_prefix_for(p))>=(int)sizeof path)return 0;
+    if((cabinet?snprintf(path,sizeof path,"%s/%s-TTT1-voices.juv",root,cabinet):
+                snprintf(path,sizeof path,"%s/%s-voices.juv",root,tekken3_guest_data_prefix_for(p)))>=(int)sizeof path)return 0;
     FILE *f=fopen(path,"rb");
     if(!f){
         k->mute=1;
@@ -269,8 +294,9 @@ void tekken3_ttt1_voices_tick(void) {
     if(telemetry)psx_mod_write_word(telemetry+64,(uint32_t)sfx_gain);
 }
 
-/* A native fighter on its TTT1 moves (mode 4, and Devil Jin) keeps its own
- * cries, but its moves name them by TTT1's numbers. 80040C90 finds the
+/* A native fighter on its TTT1 moves (mode 4, and Devil Jin) without its
+ * cabinet voices (a catalogue before import version 39) keeps its own cries,
+ * but its moves name them by TTT1's numbers. 80040C90 finds the
  * fighter's voice table at 0x8001AD54 + 24 * a1: one halfword count per
  * category (2 attack, 3 damage, 4 KO, 5 victory), and plays nothing for an
  * index past it. Bring the index into the native category, as a guest's is
@@ -321,15 +347,15 @@ void __wrap_func_80040C90(CPUState *cpu) {
     if((cpu->pc==0 || cpu->pc==0x80040c90) && gon_pose_fall(cpu))return;
     if((cpu->pc==0 || cpu->pc==0x80040c90) && cpu->gpr[4]<2 &&
        tekken3_ttt1_player_motion_mode(cpu->gpr[4])==2 && tekken3_jin_drawn_player(cpu->gpr[4]) &&
-       !dr_voiced(cpu->gpr[4]))native_cry(cpu);
+       !native_voiced(cpu->gpr[4]))native_cry(cpu);
     unsigned p=cpu->gpr[4], command=cpu->gpr[6]&65535;
-    if((cpu->pc==0 || cpu->pc==0x80040c90) && p<2 && tekken3_ttt1_player_motion_mode(p)==4 && !dr_voiced(p))native_cry(cpu);
+    if((cpu->pc==0 || cpu->pc==0x80040c90) && p<2 && tekken3_ttt1_player_motion_mode(p)==4 && !native_voiced(p))native_cry(cpu);
     /* A guest without voices must not borrow the cries of Jin, whose
      * character file it goes through: its cries are simply not played. */
     if((cpu->pc==0 || cpu->pc==0x80040c90) && guest_active(p) && !load_bank(p) && banks[p].mute) {
         cpu->pc=cpu->gpr[31];return;
     }
-    if((cpu->pc==0 || cpu->pc==0x80040c90) && (guest_active(p) ? load_bank(p) : dr_voiced(p))) {
+    if((cpu->pc==0 || cpu->pc==0x80040c90) && (guest_active(p) ? load_bank(p) : native_voiced(p))) {
         const GuestBank *k=&banks[p];
         unsigned group=command>>12, index=command&4095, id;
         /* The native common/reaction records still use Jin's category sizes.
@@ -354,6 +380,12 @@ void __wrap_func_80040C90(CPUState *cpu) {
             }
             index=dr_rand()%pool;
         }
+        /* On TTT1 moves, the board plays nothing for a number past the category (voice_play, 80113ADC:
+         * Xiaoyu's 2008, True Ogre's 2007, Panda on Kuma's 2003, Armor King's 2005). A guest's other
+         * categories are still brought into its own: Tekken 3's throws name them by a native's counts. */
+        if(index>=k->group_count[group] && (k->cabinet || (group==2 && !tekken3_player(p)->kept_dr))) {
+            cpu->pc=cpu->gpr[31];return;
+        }
         unsigned slot=k->group_slot[group][index%k->group_count[group]];
         id=k->ids[slot];
         GuestVoice *v=&voices[p][group==GROUP_KO?KO_VOICE:CRY_VOICE];
@@ -361,8 +393,11 @@ void __wrap_func_80040C90(CPUState *cpu) {
         v->scripted=cpu->gpr[31]==SCRIPT_VOICE_RETURN;
         LOG_TRACE(TEKKEN3_TRACE_SOUND, "%s, P%u command=%04X sample=%u",tekken3_guest_name_for(p),p+1,command,id);
         /* B213: a native on its DR moves shouts with this bank: the board's cry face on its
-         * TTT1 model, for the time the cry sounds (60 frames a second of 44100 Hz PCM). */
-        if(group==2 && !guest_active(p))
+         * TTT1 model, for the time the cry sounds (60 frames a second of 44100 Hz PCM). On its
+         * TTT1 moves the cries are the board's: its own table gives their time (B194). */
+        if(k->cabinet)
+            tekken3_ttt1_native_face_cry(p,cpu->gpr[5],group<<12|index%k->group_count[group],cpu->gpr[31]);
+        else if(group==2 && !guest_active(p))
             tekken3_ttt1_native_face_bank_cry(p,cpu->gpr[5],command,(unsigned)((uint64_t)k->samples[slot].frames*60/44100));
         /* Only this actor's character cry is replaced. Shared hit, movement,
          * announcer and opponent calls keep the native sound path. */
@@ -377,6 +412,124 @@ void __wrap_func_80040C90(CPUState *cpu) {
     if((cpu->pc==0 || cpu->pc==0x80040c90) && p<2)
         tekken3_ttt1_native_face_cry(p,cpu->gpr[5],cpu->gpr[6]&65535,cpu->gpr[31]);
     __real_func_80040C90(cpu);
+}
+
+/* F53: the cries drawn at random, as the cabinet draws them. ko_voice_choose is the same routine in both
+ * games (Tekken 3's 0x80040EA0, the board's 0x80113E50); each draws from its own lists:
+ * - an attack that names no cry: Tekken 3 lets one in four through, (rand() & 3) == 0, the board one in
+ *   two, rand() & 1; both wait the fighter's `rest` frames after a cry;
+ * - a hit taken: Tekken 3 on the odd frames, then nothing for 40 frames, the board three frames in four
+ *   (counter & 3) and no rest. Both choose the list by the damage, under 20 or not;
+ * - the KO: one of the category.
+ * On TTT1 moves, the natives' and the guests' (who go through Jin's tables), the rand() of each draw is
+ * answered with the board's list in the registers that hold Tekken 3's, before the cry is chosen: the
+ * replay records the cry that was heard. One row per board voice, known by the first sample of its bank;
+ * bit n: rank n of the category (board tables at 0x80011E1C, checked by tools/test_f53_native_voices.py). */
+typedef struct { unsigned short first; unsigned char rest, attack, weak, strong; } CryLists;
+static const CryLists cry_lists[]={
+    {471,10,0xdd,0x7,0x1c}, /* Paul */
+    {571,10,0x9f,0x7,0x1c}, /* Law */
+    {547,10,0x5f,0x1c,0x7}, /* Lei */
+    {719,10,0x3f,0xfa,0x5}, /* King */
+    {596,10,0x6f,0x4d,0x52}, /* Yoshimitsu */
+    {397,10,0x3f,0x7,0x1c}, /* Nina */
+    {421,10,0x3f,0xb,0x1c}, /* Hwoarang */
+    {522,10,0xff,0xb,0x16}, /* Xiaoyu */
+    {494,10,0xff,0x1f,0x1f}, /* Eddy */
+    {622,10,0xff,0x13,0x16}, /* Jin */
+    {373,10,0xbe,0x16,0xd}, /* Julia */
+    {740,10,0x7f,0xe8,0x7}, /* Kuma, True Ogre */
+    {754,10,0x7,0x6d,0x1b}, /* Panda */
+    {447,10,0x7f,0x1f,0x1f}, /* Bryan */
+    {646,10,0x3f,0xf,0xf}, /* Heihachi */
+    {689,10,0xff,0x17,0x1f}, /* Ogre */
+    {673,10,0x1b,0x3,0x6}, /* the Jacks */
+    {164,10,0x7f,0x7,0x7}, /* Jun */
+    {357,10,0x3f,0xf,0xf}, /* Anna */
+    {238,10,0x3f,0x3,0x3}, /* Kazuya */
+    {257,10,0x3,0x1,0x3}, /* Alex */
+    {758,10,0xf,0x7,0x7}, /* Angel */
+    {196,10,0x1f,0x3,0x3}, /* Armorking */
+    {188,10,0x7f,0x3,0x3}, /* Baek */
+    {225,10,0xf,0x3,0x3}, /* Bruce */
+    {612,10,0x1f,0x3,0x3}, /* Devil */
+    {208,10,0x1f,0x3,0x3}, /* Ganryu */
+    {216,10,0xf,0x3,0x3}, /* Kunimitsu */
+    {178,10,0x3,0x3,0x3}, /* Lee */
+    {151,10,0x3f,0x3,0x3}, /* Michelle */
+    {248,6,0x3,0x3,0x3}, /* Roger */
+    {230,10,0xf,0x7,0x7}, /* Wang */
+    {1730,10,0xff,0x3f,0x3f}, /* Unknown */
+};
+enum { DRAW_KO=0x80040f40u, DRAW_HURT=0x8004169cu, DRAW_ATTACK=0x80041774u, DRAW_ATTACK_CRY=0x800417a4u };
+enum { FRAME_COUNT=0x800afa4c, HURT_REST=0x800971dc, ACTOR_GOT_HIT=0xd0 };
+/* A player's lists in the game's memory, halfwords: the category counts, `rest` at +12 as in Tekken 3's
+ * voice table (0x8001AD54), the attack list behind its count, the hurt list drawn from. */
+enum { LIST_REST=6, LIST_ATTACK=8, LIST_HURT=18, LIST_HALVES=32 };
+static uint32_t list_memory;
+static const CryLists *board_draw(unsigned p) {
+    if(!native_on_ttt1_moves(p) && (!guest_active(p) || tekken3_player(p)->kept_dr))return NULL;
+    if((native_on_ttt1_moves(p) && !cabinet_voice(p)) || !load_bank(p))return NULL;
+    for(unsigned i=0;i<sizeof cry_lists/sizeof *cry_lists;i++)if(cry_lists[i].first==banks[p].ids[0])return &cry_lists[i];
+    return NULL;
+}
+static unsigned write_list(uint32_t to,unsigned group,unsigned ranks) {
+    unsigned n=0;
+    for(unsigned r=0;r<8;r++)if(ranks>>r&1)psx_mod_write_half(to+2*n++,(uint16_t)(group<<12|r));
+    return n;
+}
+extern void __real_func_8007A318(CPUState *cpu);
+void __wrap_func_8007A318(CPUState *cpu) {
+    __real_func_8007A318(cpu);
+    uint32_t to=cpu->pc;
+    if(to!=DRAW_KO && to!=DRAW_HURT && to!=DRAW_ATTACK && to!=DRAW_ATTACK_CRY)return;
+    unsigned p=cpu->gpr[19]==tekken3_actor(0)?0:cpu->gpr[19]==tekken3_actor(1)?1:2;
+    if(p>1)return;
+    if(to==DRAW_ATTACK) {        /* bit 1 no longer counts: one in two */
+        if(native_on_ttt1_moves(p) || (guest_active(p) && !tekken3_player(p)->kept_dr))cpu->gpr[2]&=~2u;
+        return;
+    }
+    const CryLists *l=board_draw(p);
+    if(!l)return;
+    if(!list_memory)list_memory=psx_mod_alloc_guest_memory(2*2*LIST_HALVES,16);
+    if(!list_memory)return;
+    uint32_t at=list_memory+p*2*LIST_HALVES;
+    if(to==DRAW_KO) {
+        for(unsigned g=0;g<4;g++)psx_mod_write_half(at+2*g,(uint16_t)banks[p].group_count[GROUP_MIN+g]);
+        cpu->gpr[16]=at;
+    } else if(to==DRAW_HURT) {   /* s0 the count, s1 the list, s4 its first cry: 2 for the weak one */
+        cpu->gpr[16]=write_list(at+2*LIST_HURT,3,cpu->gpr[20]==2?l->weak:l->strong);
+        cpu->gpr[17]=at;cpu->gpr[20]=LIST_HURT;
+    } else {                     /* s0 the list, s1 the entry its rest is read from */
+        psx_mod_write_half(at+2*LIST_REST,l->rest);
+        psx_mod_write_half(at+2*LIST_ATTACK,(uint16_t)write_list(at+2*LIST_ATTACK+2,2,l->attack));
+        cpu->gpr[16]=at+2*LIST_ATTACK;cpu->gpr[17]=at;
+    }
+}
+/* When a hit draws a cry (above). The routine reads the parity of the frame counter itself: on the even
+ * frame the board draws on, it runs to its end here with the counter one further. */
+extern void __real_func_80040EA0(CPUState *cpu);
+void __wrap_func_80040EA0(CPUState *cpu) {
+    static int nested;
+    unsigned p=cpu->gpr[4]==tekken3_actor(0)?0:cpu->gpr[4]==tekken3_actor(1)?1:2;
+    if((cpu->pc==0 || cpu->pc==0x80040ea0) && !nested && p<2 &&
+       (psx_mod_read_word(tekken3_actor(p)+ACTOR_GOT_HIT)&255) && board_draw(p)) {
+        uint32_t frame=psx_mod_read_word(FRAME_COUNT);
+        psx_mod_write_word(HURT_REST+4*p,0);
+        LOG_TRACE(TEKKEN3_TRACE_SOUND, "P%u hit taken, %s",p+1,frame&3?"cry drawn":"no draw");
+        if((frame&3)==2) {
+            uint32_t ra=cpu->gpr[31];
+            psx_mod_write_word(FRAME_COUNT,frame+1);
+            cpu->gpr[31]=NESTED_RETURN;cpu->pc=0;
+            nested=1;psx_savestate_hold++;   /* B181: no save state inside the nested call */
+            psx_dispatch_call(cpu,0x80040ea0,NESTED_RETURN);
+            psx_savestate_hold--;nested=0;
+            psx_mod_write_word(FRAME_COUNT,frame);
+            cpu->gpr[31]=ra;cpu->pc=ra;
+            return;
+        }
+    }
+    __real_func_80040EA0(cpu);
 }
 
 static void mix_render(int16_t *out,int frames) {
@@ -401,7 +554,7 @@ static void mix_render(int16_t *out,int frames) {
     for(unsigned p=0;p<2;p++)for(unsigned which=CRY_VOICE;which<=KO_VOICE;which++) {
         GuestVoice *v=&voices[p][which];
         if(!v->group || !banks[p].loaded)continue;
-        if(!(guest_active(p) || tekken3_player_on_own_pack(tekken3_player(p))) ||
+        if(!(guest_active(p) || native_with_bank(p)) ||
            psx_mod_read_half(TEKKEN3_SCREEN)!=TEKKEN3_SCREEN_FIGHT){v->group=0;continue;}
         const GuestSample *sample=&banks[p].samples[v->slot];
         uint32_t echoes=v->group==GROUP_KO?2:0, end=sample->frames+echoes*ECHO_DELAY;
@@ -447,4 +600,9 @@ int __wrap_spu_snapshot_read(const uint8_t *p,uint32_t len) {
     int result=__real_spu_snapshot_read(p,len);
     if(result){stop_voices();tekken3_select_name_stop();tekken3_ttt_music_state_reset();tekken3_arcade_stages_thunder_stop();}
     return result;
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(voices,telemetry);TEKKEN3_KEEP_BLOCK(voices,list_memory);
+    for(unsigned p=0;p<2;p++)tekken3_state_stale(&banks[p].generation);
 }

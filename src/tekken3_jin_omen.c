@@ -30,6 +30,7 @@
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_jin_omen.h"
 #include "tekken3_ttt1_mod.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,4 +199,8 @@ void tekken3_jin_omen_face(unsigned player, unsigned character, int advanced, in
     f->clut_y = 504 + 4 * (int)player;
     f->ear_y = EAR_Y + 256 * (int)player;
     paint(player, f);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(jin_omen,faces);
 }

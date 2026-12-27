@@ -58,6 +58,12 @@ DR_PACK = dict(
     SIDE_STEPS=(('8003d06c', '8003d0a0', 'sSTEP_01L'), ('8003d0d4', '8003d108', 'sSTEP_01R')),
     # His flight (3+4, then Dv_beam_02off: 1+2 Infernal Destruction, design choice of 2026-10-29).
     STANCES=('Dv_beam_02', 'Dv_beam_02off'),
+    # 1+2+3+4 (the charge) ahead of his throws in the stance's list, as in his DR file and in TTT1 (R502): without it 1+3 took it.
+    FOUR_BUTTONS_FIRST=True,
+    # The charge from the gesture's first frame and for DR's 150 frames (R513): the engine armed it at the gesture's end.
+    CHARGE_FROM_START=True,
+    # The opponent answers the tackle, as in DR (R505).
+    VICTIM_ANSWERS=True,
 )
 
 # tools/t5/move_sheet.py.

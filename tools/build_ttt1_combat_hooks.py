@@ -22,7 +22,9 @@ def generate(root):
          'if (tekken3_ttt1_source_transition(cpu)) {\n'
          '#ifdef PSX_ENABLE_BLOCK_CYCLES\n    psx_cyc_bb_defer_flush();\n#endif\n'
          '    cpu->pc = 0x80030E6Cu; return;\n}')]),
-        (9,'8003F098',[(0x8003F890,0x92A300B9,
+        (9,'8003F098',[(0x8003F098,0x27BDFFC8,'tekken3_dr_left_push(cpu->gpr[4]);'),
+         (0x8003F39C,0xA6A00092,'tekken3_dr_landing(cpu->gpr[21]);'),
+         (0x8003F890,0x92A300B9,
          'if (tekken3_ttt1_source_rotation(cpu->gpr[21])) cpu->gpr[3] = 13;'),
          (0x8003F56C,0x24426678,ball.format('cpu->gpr[21]'))])):
         source=(root/f'generated/SLUS_004.02_full_{part:02}.c').read_text()
@@ -43,6 +45,8 @@ def generate(root):
             'extern int tekken3_ttt1_source_rotation(uint32_t);\n'
             'extern int tekken3_ttt1_source_condition(uint32_t, unsigned);\n'
             'extern uint32_t tekken3_ttt1_paired_alias(uint32_t);\n'
+            'extern void tekken3_dr_left_push(uint32_t);\n'
+            'extern void tekken3_dr_landing(uint32_t);\n'
             'extern void tekken3_ttt1_ball_boost(uint32_t);\n\n'+'\n'.join(bodies))
 
 

@@ -23,6 +23,10 @@ import jmv
 import ttt1 as T
 
 STANCE = jmv.STANCE
+DYNC_MAX = 64                       # rows of the engine's rule on the opponent a pack may hold (tekken3_ttt1_combat.c)
+# The bits of the pack's marker (fragment DRV2): a pack of this chain; a hit in the air ends the launcher's push.
+SECOND_CHAIN, AIR_HIT_ENDS_PUSH = 1, 2
+DEFR_MAX = 64                       # records of the pack the defender plays as its own (fragment DEFR), the same
 
 
 class Rec:
@@ -59,11 +63,16 @@ class Pack:
         self.dropped = []                   # (record, entry) cut because its destination is not in the pack
         self.event_scripts = {}             # id -> entries: timed sound scripts added to the referent's
         # What the runtime reads only from a pack of this chain (optional fragments of the tables):
+        self.marker = SECOND_CHAIN          # its bits (AIR_HIT_ENDS_PUSH: R514)
         self.air_cards = []                 # (attack record, reaction record or None, vertical speed, push curve or None)
         self.attribute_changes = []         # (record, frame, attributes)
         self.timers = []                    # (record, frame, value, 1 for the other fighter's timer)
         self.condition_lists = []           # a list: its groups, each a tuple of (condition, parameter)
         self.pair_pushes = []               # (record, frame): the bodies of a held pair push each other from that frame on
+        self.blends = []                    # (record, frames): the length of the blend from the pose before the record
+        self.turnings = []                  # (record, last frame, divisor): it turns to the opponent by a share of the angle left (R515)
+        self.defenders = []                 # records the opponent plays as its own: a victim's reversal (R208)
+        self.parried = []                   # (record, parry record, limb, the attacker's record) (R309)
 
     # ------------------------------------------------------------ from the referent
 
@@ -180,8 +189,21 @@ class Pack:
                                                            for i, e in sorted(self.event_scripts.items())))
         chunk(b'DYNH', b''.join(struct.pack('<4I', *row) for row in dynh))
         if self.dync:
-            chunk(b'DYNC', b''.join(struct.pack('<HHI', r.number, entry, word) for r, entry, word in self.dync))
-        chunk(b'DRV2', struct.pack('<I', 1))
+            # A row names its entry by its place in the record's list: the referent's rows by number, the rows of
+            # R204 by the entry itself (the list is final only now).
+            def place(r, entry):
+                if isinstance(entry, int): return entry
+                at = next((k for k, c in enumerate(r.cancels) if c is entry), None)
+                if at is None: raise ValueError(f'record {r.number} ({r.note}): an entry held against the opponent left its list')
+                return at
+            if len(self.dync) > DYNC_MAX:
+                raise ValueError(f'{len(self.dync)} entries held against the opponent: the engine reads {DYNC_MAX} at most')
+            chunk(b'DYNC', b''.join(struct.pack('<HHI', r.number, place(r, entry), word) for r, entry, word in self.dync))
+        if self.defenders:
+            if len(self.defenders) > DEFR_MAX:
+                raise ValueError(f'{len(self.defenders)} records the defender plays as its own: the engine reads {DEFR_MAX} at most')
+            chunk(b'DEFR', struct.pack(f'<{len(self.defenders)}H', *(r.number for r in self.defenders)))
+        chunk(b'DRV2', struct.pack('<I', self.marker))
         if self.air_cards:
             chunk(b'AIRC', b''.join(struct.pack('<HHhH', a.number, r.number if isinstance(r, Rec) else 0xffff, speed,
                                                 0xffff if curve is None else curve) for a, r, speed, curve in self.air_cards))
@@ -206,6 +228,17 @@ class Pack:
             for r, frame in self.pair_pushes: rows[r.number] = min(frame, rows.get(r.number, frame))
             if len(rows) > 512: raise ValueError('more records with a pair that pushes than the runtime reads (512)')
             chunk(b'PUSH', b''.join(struct.pack('<HH', number, frame) for number, frame in sorted(rows.items())))
+        if self.blends:
+            if len(self.blends) > 64: raise ValueError('more records with a blend of their own than the runtime reads (64)')
+            chunk(b'BLND', b''.join(struct.pack('<HH', r.number, frames)
+                                    for r, frames in sorted(self.blends, key=lambda x: x[0].number)))
+        if self.turnings:
+            if len(self.turnings) > 64: raise ValueError('more records that turn to the opponent than the runtime reads (64)')
+            chunk(b'TURN', b''.join(struct.pack('<3H', number, until, divisor) for number, until, divisor in
+                                    sorted((r.number, until, divisor) for r, until, divisor in self.turnings)))
+        if self.parried:
+            if len(self.parried) > 64: raise ValueError('more parries that move the attacker than the runtime reads (64)')
+            chunk(b'OPMV', b''.join(struct.pack('<4H', a.number, b.number, limb, c.number) for a, b, limb, c in self.parried))
         struct.pack_into('<8I', tables, 0, T.TABLES_MAGIC, T.TABLES_VERSION, len(tables), len(rx) // T.ROW, len(self.push),
                          len(counters) // 4, 0, 0)
         return combat, bytes(tables)

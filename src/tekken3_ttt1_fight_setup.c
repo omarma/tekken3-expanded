@@ -25,6 +25,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_cine.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +66,8 @@ static uint32_t effect_header(unsigned row) {
  * 39 -> 255, 68, 92 for a red pack); 0 without a pack. */
 static uint32_t dr_effect_header(unsigned row) {
     static uint32_t own[2];
+    TEKKEN3_KEEP_BLOCK_HERE("fight_setup.dr_effect_header.own0",own[0]);
+    TEKKEN3_KEEP_BLOCK_HERE("fight_setup.dr_effect_header.own1",own[1]);
     unsigned rgb[3],frames=row<2?tekken3_ttt1_hit_effect_frames(row,rgb):0;
     unsigned top=rgb[0]>rgb[1]?rgb[0]:rgb[1];if(rgb[2]>top)top=rgb[2];
     if(!frames || !top)return 0;
@@ -72,6 +75,14 @@ static uint32_t dr_effect_header(unsigned row) {
     psx_mod_write_half(own[row],(uint16_t)frames);
     for(unsigned k=0;k<3;k++)psx_mod_write_byte(own[row]+2+k,(uint8_t)(rgb[k]*255/top));
     return own[row];
+}
+/* The same header read as the fight loads (0x8007619C: a0 the side, a1 the character, a2 its pack): the number of
+ * images it sends to the VRAM. A DR character's number falls further past the table, on whatever follows: 256
+ * images for number 43, 448 for 47, over the arena's textures. None of the game's: its own pack goes up later. */
+extern void __real_func_8007619C(CPUState *cpu);
+void __wrap_func_8007619C(CPUState *cpu) {
+    if((cpu->pc==0 || cpu->pc==0x8007619cu) && tekken3_dr_character(cpu->gpr[5])>=0) { cpu->pc=cpu->gpr[31]; return; }
+    __real_func_8007619C(cpu);
 }
 void tekken3_roster_effect_headers(void) {
     if(psx_mod_read_half(TEKKEN3_EFFECT_HEADERS+TEKKEN3_T3_JIN*EFFECT_HEADER)!=22)return;
@@ -307,4 +318,12 @@ void tekken3_roster_arena_tick(unsigned state) {
     if(state==TEKKEN3_SCREEN_FIGHT){tekken3_roster_arena_pending=0;return;}
     if(!music_only){psx_mod_write_half(TEKKEN3_ARENA,(uint16_t)tekken3_roster_arena_value);psx_mod_write_byte(TEKKEN3_ARENA_COPY,(uint8_t)tekken3_roster_arena_value);}
     psx_mod_write_half(TEKKEN3_MUSIC,(uint16_t)tekken3_roster_music_value);psx_mod_write_byte(TEKKEN3_MUSIC_COPY,(uint8_t)tekken3_roster_music_value);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(fight_setup,music_only); TEKKEN3_KEEP(fight_setup,demo_turn);
+    TEKKEN3_KEEP(fight_setup,tekken3_roster_demo_taken);
+    TEKKEN3_KEEP(fight_setup,tekken3_roster_arena_pending);
+    TEKKEN3_KEEP(fight_setup,tekken3_roster_arena_value);
+    TEKKEN3_KEEP(fight_setup,tekken3_roster_music_value);
 }

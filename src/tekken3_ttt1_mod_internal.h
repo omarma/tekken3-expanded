@@ -130,6 +130,7 @@ const char *tekken3_ttt1_model_prefix(unsigned player);
 const char *tekken3_ttt1_embu_model(unsigned player);
 int tekken3_ttt1_tracing(void);
 void tekken3_ttt1_follow_models(void);
+void tekken3_ttt1_read_joints(unsigned player,const char *root,unsigned costume);
 void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player);
 void tekken3_ttt1_upload_textures(unsigned player);
 void tekken3_ttt1_material_words(unsigned player,unsigned mat,uint32_t *v,unsigned nv);

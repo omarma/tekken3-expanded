@@ -12,6 +12,9 @@ DR_PACK = dict(
     REACH=60,
     # Demolition Man's last hit sent the victim 1860 in DR (he landed 3600 from Paul, 2000 in Tekken 3; 2026-10-31).
     AIR_PUSH=('Pl_raklpW', 'Pl_raklp'),
+    # The push of his launchers (f,f, 3: 48 frames) ends as DR's does, when the victim is hit again in the air (R514,
+    # 2026-12-24). Left running, a juggle's last hit fell short (Command List demo 79: 3 hits of 4).
+    AIR_HIT_ENDS_PUSH=True,
     # Demolition Man (its just frame), Incomplete Somersault and Down Strike (2026-10-31).
     DEEP_FOLLOWUPS=True,
     # Event scripts of his DR moves' timed sounds (dr/paul/moveset/sounds.json).
@@ -23,6 +26,12 @@ DR_PACK = dict(
     COMMANDS={'Pl_Fvlbo00': 'N,b,N,f+1', 'Thrmv_B2_00': 'N,f,N,f+1+2'},
     NO_TTT1=True,
     SIDE_STEPS=(('8003d344', '8003d378', 'sSTEP_01L'), ('8003d3ac', '8003d3e0', 'sSTEP_01R')),
+    # 1+2+3+4 (the charge) ahead of his throws in the stance's list, as in his DR file and in TTT1 (R502): without it 1+3 took it.
+    FOUR_BUTTONS_FIRST=True,
+    # The charge from the gesture's first frame and for DR's 150 frames (R513): the engine armed it at the gesture's end.
+    CHARGE_FROM_START=True,
+    # The opponent answers the tackle, as in DR (R505).
+    VICTIM_ANSWERS=True,
 )
 
 # tools/t5/move_sheet.py.

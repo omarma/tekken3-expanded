@@ -1,5 +1,6 @@
 /* Readers of a guest's model files in the TTT1 catalogue: the model (relocations,
- * textures) and its costume's .face, .acc, .semi, .beam, .hilt, .stick and .tail. */
+ * textures) and its costume's .face, .acc, .semi, .beam, .hilt, .stick and .tail.
+ * The .jnt is read by tekken3_ttt1_joints.c. */
 #include "tekken3_bytes.h"
 #include "tekken3_ttt1_mod.h"
 #include "tekken3_ttt1_mod_internal.h"
@@ -303,6 +304,7 @@ int tekken3_ttt1_read_model(unsigned player) {
     read_hilt(player,root,costume);
     read_stick(player,root,costume);
     read_tail(player,root,costume);
+    tekken3_ttt1_read_joints(player,root,costume);
     /* PS1 model converted by tools/ttt1_import.py: 27 rows. */
     if (tekken3_rd32(m->file)!=27 || tekken3_rd32(m->file+8)!=0x4b4d4433 || tekken3_rd32(m->file+16)!=0x5f8) return 0;
     m->first_block=tekken3_rd32(m->file+24); m->payload=tekken3_rd32(m->file+16);

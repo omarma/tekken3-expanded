@@ -2,6 +2,8 @@
  * side, read from the game's memory at each call (tekken3_context.h). */
 #include "tekken3_context.h"
 #include "tekken3_game.h"
+#include "mod_plugins.h"
+#include "tekken3_state.h"
 
 /* The actor's driving flags: +0xC5 set by the fight's loader (the game's
  * code at 0x8002A1DC, fight phase 3) for a side the CPU drives, kept until
@@ -134,4 +136,8 @@ void tekken3_context_tick(void) {
             was_human[p] = human;
         }
     }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(context,continuing); TEKKEN3_KEEP(context,reloading); TEKKEN3_KEEP(context,was_human);
 }

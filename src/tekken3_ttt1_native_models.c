@@ -7,11 +7,13 @@
 #include "tekken3_ttt1_mod_internal.h"
 #include "tekken3_native_moves.h"
 #include "tekken3_cine.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define LOG_MODULE "Native models"
 #include "tekken3_log.h"
+#include "mod_plugins.h"
 
 /* Easter egg: Jin confirmed with both punch buttons fights with his native
  * moves but is drawn with the converted TTT1 arcade Jin, whose Devil face and
@@ -228,13 +230,21 @@ void tekken3_ttt1_jin_body_loading(void) {
 }
 /* A native's TTT1 model for tekken3_player.c: its variant, -1 without one, by the fight's rule
  * (the button that picked the native, the CPU's draw) or by its costume (the Embu's and the
- * cinematics' rule); and the name in its files, NULL for a native without a TTT1 model. */
+ * cinematics' rule), but a cinematic's own choice first (`0/P3`, tekken3_cine_look: Kuma's
+ * brown bear and second panda, which no costume gives); and the name in its files, NULL for a native without a TTT1 model. */
 int tekken3_ttt1_native_model_of(unsigned player,unsigned id,unsigned costume,int by_costume) {
     unsigned variant=0;
+    int look=by_costume?tekken3_cine_look(player):-1;
+    if(look>=0 && tekken3_ttt1_native_variant_file(id,(unsigned)look))return look;
     int n=by_costume?tekken3_ttt1_native_model_by_costume(id,costume,&variant):native_model_entry(player,id,costume&3,&variant);
     return n<0?-1:(int)variant;
 }
 const char *tekken3_ttt1_native_model_name(unsigned id) {
     for(unsigned i=0;i<NATIVE_MODELS;i++)if(tekken3_ttt1_native_models[i].id==id)return tekken3_ttt1_native_models[i].name;
     return NULL;
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(native_models,tekken3_ttt1_devil_jin); TEKKEN3_KEEP(native_models,body_costume);
+    TEKKEN3_KEEP(native_models,body_latched); TEKKEN3_KEEP(native_models,body_forced);
 }

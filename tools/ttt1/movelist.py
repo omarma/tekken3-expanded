@@ -119,32 +119,83 @@ def command(raw):
     return text.encode('ascii') + bytes(out)
 
 
-def given(text, pick):
+def given(text, pick, words=False):
     """The list given row by row: each title takes the first row of that name, throws included, in the
-    given order. A title ending in THROW_TITLE gets Tekken 3's throw tag instead of those words."""
-    commands = {}
-    for _, name, raw in rows(text): commands.setdefault(name, raw)
-    entries = []
+    given order. A title ending in THROW_TITLE gets Tekken 3's throw tag instead of those words.
+
+    words: written as Tekken 3 writes its own lists, with its word tiles (WORDS) and its chain throws
+    (CHAIN_TITLE). A throw that others follow is numbered in its title, 'Name (1) [Chain Throw]'; a row
+    'During <that name> ...' then reads 'From 1,' and its buttons. The rows of one name with the same
+    buttons from two throws make one line, 'From 2 4,'."""
+    commands, marks = {}, {}
+    for _, name, raw in rows(text): commands.setdefault(name, []).append(raw)
+    titles = []
     for title in pick:
-        throw = title.endswith(THROW_TITLE)
-        name = title[:-len(THROW_TITLE)].rstrip() if throw else title
+        tag = next((t for t in (CHAIN_TITLE, THROW_TITLE) if title.endswith(t) and (words or t == THROW_TITLE)), '')
+        name = title[:len(title) - len(tag)].rstrip()
+        mark = re.fullmatch(r'(.*\S)\s*\(([1-5])\)', name) if words else None
+        if mark: name = mark.group(1); marks[name] = MARKS[int(mark.group(2)) - 1]
+        titles.append((name, tag, b' ' + marks[name] if mark else b''))
+    entries = []
+    for name, tag, mark in titles:
         if name not in commands: raise ValueError(f'{name}: no row of that title')
-        cmd = command(commands[name])
-        if cmd is None: raise ValueError(f'{name}: command not understood ({commands[name]})')
-        entries.append(name.encode('ascii') + (THROW_TAG if throw else b'') + b'\0' + cmd + b'\0')
+        raw = commands[name][0]
+        cmd = (follow_up(commands[name], marks) or command(raw)) if words else command(raw)
+        if cmd is None: raise ValueError(f'{name}: command not understood ({raw})')
+        if words: cmd = cmd.replace(b'Sidestep ', SIDE_STEP)
+        label = tiles(name) if words else name.encode('ascii')
+        entries.append(label + mark + {THROW_TITLE: THROW_TAG, CHAIN_TITLE: CHAIN_TAG, '': b''}[tag] + b'\0' + cmd + b'\0')
     data = bytes([len(entries)]) + b''.join(entries)
     if len(data) > BUFFER: raise ValueError(f'{len(data)} bytes, the screen holds {BUFFER}')
     return data, len(entries), []
 
 
+def follow_up(raws, marks):
+    """'From 1,' and the buttons of a chain throw, out of its rows 'During <throw> ... (or <throw>)'; None when
+    it follows none of the numbered throws."""
+    found, steps = [], None
+    for raw in raws:
+        for name in sorted(marks, key=len, reverse=True):
+            if not raw.startswith(f'During {name} '): continue
+            m = re.fullmatch(r'(.*?)(?:\s*\(or ([^)]*)\))?', raw[len(name) + 8:])
+            cmd = command(m.group(1))
+            if cmd is None or steps not in (None, cmd): break
+            steps = cmd
+            found += [marks[n] for n in (name, m.group(2)) if n in marks]
+            break
+    return b'\x03 ' + b''.join(sorted(set(found), key=MARKS.index)) + b',' + steps if found else None
+
+
+def tiles(name):
+    """A name with Tekken 3's word tiles in the place of the words it has them for."""
+    out = name.encode('ascii')
+    for word, code in sorted(WORDS.items(), key=lambda w: -len(w[0])): out = out.replace(word.encode(), bytes([code]))
+    return out
+
+
 # Tekken 3's "[Throw]" tag, right-aligned at the end of a name (its own lists put it on the throws).
 THROW_TAG = b'\xfc\xfb\xfb \x04'
 THROW_TITLE = '[Throw]'
+# Its "[Chain Throw]" tag, the circled numbers 1 to 5 its chain throws answer to (each a pair of
+# characters), and "During side step,".
+CHAIN_TAG = b'\xfc\xfb\xfd\xfd \x02'
+CHAIN_TITLE = '[Chain Throw]'
+MARKS = [b'@#', b'\\$', b'^%', b'{*', b'}_']
+SIDE_STEP = b'\x0a \xba,'
+# Whole words its font draws from one byte (read on the screen, one code at a time).
+WORDS = {'Break': 0x05, 'Lock': 0x06, 'Arm': 0x07, 'Leg': 0x08, 'Neck': 0x09, 'Smash': 0x0C, 'Right': 0x0E,
+         'Punch': 0x0F, 'Kick': 0x10, 'Throw': 0x11, 'Combo': 0x12, 'Somersault': 0x13, 'Uppercut': 0x16,
+         'Falling': 0x18, 'Deadly': 0x19, 'Power': 0x1A, 'Moonsault': 0x1B, 'Spin': 0x1C, 'Slap': 0x1D,
+         'Windmill': 0x1F, 'Stretch': 0xA1, 'Nightmare': 0xA3, 'Double': 0xA5, 'Cross': 0xA6,
+         'Handstand': 0xA7, 'Snake': 0xA8, 'Dragon': 0xA9, 'Twist': 0xAA, 'Cannon': 0xAB, 'Claw': 0xAC,
+         'Hammer': 0xAD, 'Rush': 0xAE, 'Hand': 0xAF, 'Cut': 0xB1, 'Head': 0xB2, 'Jumping': 0xB3,
+         'Phoenix': 0xB4, 'Roll': 0xB8, 'Crush': 0xB9, 'Fisherman': 0xBB, 'Chopper': 0xBC, 'Attack': 0xBD,
+         'Flash': 0xBE, 'Elbow': 0xBF, 'Betrayer': 0xC0, 'Middle': 0xC1, 'Triple': 0xC2, 'Skyscraper': 0xC3}
 
 
-def build(key, text=None, pick=None):
+def build(key, text=None, pick=None, words=False):
     text = (SRC / f'{key}.wiki').read_text() if text is None else text
-    if pick: return given(text, pick)
+    if pick: return given(text, pick, words)
     attacks, throws, skipped = [], [], []
     for section, name, raw in rows(text):
         cmd = command(raw)

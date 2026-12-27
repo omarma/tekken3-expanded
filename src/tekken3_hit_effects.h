@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /* A 64 x 64 strong-hit effect pack (TTT Hitspark). */
-typedef struct { unsigned char *data; unsigned images,palettes,flags; } Tekken3Hfx;
+typedef struct { unsigned char *data; unsigned images,palettes,flags,bytes; } Tekken3Hfx;
 /* A guest pack's own strong-hit effect, kept with the pack
  * (tekken3_ttt1_combat.c): the 32 x 32 effect and, in 64 x 64,
  * <Name>-TTT1-hiteffect64.hfx. */

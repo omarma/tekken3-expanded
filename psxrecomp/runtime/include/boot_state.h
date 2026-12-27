@@ -118,6 +118,12 @@ enum {
                                   freed packets (Tekken 3 Expanded, PGXP J0). */
     BS_SEC_MOD_GPU_DMA = 0x14, /* mod GPU-DMA aperture (0x80E00000), the same
                                   way: the mods' primitive packets the OT links. */
+    BS_SEC_MOD_STATE = 0x15,   /* opt-in variables of a mod's host code
+                                  (psx_mod_state_register), written after the
+                                  mod's memory they describe. Optional on
+                                  load: ignored without a registered mod; a
+                                  state without it tells the registered mod
+                                  so (read with no bytes).                    */
 };
 
 /* Save a COMPLETE snapshot at game handoff. Returns 1 on success. */

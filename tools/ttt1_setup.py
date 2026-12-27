@@ -7,12 +7,13 @@
     python3 tools/ttt1_setup.py --check-donor-reuse [--jobs N]
 
 Without a character, every verified entry of tools/data/ttt1_characters.json
-is imported, and with them everything built from those imports:
+is imported, and with them everything built from those imports, one process
+each, started as soon as the ones it reads have ended (import_work, in_order):
 
 1. the guests, through tools/ttt1_import.py, read from the ROM without MAME
    (tools/ttt1/rom_ram.py; voices and sounds from C352 registers measured once,
-   tools/data): the first one alone (it writes the shared select RAMs), the
-   others in parallel;
+   tools/data): the first one alone (it writes the shared select RAMs), then
+   the others;
 2. the movesets Tetsujin draws and Unknown switches between (--moveset), one
    process per donor; Unknown's also give Tekken 3's own cast its TTT1 moves,
    and Kuma, Ogre, Gun Jack and True Ogre are read at their own index.
@@ -23,8 +24,8 @@ is imported, and with them everything built from those imports:
 3. Devil Jin (Jin confirmed with both punches): his model and his moves,
    once Jun, Devil and Unknown are imported;
 4. Tekken 3's own fighters on their TTT1 arcade models (F32,
-   tools/data/ttt1_native_models.json, tools/ttt1_native_model.py), one
-   process per native, from the ROM regions and a select RAM of step 1;
+   tools/data/ttt1_native_models.json, tools/ttt1_native_model.py), from the
+   ROM regions and a select RAM of 1;
 5. the TTT Hitspark mod's strong-hit effects of Tekken 3's own cast, read
    from the ROM (tools/ttt1_hitspark.py), Jin's red lightning included;
 6. with --tekken3, the arcade difficulty levels (tools/difficulty/import.py,
@@ -45,7 +46,7 @@ workspace/ and the build folders.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, os, shutil, subprocess, sys, time
 import ttt1_import_version as V
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,38 +97,75 @@ def parallel(jobs, work):
             print(f'  [{n}/{total}] {label}', flush=True)
 
 
-def guests(args, wanted):
-    first, rest = wanted[0], wanted[1:]
-    print(f'Guests: {first} first, alone (it writes the shared select RAMs)...', flush=True)
-    logged(importer(args, first), LOGS / f'{first}.log')
-    print(f'  [1/{len(wanted)}] {first}', flush=True)
-    if rest:
-        print(f'Guests: the other {len(rest)}, {args.jobs} at a time...', flush=True)
-        parallel(args.jobs, [(k, importer(args, k), LOGS / f'{k}.log') for k in rest])
+def in_order(jobs, work):
+    """work: {label: (command, log, the labels it waits for)}, at most `jobs` at a time, each started as soon as
+    the ones it reads have ended, in the order given. "[n/total] label" as each ends: the setup shows it as its
+    progress. One failing stops the ones still running, and the import."""
+    LOGS.mkdir(parents=True, exist_ok=True)
+    waiting, running, ended = dict(work), {}, set()
+    try:
+        while waiting or running:
+            for label, (command, log, after) in list(waiting.items()):
+                if len(running) >= max(1, jobs): break
+                if not ended.issuperset(after): continue
+                del waiting[label]
+                with open(log, 'w') as f:
+                    running[label] = (subprocess.Popen([str(x) for x in command], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT), log)
+            if not running: raise RuntimeError(f'nothing makes what these wait for: {", ".join(waiting)}')
+            time.sleep(0.05)
+            for label, (process, log) in list(running.items()):
+                if process.poll() is None: continue
+                del running[label]
+                if process.returncode: raise RuntimeError(f'{label} failed; see {log.relative_to(ROOT)}')
+                ended.add(label); print(f'[{len(ended)}/{len(work)}] {label}', flush=True)
+    finally:
+        for process, _ in running.values():
+            process.kill(); process.wait()
 
 
-def natives(args):
-    """Kuma, Ogre, Gun Jack and True Ogre on their TTT1 moves: the natives the
-    donors of Unknown leave out, captured at their own index (natives section)."""
-    table = json.loads((ROOT / 'tools/data/ttt1_characters.json').read_text())['natives']
-    print(f'Natives: {len(table)} TTT1 movesets, {args.jobs} at a time...', flush=True)
-    # True Ogre converts Ogre's select RAM: run it after Ogre has written it.
-    for keys in ([k for k in table if 'capture' not in table[k]], [k for k in table if 'capture' in table[k]]):
-        parallel(args.jobs, [(k, importer(args, k), LOGS / f'native-{k}.log') for k in keys])
+def import_work(args, wanted):
+    """The import's processes and what each reads of the others (in_order): the first guest alone writes the ROM
+    regions and the witness select RAM every other reads; a donor moveset takes its host's files, and its donor's
+    when that is a guest (moves reused); True Ogre converts Ogre's select RAM; Devil Jin is made of Jun, Devil and
+    Unknown's Jin; the natives' models read the first select RAM by name, so they wait for the guest it belongs
+    to. A full import (no character named) has them all."""
+    first, full = wanted[0], not args.character
+    work = {first: (importer(args, first), LOGS / f'{first}.log', ())}
+    def add(label, command, log, *after): work[label] = (command, LOGS / f'{log}.log', (first, *after))
+    script = lambda name, *options: [sys.executable, ROOT / f'tools/{name}.py', *options]
+    # The ones others wait for first: Unknown's and Tetsujin's own import, then their donors'.
+    hosts = [k for k in wanted if TABLE[k].get('donors')]
+    for k in sorted(wanted[1:], key=lambda k: (k not in hosts, not any(k in TABLE[h]['donors'] for h in hosts))):
+        add(k, importer(args, k), k)
+    for host in hosts:
+        for d in TABLE[host]['donors']:
+            add(f'{host}@{d}', importer(args, host, '--moveset', d), f'{host}@{d}', host, *([d] if d in wanted else []))
+    if full:
+        table = CHARACTERS['natives']
+        for k in table: add(k, importer(args, k), f'native-{k}', *([table[k]['capture']] if 'capture' in table[k] else []))
+    # Named characters alone: with the pieces of an earlier import, as devil_jin() and jin_omen() ask.
+    if full or all(k in wanted or imported(k) for k in ('jun', 'devil', 'unknown')) and \
+            ('unknown' in wanted or (WORK / 'unknown/guest/Unknown@Jin-TTT1-combat.jmv').is_file()):
+        made = [k for k in ('jun', 'devil', 'unknown', 'unknown@jin') if k in work]
+        add('devil-jin', script('ttt1_devil_jin'), 'devil-jin', *made)
+        add('devil-jin-moves', script('ttt1_devil_jin_moves'), 'devil-jin-moves', 'devil-jin')
+    else: print('Devil Jin: skipped (needs Jun, Devil and Unknown with its Jin moveset)', flush=True)
+    if 'jun' in wanted or imported('jun'): add('jin-omen', script('ttt1_jin_omen_mark'), 'jin-omen', *(['jun'] if 'jun' in work else []))
+    else: print("Jin's Omen: skipped (needs Jun)", flush=True)
+    add('panda-tiger', script('ttt1_panda_tiger'), 'panda-tiger')
+    if full:
+        for k in native_table():
+            add(f'{k} model', native_model_command(k), f'native-model-{k}', min(wanted))
+    return work
 
 
-def donors(args, wanted):
-    """Tetsujin's and Unknown's movesets, one process per donor, then their
-    donors.txt written once (parallel runs would each write their own)."""
+def donors_listed(wanted):
+    """Each host's donors.txt written once (parallel runs would each write their own), every moveset there."""
     sys.path.insert(0, str(ROOT / 'tools'))
     import ttt1_import as I
     for key in [k for k in wanted if TABLE[k].get('donors')]:
-        entry, name = TABLE[key], key.capitalize()
-        print(f'{name}: {len(entry["donors"])} movesets, {args.jobs} at a time...', flush=True)
-        parallel(args.jobs, [(f'{key}@{d}', importer(args, key, '--moveset', d), LOGS / f'{key}@{d}.log')
-                             for d in entry['donors']])
-        missing = sorted(set(entry['donors']) - set(I.write_donors(key, entry, TABLE)))
-        if missing: raise RuntimeError(f'{name}: movesets not imported: {", ".join(missing)}')
+        missing = sorted(set(TABLE[key]['donors']) - set(I.write_donors(key, TABLE[key], TABLE)))
+        if missing: raise RuntimeError(f'{key.capitalize()}: movesets not imported: {", ".join(missing)}')
 
 
 def check_donor_reuse(args):
@@ -162,23 +200,42 @@ def devil_jin():
     logged([sys.executable, ROOT / 'tools/ttt1_devil_jin_moves.py'], LOGS / 'devil-jin-moves.log')
 
 
+def native_table():
+    return json.loads((ROOT / 'tools/data/ttt1_native_models.json').read_text(encoding='utf-8'))['natives']
+
+
+def native_model_command(key):
+    return [sys.executable, ROOT / 'tools/ttt1_native_model.py', key, '--work', WORK, '--out', WORK / 'native-models']
+
+
 def native_models(jobs=None):
     """Tekken 3's own fighters on their TTT1 arcade models (F32): the slot of
     each selection button in tools/data/ttt1_native_models.json, converted
     as the guests' (tools/ttt1_native_model.py), one process per native. A
     slot that does not convert leaves that button on the PS1 model."""
-    table = json.loads((ROOT / 'tools/data/ttt1_native_models.json').read_text(encoding='utf-8'))['natives']
-    out = WORK / 'native-models'
+    table = native_table()
     jobs = jobs or min(os.cpu_count() or 4, 12)
     print(f'Native models: {len(table)} fighters, {jobs} at a time...', flush=True)
-    parallel(jobs, [(k, [sys.executable, ROOT / 'tools/ttt1_native_model.py', k, '--work', WORK, '--out', out],
-                     LOGS / f'native-model-{k}.log') for k in table])
-    done, failed = 0, []
-    for k in table:
+    parallel(jobs, [(k, native_model_command(k), LOGS / f'native-model-{k}.log') for k in table])
+    native_models_made()
+
+
+def native_models_made():
+    """What the natives' reports say."""
+    out, done, failed = WORK / 'native-models', 0, []
+    for k in native_table():
         report = json.loads((out / f'{k}-report.json').read_text(encoding='utf-8'))
         done += sum('error' not in r for r in report.values())
         failed += [f'{k} {b} ({r["slot"]})' for b, r in report.items() if 'error' in r]
     print(f'  {done} models' + (f'; kept on the PS1 model: {", ".join(failed)}' if failed else ''), flush=True)
+
+
+def native_voices():
+    """Tekken 3's own fighters' cabinet voices, for their TTT1 moves
+    (tools/ttt1_native_voices.py), from the ROM regions."""
+    import ttt1_native_voices as N
+    done = N.write(WORK / 'ttt1', WORK / 'native-voices')
+    print(f'  Native voices: {len(done)} fighters', flush=True)
 
 
 def jin_omen(moves=False):
@@ -495,6 +552,29 @@ def training_combos_step(roster, work):
     print(f'  {len(combos.refresh(roster))} packs changed', flush=True)
 
 
+def name_plates_step(roster, work):
+    """The name plates above the life bars again from each <Name>-T3-label.txt (tools/ttt1/glyphs.py,
+    B254: the "-", "." and "2" of JACK-2 and P.JACK, the Z of KAZUYA, the V of DEVIL), and Devil Jin's:
+    into the guests' own folders, staged again after the steps; without them, straight into the roster."""
+    sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/ttt1')]
+    import ttt1_import as I, glyphs
+    def plate(text):
+        px = glyphs.name_image(text)[0].tobytes()
+        return bytes(px[i] | px[i + 1] << 4 for i in range(0, len(px), 2))
+    folders = [WORK / k / 'guest' for k in characters() if imported(k)] if work else [roster]
+    devil = (WORK / 'devil-jin/guest' if work else roster) / 'Jin-T3-devil-name.4bpp'
+    count = 0
+    for folder in folders:
+        for label in sorted(folder.glob('*-T3-label.txt')):
+            text, name = label.read_text(encoding='utf-8').strip(), label.name.removesuffix('-T3-label.txt')
+            if not text: continue
+            if work: I.name_bitmap(text, folder, name)      # with its preview, as an import writes it
+            else: (folder / f'{name}-T3-name.4bpp').write_bytes(plate(text))
+            count += 1
+    if devil.is_file(): devil.write_bytes(plate('DEVIL JIN')); count += 1
+    print(f'  {count} name plates written', flush=True)
+
+
 UPDATE_STEPS = {'hands': hands_step,
                 'devil-jin': lambda roster, work: devil_jin(),
                 'panda-tiger': lambda roster, work: panda_tiger(),
@@ -525,7 +605,9 @@ UPDATE_STEPS = {'hands': hands_step,
                 'spring-pieces': lambda roster, work: (half_welds_step(roster, work), native_models()),
                 'guest-hit-limbs': guest_hit_limbs_step,
                 'tetsujin-donors': tetsujin_donors_step,
-                'training-combos': training_combos_step}
+                'training-combos': training_combos_step,
+                'name-plates': name_plates_step,
+                'native-voices': lambda roster, work: native_voices()}
 
 
 def update(roster):
@@ -603,13 +685,11 @@ def main():
     unknown = [k for k in wanted if k not in TABLE]
     if unknown: raise ValueError(f'unknown character(s): {", ".join(unknown)}')
 
-    guests(args, wanted)
-    donors(args, wanted)
-    if not args.character: natives(args)
-    devil_jin()
-    jin_omen()
-    panda_tiger()
-    if not args.character: native_models(args.jobs)
+    work = import_work(args, wanted)
+    print(f'{len(work)} imports, {args.jobs} at a time ({wanted[0]} first, alone: it writes what the others share)...', flush=True)
+    in_order(args.jobs, work)
+    donors_listed(wanted)
+    if not args.character: native_models_made(); native_voices()
     print("TTT Hitspark: the natives' strong-hit effects...", flush=True)
     command = [sys.executable, ROOT / 'tools/ttt1_hitspark.py']
     if args.ttt1: command += ['--ttt1', args.ttt1]

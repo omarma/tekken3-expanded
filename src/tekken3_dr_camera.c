@@ -23,7 +23,12 @@
  * stayed at 500) and is kept so. From DRCAM 3 the range stays open until the
  * clamp has run (camera_key_apply resumed after it, at 0x80064160), and the
  * track's projection is applied, at the scale of tools/psp/dr_camera.py
- * (PROJECTION_SCALE). The side of the track is the side the game's camera
+ * (PROJECTION_SCALE). As a throw ends the game blends its cameras itself for
+ * some frames (camera_key_blend, 0x80064170, key 3): it applies its key, then
+ * sets the projection once more with the blend's own (0x80063C64 again, back at
+ * 0x800645F0). For a key applied from there the range stays open until that
+ * second clamp has run, which brings the game's value to the track's: closed
+ * at the first, the zoom fell to 500 for those frames. The side of the track is the side the game's camera
  * is on when it starts: a fighter on the right plays it mirrored. A hit's cut is
  * turned round its pivot to one of DR's three angles, picked by the frame
  * counter (the same frame, the same angle).
@@ -69,6 +74,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_cine.h"
 #include "tekken3_dr_camera.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,8 +82,9 @@
 #define LOG_MODULE "DR camera"
 #include "tekken3_log.h"
 
-/* camera_key_apply's deferred call of the projection clamp, and where camera_key_apply resumes after it. */
-enum { CLAMP_CALL=0x80063c64u, CLAMP_RETURN=0x80064160u };
+/* camera_key_apply's deferred call of the projection clamp, and where camera_key_apply resumes after it. In
+ * camera_key_blend: where its call of camera_key_apply returns, and its own call of the clamp after that. */
+enum { CLAMP_CALL=0x80063c64u, CLAMP_RETURN=0x80064160u, BLEND_APPLIED=0x800645e8u, BLEND_CLAMP_RETURN=0x800645f0u };
 enum { CAMERA_KEYS=0x800a02a8u, CAMERA_WORK=0x800a8c70u, ROUND_KO_SEEN=0x80095498u, REPLAY_ACTIVE=0x800a04cdu, RAND_SEED=0x800a39b8u,
        DEMO_MODE=0x800aded4u };
 /* TRACKS_MAX: the most tracks read from a pack's camera file. A drawn throw has a track per variant and per side
@@ -109,6 +116,7 @@ typedef struct {
 } Table;
 typedef struct {
     const Track *track;                /* playing (t >= 0) or waiting for its delay (t < 0) */
+    int track_no;                      /* its number in the player's table, which a save state keeps in its place */
     int t,side;                        /* side: 0 until the first key decides it */
     double turn[2];                    /* a hit's cut: cos, sin of its angle round the pivot */
     int32_t origin[3],forward[2];      /* forward: x, z, 4096 = 1 */
@@ -218,6 +226,7 @@ static double fight_look;static int32_t fight_pitch,fight_proj;static int fight_
 static int hand,settle;static int32_t shown_key[6];static double hand_theta;
 /* A DRCAM 3 track's projection range, open until the deferred clamp has run (see the top): the range to put back,
  * and for the trace how often it was opened and put back where the clamp returns. */
+static int blending;                   /* the key being applied is camera_key_blend's: a second clamp follows */
 static int range_open;static uint16_t range_lo,range_hi;static unsigned range_opened,range_closed;
 static void range_close(void) {
     psx_mod_write_half(CAMERA_WORK+0x66,range_lo);psx_mod_write_half(CAMERA_WORK+0x68,range_hi);
@@ -324,7 +333,7 @@ static void start(unsigned p,const Track *k,int t) {
     uint32_t me=tekken3_actor(p),them=tekken3_actor(p^1);
     s->aim_known=s->aim_known && s->track && !s->track->hit && s->track->from_smooth==KEEP && !k->hit &&
                  k->from_smooth==KEEP;   /* a kept track giving way to the next one hands its point on */
-    s->track=k;s->t=t;s->side=0;s->fight=0;s->fight_side=0;s->up=0;s->way_known=0;s->off=0;s->togo=0;s->kept=0;
+    s->track=k;s->track_no=(int)(k-tables[p].tracks);s->t=t;s->side=0;s->fight=0;s->fight_side=0;s->up=0;s->way_known=0;s->off=0;s->togo=0;s->kept=0;
     /* DR draws a cut's angle: across, or 60 degrees towards either end of the line. */
     double a=k->hit?((int)(last_frame%3)-1)*M_PI/3:0;
     s->turn[0]=cos(a);s->turn[1]=sin(a);
@@ -996,12 +1005,24 @@ void tekken3_dr_win_scene_end(uint32_t scene) {
 }
 
 extern void __real_func_80064080(CPUState *cpu);
+extern void __real_func_80064170(CPUState *cpu);
 static int32_t was[6];static unsigned was_n=~0u;   /* trace: the key last applied */
+/* The last clamp of the key has run: the range put back; the trace gives the projection the GTE holds from here. */
+static void clamped(const CPUState *cpu) {
+    if(range_open){range_close();range_closed++;}
+    if(trace>0)LOG_TRACE(TEKKEN3_TRACE_DR_CAMERA, "projection set, frame %u key %u gte %u%s",last_frame,key_now,
+                         (unsigned)(cpu->gte_ctrl[26]&0xffff),blending?" blend":"");
+}
+void __wrap_func_80064170(CPUState *cpu) {
+    if(cpu->pc==BLEND_CLAMP_RETURN && blending){clamped(cpu);blending=0;}
+    __real_func_80064170(cpu);
+}
 void __wrap_func_80064080(CPUState *cpu) {
     if(cpu->pc!=0 && cpu->pc!=0x80064080) {
-        if(cpu->pc==CLAMP_RETURN && range_open){range_close();range_closed++;}   /* the deferred clamp has run */
+        if(cpu->pc==CLAMP_RETURN && !blending)clamped(cpu);   /* the deferred clamp has run */
         __real_func_80064080(cpu);return;
     }
+    blending=cpu->gpr[31]==BLEND_APPLIED;
     if(range_open) {                    /* never seen: the clamp did not come back here */
         range_close();
         LOG_WARNING("projection range still open at the next key, put back");
@@ -1092,9 +1113,42 @@ void __wrap_func_80064080(CPUState *cpu) {
     uint32_t lo=psx_mod_read_half(CAMERA_WORK+0x66),hi=psx_mod_read_half(CAMERA_WORK+0x68);
     psx_mod_write_half(CAMERA_WORK+0x66,(uint16_t)proj);psx_mod_write_half(CAMERA_WORK+0x68,(uint16_t)proj);
     __real_func_80064080(cpu);
-    if(applied && cpu->pc==CLAMP_CALL) {  /* put back once the clamp has run (CLAMP_RETURN above) */
+    if(applied && cpu->pc==CLAMP_CALL) {  /* put back once the last clamp has run (clamped) */
         range_open=1;range_lo=(uint16_t)lo;range_hi=(uint16_t)hi;range_opened++;
         return;
     }
     psx_mod_write_half(CAMERA_WORK+0x66,(uint16_t)lo);psx_mod_write_half(CAMERA_WORK+0x68,(uint16_t)hi);
+}
+/* The tracks are read again after a load: a shot in progress goes on with its own, found by its number. A close
+ * shot's oversize polygons are the renderer's to know. */
+static void after_state_load(Tekken3StateLoad load) {
+    for(unsigned p=0;p<2;p++) {
+        int no=plays[p].track?plays[p].track_no:-1;
+        const Table *t;
+        tables[p].generation=win_tables[p].generation=TEKKEN3_STATE_STALE;
+        plays[p].track=NULL;
+        if(load==TEKKEN3_STATE_NO_VARIABLES || no<0)continue;
+        if((t=table_for(p))!=NULL && no<t->count)plays[p].track=&t->tracks[no];
+    }
+    if(!tekken3_cine_engine_active())g_psx_gpu_allow_oversize=win_close;
+}
+/* What this module keeps in save states (tekken3_state.h): the shots in progress, the key shown and the fight
+ * camera's, the win pose's shot, the game's words under a key. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(dr_camera,plays); TEKKEN3_KEEP(dr_camera,last_frame); TEKKEN3_KEEP(dr_camera,hold);
+    TEKKEN3_KEEP(dr_camera,hold_frame); TEKKEN3_KEEP(dr_camera,last_key); TEKKEN3_KEEP(dr_camera,was);
+    TEKKEN3_KEEP(dr_camera,was_n); TEKKEN3_KEEP(dr_camera,seen_key); TEKKEN3_KEEP(dr_camera,frames);
+    TEKKEN3_KEEP(dr_camera,seen_frame); TEKKEN3_KEEP(dr_camera,seen); TEKKEN3_KEEP(dr_camera,release);
+    TEKKEN3_KEEP(dr_camera,length); TEKKEN3_KEEP(dr_camera,smooth); TEKKEN3_KEEP(dr_camera,held3);
+    TEKKEN3_KEEP(dr_camera,key_now); TEKKEN3_KEEP(dr_camera,key_before); TEKKEN3_KEEP(dr_camera,fight_look);
+    TEKKEN3_KEEP(dr_camera,fight_pitch); TEKKEN3_KEEP(dr_camera,fight_proj);
+    TEKKEN3_KEEP(dr_camera,fight_known); TEKKEN3_KEEP(dr_camera,hand); TEKKEN3_KEEP(dr_camera,settle);
+    TEKKEN3_KEEP(dr_camera,shown_key); TEKKEN3_KEEP(dr_camera,hand_theta); TEKKEN3_KEEP(dr_camera,blending);
+    TEKKEN3_KEEP(dr_camera,range_open); TEKKEN3_KEEP(dr_camera,range_lo); TEKKEN3_KEEP(dr_camera,range_hi);
+    TEKKEN3_KEEP(dr_camera,win_plays); TEKKEN3_KEEP(dr_camera,win_saved); TEKKEN3_KEEP(dr_camera,win_scene);
+    TEKKEN3_KEEP(dr_camera,win_written); TEKKEN3_KEEP(dr_camera,win_h); TEKKEN3_KEEP(dr_camera,win_h_set);
+    TEKKEN3_KEEP(dr_camera,win_close); TEKKEN3_KEEP(dr_camera,win_close_frame);
+    TEKKEN3_KEEP(dr_camera,win_close_parts); TEKKEN3_KEEP(dr_camera,win_k);
+    TEKKEN3_KEEP(dr_camera,pair_started); TEKKEN3_KEEP(dr_camera,pair_victim);
+    tekken3_state_after(after_state_load);
 }

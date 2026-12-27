@@ -1,6 +1,6 @@
 /* The engine tables the TTT1 guests need beside their packs
- * (src/tekken3_ttt1_cpu.c): the CPU's spacing table and Tekken Force's boss
- * routes, each extended with a row per guest ID. */
+ * (src/tekken3_ttt1_cpu.c): the CPU's spacing table, its own moves and
+ * Tekken Force's boss routes, each extended with rows for the guests. */
 #ifndef TEKKEN3_TTT1_CPU_H
 #define TEKKEN3_TTT1_CPU_H
 #include <stdint.h>
@@ -16,6 +16,7 @@ static inline void tekken3_ttt1_patch_base(uint32_t high_at,uint32_t low_at,unsi
 /* Every frame of the fight tick: each table copied and extended once its
  * code is there. */
 void tekken3_ttt1_install_cpu_table(void);
+void tekken3_ttt1_install_cpu_moves(void);
 void tekken3_ttt1_install_force_bosses(void);
 
 #endif

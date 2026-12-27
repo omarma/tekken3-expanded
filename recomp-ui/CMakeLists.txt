@@ -128,6 +128,20 @@ if(BUILD_TESTING)
         NAME recomp-ui-psx-profile
         COMMAND $<TARGET_FILE:recomp-ui-psx-profile-test>)
 
+    add_executable(recomp-ui-window-size-test
+        tests/window_size_test.c
+        src/common/launcher_model.c
+        src/common/crc32.c
+        src/common/sha256.c
+        src/common/sha1.c
+        src/common/ips_patch.c
+        src/consoles/psx/memcard_format.c)
+    target_include_directories(recomp-ui-window-size-test PRIVATE
+        src src/common src/consoles/psx)
+    add_test(
+        NAME recomp-ui-window-size
+        COMMAND $<TARGET_FILE:recomp-ui-window-size-test>)
+
     add_executable(recomp-runtime-ui-imgui-test
         tests/runtime_ui_imgui_test.cpp
         src/common/recomp_runtime_ui.c

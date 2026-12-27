@@ -31,6 +31,7 @@ int tekken3_cine_camera(int16_t eye[3],int16_t target[3]);
 void tekken3_cine_record_camera(const int32_t view[6]);
 int tekken3_cine_scene_of(int *arena,int *dark,char character[2][32],int costume[2]);
 int tekken3_cine_ttt_stage(void);
+int tekken3_cine_look(unsigned player);
 const char *tekken3_cine_model(unsigned player,int *known);
 int tekken3_cine_hand(unsigned player,unsigned hand);
 const int16_t (*tekken3_cine_hand_shape(unsigned player,unsigned hand,unsigned *vertices))[3];

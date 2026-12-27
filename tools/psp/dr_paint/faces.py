@@ -31,13 +31,21 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'dr_body'), str(HERE.parent / 'study'), str(HERE.parent)]
 import bake as BK
 
-INSIDE = 2                   # objects of the animated mask: 0 the skin, 1 the ears, 2 the eyeballs, the teeth and the inside of the mouth
 GLOBES = (100, 109)          # joints: the eyeballs ; 98, 107 the upper lids ; 97, 106 the lower lids ; 99, 108 and 101, 110 the brows ;
 LIDS = (98, 107)             # 85 the jaw (the chin and the lower teeth) ; 90, 91 the tongue ; 86 to 89, 92, 93, 96, 102, 105 the lips ;
 JAW = 85                     # 94, 95, 103, 104 the cheeks. The upper teeth are carried by the head (a joint of the body, under FACE)
 FACE = 85                    # the first joint of the face
 EYE, MOUTH = 1, 2            # kinds of triangle (Posed.kind): 0 skin and ears, 1 an eyeball, 2 teeth and inside of the mouth
+TONGUE = (90, 91)            # the tongue, which some masks keep in the object of the skin
 UPPER, LOWER = 1, 2          # rows of teeth (Posed.row): 0 neither
+
+
+def inside_object(tobj, globe):
+    """The object of the animated mask that holds the eyeballs, and with them the teeth and the inside of the mouth. Its
+    place in the mask is each fighter's own: 2 after the skin and the ears, or 0 before them."""
+    o, n = np.unique(tobj[globe], return_counts=True)
+    if not len(o): raise ValueError('the animated mask has no eyeball')
+    return int(o[n.argmax()])
 
 
 class Posed:
@@ -47,8 +55,8 @@ class Posed:
         s.M = M; s.m = m = M.mesh(16); keep = m.live
         s.T = m.T[keep]; s.P = m.posed(S)[s.T]; s.tobj = m.tobj[keep]
         s.tside = np.full(len(s.T), ''); s.tpart = np.full(len(s.T), 'head')
-        globe = np.isin(m.dom[s.T], GLOBES).any(1)
-        s.kind = np.where(s.tobj != INSIDE, 0, np.where(globe, EYE, MOUTH)); dom = m.dom[s.T]
+        dom = m.dom[s.T]; globe = np.isin(dom, GLOBES).any(1); s.inside = inside_object(s.tobj, globe)
+        s.kind = np.where((s.tobj != s.inside) & ~np.isin(dom, TONGUE).all(1), 0, np.where(globe, EYE, MOUTH))
         s.row = np.where(s.kind != MOUTH, 0, np.where((dom < FACE).all(1), UPPER, np.where((dom == JAW).all(1), LOWER, 0)))
 
 
@@ -112,7 +120,7 @@ class Faces:
         if key in s._bakes: return s._bakes[key]
         src = Posed(s.M, s.skin(spec)); dr = BK.Dr(src); B = s.B; old = B.src; B.src = src
         try:
-            b = BK.bake(B, s.chart_from(back), s.size, dr, n=s.P.recipe['samples'], how='object', smooth='mask.skin' in s.spec.get('smooth', ()))
+            b = BK.bake(B, s.chart_from(back), s.size, dr, n=s.P.recipe['samples'], how='object', smooth='mask.skin' in s.spec.get('smooth', ()), blend='mask.skin' in s.spec.get('blend', ()))
             b['object'] = s.objects(src, dr, back)
         finally: B.src = old
         rgb, ok = BK.fill(b['rgb'], b['cover']); b['rgb'] = rgb
@@ -225,10 +233,20 @@ class Faces:
         (palette (k, 3) of 5 bits a channel, [index (h, w)]). The accepted image keeps its entries where they are ;
         an unchanged texel keeps its index ; the changed ones share the entries left."""
         import page as PG
+        hue = s.spec.get('even', {}).get('mask.skin')
+        if hue:                                            # a skin that keeps its hue (page.palette_even)
+            pal = np.asarray(s.P.palettes['mask.skin'], int); new = [x['rgb'][x['changed']] for x in expressions]; allc = np.concatenate(new) if new else np.zeros((0, 3))
+            if len(allc) and len(pal) < 256: pal = np.vstack([pal, PG.palette_even(allc, 256 - len(pal), hue)[0]])
+            out = []
+            for x, c in zip(expressions, new):
+                idx = s.tile['index'].copy()
+                if len(c): idx[x['changed']] = PG.apart(c * 31.0 / 255.0, pal, hue).argmin(1)
+                out.append(idx)
+            return pal, out
         pal0 = np.asarray(s.P.palettes['mask.skin'], int); idx0 = s.tile['index']; code = lambda c: c[..., 0] | c[..., 1] << 5 | c[..., 2] << 10
         new = [PG.to5(x['rgb'])[x['changed']] for x in expressions]; allc = np.concatenate(new) if new else np.zeros((0, 3), int)
         extra = allc[~np.isin(code(allc), code(pal0))] if len(allc) else allc
-        add = PG.palette(extra, 256 - len(pal0))[0] if len(extra) else np.zeros((0, 3), int)
+        add = PG.palette(extra, 256 - len(pal0))[0] if len(extra) and len(pal0) < 256 else np.zeros((0, 3), int)
         pal = np.vstack([pal0, add]); out = []
         for x, c5 in zip(expressions, new):
             idx = idx0.copy()

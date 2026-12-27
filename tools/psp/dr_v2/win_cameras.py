@@ -63,6 +63,12 @@ OFFS = [0, -84, -20, -4, 1, 5, 21, 0]     # the bit stream's codes (DR's tables 
 WIDTH = [0, 6, 4, 2, 2, 4, 6, 12]
 
 
+def folded(v):
+    """An eye or target channel of a shot back in its range, as DR does on reading it (0x08947C28): the steps are
+    counted modulo 16384 (12 bits, shifted by 2), a value past 8192 either way is the one 16384 away."""
+    return v - 16384 if v > 8192 else v + 16384 if v < -8192 else v
+
+
 class Bank:
     """A ceremony bank: count shots of 3 x nvec channels, sampled at integer frames as DR's 0x0896D7AC."""
     def __init__(self, data):
@@ -114,8 +120,9 @@ class Bank:
         out = []
         for f in range(2, self.frames(n)):
             raw = self.sample(n, f)
+            for i in range(6): raw[i] = folded(raw[i])
             v = [raw[i] / (f0[i] * 0.01) + f1[i] * 10 if f0[i] else raw[i] + f1[i] * 10 for i in range(6)]
-            out.append((v[:3], v[3:6], raw[6] * 0.01))
+            out.append((v[:3], v[3:6], (raw[6] + 16384 if raw[6] < 0 else raw[6]) * 0.01))
         return out
 
 

@@ -51,10 +51,53 @@ import corpus as C
 DATA = Path(os.environ.get('DR_MODELS') or Path(__file__).resolve().parents[3] / 'workspace/ttt1-import/dr-models/dr-models')
 SIDES = ('right', 'left')
 FINGERS = ('thumb', 'index', 'middle', 'ring', 'little')
+RECIPES = HERE.parents[2] / 'dr'
 CUFF = 0.5                # borrowed ring : this fraction of the wrist - knuckle distance up the forearm
 PALM_AT = 0.45            # middle of the palm, as a fraction of the wrist - knuckle distance
 EDGE_AT = 0.55            # little-finger edge of the palm, the same
+FLAT = 0.94               # two triangles laid over the hand are one quad when their normals stay this close (cosine)
+MAX_LIST = 110            # vertices of a row, as in dr_body/write.py
+WRIST = 25.0              # mm up the arm a polygon laid over the hand may reach
 THUMB_BASE = 0.5          # first thumb ring, as a fraction of its first bone
+
+
+def like_side(M):
+    """The side whose finger corridors both hands take: body recipe, hands.like ("right" or "left"), or None, each hand
+    its own. For two hands DR made in mirror: a station lost on one side alone gives that hand a thinner finger."""
+    folder = RECIPES / ''.join(ch for ch in M.iso[0].lower() if ch.isalnum()) / 'model'
+    for f in (folder / f'body-c{M.costume}.json', folder / 'body.json'):
+        if f.exists():
+            like = json.loads(f.read_text(encoding='utf-8')).get('hands', {}).get('like')
+            return SIDES.index(like) if like else None
+    return None
+
+
+def hands_of(M):
+    folder = RECIPES / ''.join(ch for ch in M.iso[0].lower() if ch.isalnum()) / 'model'
+    for f in (folder / f'body-c{M.costume}.json', folder / 'body.json'):
+        if f.exists(): return json.loads(f.read_text(encoding='utf-8')).get('hands', {})
+    return {}
+
+
+def over_of(M):
+    """What DR lays over the hand as polygons of its own (straps, studs) and the built hand carries as such: body recipe,
+    hands.over, a list of {name, object: [DR's object on the right hand, on the left], lift: mm over DR's place, bias:
+    steps of the drawing order it is brought forward by, a number or [everywhere, on the part of the palm where fingers
+    close over it], flat: see FLAT, near: [least, most] mm a corner stands over the built hand,
+    pose by pose, share: mm, a corner that near a vertex already there is that vertex: a row of the engine
+    holds 110, the hand's own included, sleeve: true: a corner DR shares with the sleeve above it is held by the forearm's last
+    ring, leave: [right, left], DR's triangles not taken (tucked between two fingers, where the built ones do not hide them)}. Painted, the straight edge of a strap is a flight of texels."""
+    return hands_of(M).get('over', [])
+
+
+def order_of(M, side):
+    """{polygon: steps of the drawing order} of a hand (body recipe, hands.order: [right hand, left hand], each {"of": number of
+    polygons, "<bias>": [polygons]}): the engine orders a whole polygon by the depth of two of its corners, and what is laid
+    over a hand and the fingers that close on it come out right only one by one (found by trial, against the same model drawn by
+    its true depths)."""
+    o = hands_of(M).get('order')
+    if not o: return {}
+    return {k: v for k, v in [('of', o[side]['of'])] + [(int(k), int(b)) for b, ks in o[side].items() if b != 'of' for k in ks]}
 
 
 def unit(v):
@@ -319,6 +362,89 @@ class Hand:
         s.polys = orient(P, s.X, [s.idx[f'B{i}'] for i in range(6)])
         s.own = [i for i, n in enumerate(s.names) if n[0] != 'B']
         s.borrowed = [s.idx[f'B{i}'] for i in range(6)]
+        s.held = {}; s.outwards = None; s.over = []; s.sheet = len(s.polys)                       # polygons from `sheet` on are laid over the hand
+        for spec in over_of(M): s._lay(spec)
+        s.order = order_of(M, side)
+        if s.order.pop('of', len(s.polys)) != len(s.polys): raise ValueError(f'{SIDES[side]} hand: hands.order was searched on another number of polygons than {len(s.polys)}: search it again')
+        if len(s.names) > MAX_LIST: raise ValueError(f'{SIDES[side]} hand: {len(s.names)} vertices with what is laid over it, more than {MAX_LIST} (hands.over)')
+
+    def _lay(s, spec):
+        """DR's polygons of one object, those of the hand and those that end on the wrist, over the built hand: same corners,
+        `lift` mm out, two triangles of DR one quad where they stay nearly flat in every pose of the table and read the image
+        in one piece. One that goes further up the arm is left out: held by the hand, it would stand off a bent wrist."""
+        src = s.src; m = src.mesh; o = spec['object'][s.side]; mine = np.isin(m.dom, src.hand_joints)
+        T = [int(t) for t in src.t_arm if m.tobj[t] == o and mine[m.T[t]].any() and (mine[m.T[t]].all() or src.V[m.T[t]][:, 0].min() > -WRIST)]
+        gone = spec.get('leave', [[], []])[s.side]                 # DR's polygons tucked in between two fingers: the built ones do not hide them
+        if set(gone) - set(T): raise ValueError(f'{SIDES[s.side]} hand: hands.over, leave: {sorted(set(gone) - set(T))} not laid over it')
+        T = [t for t in T if t not in gone]
+        if not T: raise ValueError(f'{SIDES[s.side]} hand: object {o} of DR is not on it')
+        at = {}; first = []
+        for v in np.unique(m.T[T]):                                # DR cuts its vertices where the image starts again
+            k = next((i for i, w in enumerate(first) if np.linalg.norm(src.V[w] - src.V[v]) < 0.05), None)
+            if k is None: k = len(first); first.append(int(v))
+            at[int(v)] = k
+        tri = [tuple(at[int(v)] for v in m.T[t]) for t in T]; uv = [dict(zip(c, m.UV[m.T[t]].tolist())) for c, t in zip(tri, T)]
+        P = src.V[first]; keep = [i for i, c in enumerate(tri) if len(set(c)) == 3]; tri = [tri[i] for i in keep]; uv = [uv[i] for i in keep]
+        N = np.array([np.cross(P[b] - P[a], P[c] - P[a]) for a, b, c in tri])
+        # outwards: as the polygon of the built hand under it
+        H, of = triangles(s.polys[:s.sheet]); hn = np.cross(s.X[H[:, 1]] - s.X[H[:, 0]], s.X[H[:, 2]] - s.X[H[:, 0]]); mid = s.X[H].mean(1)
+        vote = sum(np.sign(float(n @ hn[np.linalg.norm(mid - P[list(c)].mean(0), axis=1).argmin()])) * np.linalg.norm(n) for n, c in zip(N, tri))
+        if vote < 0: tri = [(b, a, c) for a, b, c in tri]; N = -N
+        vn = np.zeros_like(P)
+        for n, c in zip(N, tri):
+            for v in c: vn[v] += n
+        out = np.sign(sum(float(hn[k] @ (mid[k] - mid.mean(0))) for k in range(len(mid)))) or 1.0
+        X = P + out * float(spec.get('lift', 2.0)) * vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-9)
+        # a corner that stays within `share` mm of a vertex already there in every pose is that vertex: the bias, not a gap, brings
+        # the polygon over what is under it, and a row of the engine holds MAX_LIST vertices
+        n0 = len(s.X); base = {}; Wn = src.Wd[first]; X0 = s.X; W0 = s.W
+        if spec.get('share'):
+            s.X, s.W = np.vstack([X0, X]), np.vstack([W0, Wn]); Q = [s.pose(q) for q in (None, *src.table)]; s.X, s.W = X0, W0
+            for i in range(len(X)):
+                d = np.max([np.linalg.norm(q[:n0] - q[n0 + i], axis=1) for q in Q], axis=0); k = int(d.argmin())
+                if d[k] < spec['share']: base[i] = k
+        # a corner that is also one of the sleeve's (DR's polygons of the same object further up the arm) is the vertex of the borrowed
+        # ring in that direction: the band stays tied to the sleeve however the wrist bends
+        if spec.get('sleeve'):
+            B = s.X[s.borrowed]; mid = B.mean(0); way = lambda p: unit(np.array([0.0, *(p - mid)[1:]]))
+            edge = src.V[np.unique([m.T[t] for t in np.nonzero(m.tobj == o)[0] if t not in T and t not in gone])]
+            for i, v in enumerate(first):
+                if np.linalg.norm(edge - src.V[v], axis=1).min() < 0.05: base[i] = s.borrowed[int(np.argmax([way(P[i]) @ way(x) for x in B]))]
+        new = [i for i in range(len(X)) if i not in base]; base.update({i: n0 + k for k, i in enumerate(new)})
+        s.names += [f"O{len(s.over)}.{i}" for i in range(len(new))]; s.idx.update({n: n0 + i for i, n in enumerate(s.names[n0:])})
+        s.X = np.vstack([s.X, X[new]]); s.W = np.vstack([s.W, Wn[new]]); s.own += list(range(n0, n0 + len(new)))
+        if spec.get('near'): s.X = s._held(s.X, {n0 + i: spec['near'] for i in range(len(new))}); s.held.update({n0 + i: (spec['near'][0], None) for i in range(len(new))})
+        # the normals of the triangles in each pose: a pair that a fist folds is no quad, the engine culls it as a whole
+        bent = []; Xh = np.c_[P, np.ones(len(P))]; f0 = src.f0; fw = src.Wd[first][:, f0:f0 + 15]
+        for q in src.table:
+            S = src.skin(q)[f0:f0 + 15]; Y = np.einsum('vj,jkl,vl->vk', fw, S[:, :3], Xh) + (1 - fw.sum(1))[:, None] * P
+            n = np.array([np.cross(Y[b] - Y[a], Y[c] - Y[a]) for a, b, c in tri]); bent.append(n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9))
+        pairs = []
+        for i in range(len(tri)):
+            for j in range(i + 1, len(tri)):
+                e = set(tri[i]) & set(tri[j])
+                if len(e) != 2: continue
+                far = np.array([np.array(uv[i][v]) - uv[j][v] for v in e])      # whole images apart: the same place of an image that repeats
+                if np.abs(far - np.round(far[0])).max() > 0.02: continue
+                c = min(float(n[i] @ n[j]) for n in bent)
+                if c > float(spec.get('flat', FLAT)): pairs.append((-c, i, j))
+        used = set(); polys = []; read = []
+        for _, i, j in sorted(pairs):
+            if i in used or j in used: continue
+            c = next(v for v in tri[i] if v not in tri[j]); d = next(v for v in tri[j] if v not in tri[i]); k = tri[i].index(c); a, b = tri[i][(k + 1) % 3], tri[i][(k + 2) % 3]
+            ring = [P[v] for v in (c, a, d, b)]; n = N[i] + N[j]      # convex, or the engine drops it on three of its corners
+            if any(np.cross(ring[(q + 1) % 4] - ring[q], ring[(q + 2) % 4] - ring[(q + 1) % 4]) @ n <= 0 for q in range(4)): continue
+            used |= {i, j}; polys.append((c, a, b, d)); read.append({**uv[i], d: (np.array(uv[j][d]) + np.round(np.array(uv[i][a]) - uv[j][a])).tolist()})
+        for i in range(len(tri)):
+            if i not in used: polys.append(tri[i]); read.append(uv[i])
+        bias = spec.get('bias', 1); back, palm = bias if isinstance(bias, list) else (bias, bias); dh = s.frames['back_hand']
+        def closed(p):                                             # the fore half of the palm, and the inside of the first phalanges
+            d = float(unit(np.cross(P[p[1]] - P[p[0]], P[p[2]] - P[p[0]])) @ dh) * out; held = float(fw[list(p)].sum(1).mean())
+            return P[list(p)][:, 0].mean() > 0.5 * src.J[2][0][0] and (d < -0.45 or (d < 0 and held > 0.75))
+        turn = [palm if closed(p) else back for p in polys]
+        whole = [i for i, p in enumerate(polys) if len({base[v] for v in p}) == len(p)]; polys, read, turn = ([q[i] for i in whole] for q in (polys, read, turn))
+        ks = list(range(len(s.polys), len(s.polys) + len(polys))); s.polys += [tuple(base[v] for v in p) for p in polys]
+        s.over.append(dict(name=spec['name'], object=o, tris=T, sleeve=[int(t) for t in np.nonzero(m.tobj == o)[0]] if spec.get('sleeve') else [], bias={k: int(b) for k, b in zip(ks, turn)}, polys=ks, uv={k: {base[v]: tuple(x) for v, x in r.items()} for k, r in zip(ks, read)}))
 
     # ---- measuring
     def _fit(s):
@@ -397,6 +523,10 @@ class Hand:
                 m0, m1 = (J[f][0] + J[f - 1][0]) / 2, (J[f][2] + J[f - 1][2]) / 2
                 b1 = float(((m1 - m0) @ lh) / (m1[0] - m0[0])); bounds.append(np.array([float(m0 @ lh - b1 * m0[0]), b1]))
             me['corridors'] = dict(source='skeleton', stations=len(found), lines=[[float(v) for v in b] for b in bounds])
+        like = like_side(src.M)
+        if like is not None and like != s.side:                    # the lines are written from the little finger to the index: they mirror as they are
+            bounds = [np.array(b) for b in Hand(src.M, like, s.thumb_rings).bounds]
+            me['corridors'] = dict(source=SIDES[like], stations=len(found), lines=[[float(v) for v in b] for b in bounds])
         s.bounds = bounds
 
         def finger_of(q):
@@ -549,7 +679,7 @@ class Hand:
     def pose(s, quats=None):
         """Positions (n, 3) in the frame of DR's hand joint under a pose of the table (None : rest pose). The weight
         each vertex keeps on joints outside the fingers stays on the hand."""
-        if quats is None: return s.X.copy()
+        if quats is None: return s._held(s.X.copy())
         S = s.src.skin(quats); f0 = s.src.f0
         Xh = np.c_[s.X, np.ones(len(s.X))]
         out = np.zeros((len(s.X), 3)); tot = np.zeros(len(s.X))
@@ -557,7 +687,21 @@ class Hand:
             w = s.W[:, j]
             if not w.any(): continue
             out += w[:, None] * (Xh @ S[j].T)[:, :3]; tot += w
-        return out + (1 - tot)[:, None] * s.X
+        return s._held(out + (1 - tot)[:, None] * s.X)
+
+    def _held(s, X, held=None):
+        """The corners of what is laid over the hand kept between [least, most] mm over the built hand of this pose (hands.over,
+        near): its knuckles and its palm are not DR's, and a corner carried by DR's weights goes in as the fingers close. `most`
+        holds at rest alone: over the knuckles of a fist DR's band stands up, and hides the roots of the fingers."""
+        held = held or getattr(s, 'held', None)
+        if not held: return X
+        T = X[triangles(s.polys[:s.sheet])[0]]; N = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+        if s.outwards is None: mid = T.mean(1); s.outwards = float(np.sign((N * (mid - mid.mean(0))).sum()) or 1.0)
+        for v, (least, most) in held.items():
+            r, t, w = closest(T, X[v]); q = w @ T[t]; n = unit(N[t]) * s.outwards; h = float((X[v] - q) @ n)
+            if h < least: X[v] = q + n * least
+            elif most is not None and r > most: X[v] = q + (X[v] - q) * most / r
+        return X
 
     def flips(s, X):
         """Triangles of a posed hand turned over against the rest pose : their normal goes against the rest normal

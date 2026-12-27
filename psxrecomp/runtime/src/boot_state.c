@@ -79,6 +79,21 @@ void psx_mod_audio_state_register(uint32_t (*bytes)(void),
 static uint32_t mod_audio_bytes(void) {
     return s_mod_audio_bytes && s_mod_audio_write ? s_mod_audio_bytes() : 0u;
 }
+/* A mod's own variables (psx_mod_state_register, BS_SEC_MOD_STATE). */
+static uint32_t (*s_mod_state_bytes)(void);
+static void     (*s_mod_state_write)(uint8_t* out);
+static int      (*s_mod_state_read)(const uint8_t* in, uint32_t len);
+static int      s_mod_state_seen;
+void psx_mod_state_register(uint32_t (*bytes)(void),
+                            void (*write)(uint8_t* out),
+                            int (*read)(const uint8_t* in, uint32_t len)) {
+    s_mod_state_bytes = bytes;
+    s_mod_state_write = write;
+    s_mod_state_read = read;
+}
+static uint32_t mod_state_bytes(void) {
+    return s_mod_state_bytes && s_mod_state_write ? s_mod_state_bytes() : 0u;
+}
 extern uint8_t* spu_get_ram_ptr(void);
 extern uint32_t spu_get_ram_bytes(void);
 extern uint32_t cdrom_snapshot_bytes(void);
@@ -394,6 +409,8 @@ static int boot_state_save_to(BsOut* o, const CPUState* cpu,
     }
     const uint32_t audio_n = mod_audio_bytes();
     if (audio_n) h.section_count++;
+    const uint32_t state_n = mod_state_bytes();
+    if (state_n) h.section_count++;
 
     ok = write_header_le(o, &h);
 
@@ -508,6 +525,14 @@ static int boot_state_save_to(BsOut* o, const CPUState* cpu,
         if (!buf) return 0;
         s_mod_audio_write(buf);
         ok = write_section(o, BS_SEC_MOD_AUDIO, buf, audio_n);
+        free(buf);
+    }
+    if (ok && state_n) {
+        /* Opt-in mod variables, after the mod's memory they describe. */
+        uint8_t *buf = (uint8_t *)malloc(state_n);
+        if (!buf) return 0;
+        s_mod_state_write(buf);
+        ok = write_section(o, BS_SEC_MOD_STATE, buf, state_n);
         free(buf);
     }
     return ok;
@@ -714,6 +739,9 @@ static int apply_section(uint32_t tag, const uint8_t* p, uint32_t len,
     }
     case BS_SEC_MOD_AUDIO:
         return s_mod_audio_read ? s_mod_audio_read(p, len) : 1;
+    case BS_SEC_MOD_STATE:
+        s_mod_state_seen = 1;
+        return s_mod_state_read ? s_mod_state_read(p, len) : 1;
     case BS_SEC_SPU:
         return spu_snapshot_read(p, len);
     case BS_SEC_SPURAM:
@@ -898,6 +926,7 @@ int boot_state_load_buffer(const uint8_t* file, size_t file_len,
     uint32_t seen = 0;
     int ok = 1;
     const double t0 = boot_state_mono_ms();
+    s_mod_state_seen = 0;
     double inflate_ms = 0.0;
     double apply_ram_ms = 0.0;
     double apply_vram_ms = 0.0;
@@ -988,6 +1017,11 @@ int boot_state_load_buffer(const uint8_t* file, size_t file_len,
 
     if (!ok || (seen & required) != required)
         return 0;
+
+    /* A state without the mod's variables (an older build's, or one made
+     * with no mod registered): the mod is told, with no bytes. */
+    if (!s_mod_state_seen && s_mod_state_read)
+        s_mod_state_read(NULL, 0);
 
     /* RAM was memcpy'd; force overlay revalidation before resume. */
     overlay_watch_invalidate_after_ram_restore();

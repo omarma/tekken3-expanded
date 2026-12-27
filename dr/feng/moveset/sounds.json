@@ -1,0 +1,406 @@
+{
+ "_doc": "Feng's DR move sounds (tools/psp/dr_move_sounds.py), not measured move by move: `moves` holds the throw attempts only, silent (DR plays a cry at most), and every other move takes the rules (swing by hitting limb, impact by limb and DR's damage, measured on Jin). Read in DR on 2026-12-22 by logging its SAS calls with the ranks and codes of a throw rewritten in memory: voice, his bank (group +12) at 0x800; attack ranks 0-8 = samples 0-8 and rank 9 is 0 again (the engine reads a rank modulo its list, as DR does); hurt ranks 0-5 = samples 9-14; K.O. ranks 0 and 1 = 15 and 16; sample 17 is his name said by the announcer (sample 3 of the announcer's bank, voices.json); victory not measured (DR plays nothing for his category 5 outside a round's end), two of the cries his win poses use (3, 4); the draw, 17 cries in 27 jabs, all among samples 0, 1 and 2: the engine draws among the first `pool`. gain: the cries' median loudness at the TTT1 guests' cries. sounds, timed: samples of DR's common bank 4991 at the pitch DR plays each.",
+ "radical": "Feng",
+ "voice": {
+  "dr": "Feng",
+  "pitch": 2048,
+  "pool": 3,
+  "odds": 160,
+  "voices": {
+   "attack": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "damage": [
+    9,
+    10,
+    11,
+    12,
+    13,
+    14
+   ],
+   "ko": [
+    15,
+    16
+   ],
+   "victory": [
+    3,
+    4
+   ]
+  },
+  "gain": 1.037
+ },
+ "sounds": {
+  "c0": [
+   [
+    4991,
+    0,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c1": [
+   [
+    4991,
+    1,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c11": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c12": [
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c13": [
+   [
+    4991,
+    13,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c18": [
+   [
+    4991,
+    18,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c19.813": [
+   [
+    4991,
+    19,
+    2067,
+    0.125,
+    0
+   ]
+  ],
+  "c22": [
+   [
+    4991,
+    22,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c23": [
+   [
+    4991,
+    23,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c24.59d": [
+   [
+    4991,
+    24,
+    1437,
+    0.125,
+    0
+   ]
+  ],
+  "c30": [
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c32": [
+   [
+    4991,
+    32,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c33.400": [
+   [
+    4991,
+    33,
+    1024,
+    0.125,
+    0
+   ]
+  ],
+  "c35.69a": [
+   [
+    4991,
+    35,
+    1690,
+    0.125,
+    0
+   ]
+  ],
+  "c36": [
+   [
+    4991,
+    36,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "c7": [
+   [
+    4991,
+    7,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "fall": [
+   [
+    4991,
+    20,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "none": [
+   [
+    4991,
+    30,
+    1486,
+    0,
+    0
+   ]
+  ],
+  "s11.5ce-30.5ce": [
+   [
+    4991,
+    11,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s12.5ce-31.5ce": [
+   [
+    4991,
+    12,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    31,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s15.5ce-30.5ce": [
+   [
+    4991,
+    15,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s16.5ce-30.5ce": [
+   [
+    4991,
+    16,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s17.5ce-30.5ce": [
+   [
+    4991,
+    17,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s30.5ce": [
+   [
+    4991,
+    30,
+    1486,
+    0.131,
+    0
+   ]
+  ],
+  "s31.5ce": [
+   [
+    4991,
+    31,
+    1486,
+    0.131,
+    0
+   ]
+  ],
+  "s6.813-30.5ce": [
+   [
+    4991,
+    6,
+    2067,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ],
+  "s7.5ce-30.5ce": [
+   [
+    4991,
+    7,
+    1486,
+    0.125,
+    0
+   ],
+   [
+    4991,
+    30,
+    1486,
+    0.125,
+    0
+   ]
+  ]
+ },
+ "moves": {
+  "ThrmvBB2_L0": {
+   "swing": "none"
+  },
+  "ThrmvBB2_R0": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00F": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00F": {
+   "swing": "none"
+  },
+  "Thrmv_B1_R0": {
+   "swing": "none"
+  }
+ },
+ "rules": {
+  "swing": {
+   "punch": "s30.5ce",
+   "kick": "s31.5ce"
+  },
+  "impact": {
+   "punch": [
+    [
+     8,
+     "s6.813-30.5ce"
+    ],
+    [
+     13,
+     "s7.5ce-30.5ce"
+    ],
+    [
+     24,
+     "s11.5ce-30.5ce"
+    ],
+    [
+     99999,
+     "s12.5ce-31.5ce"
+    ]
+   ],
+   "kick": [
+    [
+     15,
+     "s15.5ce-30.5ce"
+    ],
+    [
+     22,
+     "s16.5ce-30.5ce"
+    ],
+    [
+     99999,
+     "s17.5ce-30.5ce"
+    ]
+   ]
+  }
+ },
+ "timed": {
+  "0x1013": "c19.813",
+  "0x1018": "c24.59d",
+  "0x1021": "c33.400",
+  "0x1023": "c35.69a",
+  "0x9000": "fall",
+  "0x9002": "fall",
+  "0x9003": "fall"
+ }
+}

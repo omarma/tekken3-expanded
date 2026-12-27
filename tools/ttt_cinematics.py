@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/ttt1'))       # glyphs (t3_music)
 sys.path.insert(0, str(ROOT / 'tools'))            # ttt_hand_shapes
 
-CINEMATICS_VERSION = 26
+CINEMATICS_VERSION = 29
 STAMP = 'version.txt'
 DATA = ROOT / 'tools/data/ttt_cinematics'
 WORK = ROOT / 'workspace/ttt1-import'
@@ -226,8 +226,16 @@ def converted_cine(key, e, data, out, catalogue=None):
     turn = lambda c: [-c[2], c[1], c[0], -c[5], c[4], c[3]]   # the camera turned as the actors are
     n = data['length']
     lines = ['cine 1', f'name {key}', f'length {n}', f"arena {e['arena']}", f"dark {e['dark']}"]
-    lines += [f"actor {i} {a['cast']} {a['costume']}" for i, a in enumerate(data['actors'])]
-    lines += [f"swap {i} {w['cast']} {w['costume']} {w['t']}" for i, a in enumerate(data['actors']) for w in a.get('swaps', [])]
+    # "look": the TTT1 model file of a native (3: P3) when its costume gives another (Kuma's bears and pandas).
+    dressed = lambda a: f"{a['cast']} {a['costume']}" + (f"/P{a['look']}" if a.get('look') else '')
+    lines += [f"actor {i} {dressed(a)}" for i, a in enumerate(data['actors'])]
+    # The figurants (ttt_to_cine.py figurants): clones of one more actor, hidden all along,
+    # whose model they are drawn with; their shared pose tracks and their places.
+    fig = data.get('figurants')
+    source = len(data['actors'])
+    if fig:
+        lines += [f"actor {source} {fig['cast']} {fig['costume']}", f'hide {source} 0']
+    lines += [f"swap {i} {dressed(w)} {w['t']}" for i, a in enumerate(data['actors']) for w in a.get('swaps', [])]
     # Model files of an actor's first character, then of each swap's (a
     # segment's first step is the geometry its swap loads), its lightning pack
     # and the strong-hit light; the frames it is not drawn (the Embu's
@@ -267,6 +275,14 @@ def converted_cine(key, e, data, out, catalogue=None):
     for i, a in enumerate(data['actors']):
         lines.append(f"poses {i} {data['first']} {len(a['poses'])}")
         lines += [' '.join(map(str, q)) for q in a['poses']]
+    if fig:
+        lines.append(f"poses {source} {fig['first']} 1")                     # hidden: one pose for its record
+        lines.append(' '.join(map(str, fig['tracks'][0][0])))
+        if e.get('figurants', {}).get('max'): lines.append(f"extras-max {e['figurants']['max']}")
+        for k, poses in enumerate(fig['tracks']):
+            lines.append(f"extra-track {k} {fig['first']} {len(poses)}")
+            lines += [' '.join(map(str, q)) for q in poses]
+        lines += [f"extra {k} {source} {x['track']} " + ' '.join(map(str, x['place'])) for k, x in enumerate(fig['extras'])]
     for i, a in enumerate(data['actors']):
         # The declaration's "hands": {"pose": P} holds both hands at P instead
         # of the capture's closure (Michelle's clasped hands: the T3 model's
@@ -461,7 +477,14 @@ def main(argv=None):
                 raise ValueError(f'{a.ttt_disc}: {key}\'s music was not found on it')
     # After the music: a .cine names it when it is there.
     for key, e in CONVERTED.items():
-        converted_cine(key, e, json.loads(gzip.decompress((DATA / f'{key}.json.gz').read_bytes())), out, a.catalogue)
+        data = json.loads(gzip.decompress((DATA / f'{key}.json.gz').read_bytes()))
+        converted_cine(key, e, data, out, a.catalogue)
+        # "variants": the same ending with an actor in another costume (Tetsujin's gold,
+        # Start at the select screen), its own .cine and a trigger line before the ending's.
+        for v in e.get('variants', []):
+            twin = json.loads(json.dumps(data))
+            twin['actors'][v['actor']]['costume'] = v['costume']
+            converted_cine(f"{key}-{v['suffix']}", e, twin, out, a.catalogue)
     if not (out / 'ending-music.pcm').is_file() and (read_stamp(out) != CINEMATICS_VERSION or not (out / 't3-music.pcm').is_file()):
         t3_music(out)
     for key, e in CONVERTED.items():
@@ -475,7 +498,10 @@ def main(argv=None):
     for old in out.glob('*.cine.txt'): old.unlink()
     for old in out.glob('*.camera.txt'): old.unlink()
     table = ['triggers 1', '# event condition... cine=<file> then=<after>']
-    table += [f"{e['trigger']} cine={key}.cine then={e.get('then', 'credits')}" for key, e in CONVERTED.items()]
+    for key, e in CONVERTED.items():
+        table += [f"{e['trigger']} costume={v['costume']} cine={key}-{v['suffix']}.cine then={e.get('then', 'credits')}"
+                  for v in e.get('variants', [])]
+        table.append(f"{e['trigger']} cine={key}.cine then={e.get('then', 'credits')}")
     movie = unknown_movie(a.ttt_disc, a.fmv_tool, out)
     if movie:
         table.append(f"arcade-end p1=unknown movie={MOVIE} frames={movie['frames']} width={movie['width']} height={movie['height']}")

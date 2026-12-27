@@ -585,7 +585,7 @@ void launcher_model_volume_delta(LauncherModel* m, int delta);  // clamp 0..100
 // ---- deeper PSX-style settings (capability-gated; no-op / harmless when the
 // corresponding has_* flag is false — callers should still gate the UI on the
 // flag so the control isn't shown at all, per the legacy PSX launcher parity). ----
-void launcher_model_cycle_window_size(LauncherModel* m);       // {960,1280,1600,1920} wrap
+void launcher_model_cycle_window_size(LauncherModel* m);       // {960,1280,1600,1920,2560,3840} wrap
 const char* launcher_model_window_size_label(const LauncherModel* m);  // "1280 x 960" (H follows aspect)
 void launcher_model_toggle_renderer(LauncherModel* m);         // Software/OpenGL
 const char* launcher_model_renderer_label(const LauncherModel* m);

@@ -13,7 +13,8 @@ process of its own (the TTT1 study and the DR study both have a module named cor
      (tools/psp/dr_skeleton.py);
   4. the TTT1 face mask the head is built on (tools/psp/dr_body/mask_donor.py), the wings and hanging things
      (tools/psp/dr_wings/pack.py), the hands (tools/psp/dr_hands/pack.py);
-  5. the body built and painted (tools/psp/dr_paint/part.py): .3dm, .tim, .relocs, .acc, .semi, .face, .beam.
+  5. the body built and painted (tools/psp/dr_paint/part.py): .3dm, .tim, .relocs, .acc, .semi, .face, .beam ;
+  6. for a fighter whose recipe asks for it, the joints the game works out in every pose (tools/psp/dr_body/joints.py): .jnt.
 
 Nothing of the games is kept in the repository: every input is read from the DR ISO (tools/psp/dr_iso.py ISO),
 tektagt.zip and the catalogue's TTT1 packs. tektagt.zip is read by step 1 only, when the work folder has no TTT1
@@ -36,7 +37,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-EXTS = ('3dm', 'tim', 'relocs', 'acc', 'semi', 'face', 'beam')
+EXTS = ('3dm', 'tim', 'relocs', 'acc', 'semi', 'face', 'beam', 'jnt')
 FIRST_DR = 10       # tools/psp/dr_hands/pack.py: the table entry of the first DR pose a model stores
 
 
@@ -119,12 +120,29 @@ class Chain:
     def body_recipe(s):
         return json.loads((ROOT / 'dr' / s.key / 'model' / 'body.json').read_text(encoding='utf-8'))
 
+    def study_steps(s, zip_):
+        s.run('TTT1 study', 'tools/ttt1/study/corpus.py', '--ttt1', zip_)
+        s.run('TTT1 measures', 'tools/ttt1/study/measure.py')
+
+    def build_targets(s):
+        if (s.data / 'physique' / 'equivalents.json').is_file(): return
+        s.run('builds', 'tools/psp/study/physique.py', 'measure')
+        s.run('build targets', 'tools/psp/study/physique.py', 'equivalents')
+
+    def common(s):
+        """What the chains of all the fighters share in the work folder, the same whoever makes it: the TTT1 study and
+        the build targets. Made once before chains that run at the same time (tools/dr_setup.py apart), which then find it
+        there: two of them making it together stopped one (2026-12-23)."""
+        s.data.mkdir(parents=True, exist_ok=True)
+        if not (s.study / 'out' / 'measures.json').is_file(): s.study_steps(ttt1_zip(s.roster, s.ttt1))
+        s.build_targets()
+
     def build(s):
         """The chain's steps in the order their inputs ask for. Three read nothing of one another and start
-        together: the wings (DR's shell and the recipe; the body and paint read them last), the TTT1 study
-        (tektagt.zip) and the calibration (the catalogue's TTT1 pack); the build frames wait for the last two. Each
-        writes its own folder: wings/, ttt1-study/, shared/ and workspace/dr-convert. With the calibration and the
-        paint on several cores too: 240 -> 98 s on a 16-core PC, the same bytes (2026-12-05)."""
+        together: the wings, if the body recipe has some (DR's shell and the recipe; the body and paint read them
+        last), the TTT1 study (tektagt.zip) and the calibration (the catalogue's TTT1 pack); the build frames wait
+        for the last two. Each writes its own folder: wings/, ttt1-study/, shared/ and workspace/dr-convert. With the
+        calibration and the paint on several cores too: 240 -> 98 s on a 16-core PC, the same bytes (2026-12-05)."""
         s.data.mkdir(parents=True, exist_ok=True)
         shared = s.data / 'shared'; shared.mkdir(exist_ok=True)
         cal = shared / f'calibration-{s.key}.json'
@@ -132,35 +150,34 @@ class Chain:
         zip_ = ttt1_zip(s.roster, s.ttt1) if study else None          # NoTTT1Zip before any step starts
         running = []
         try:
-            wings = s.start('wings', 'tools/psp/dr_wings/pack.py', s.costume); running.append(wings)
+            wings = s.start('wings', 'tools/psp/dr_wings/pack.py', s.costume) if s.body_recipe().get('wings') else None
+            if wings: running.append(wings)
             calibration = None
             if not cal.is_file():
                 calibration = s.start('calibration', 'tools/psp/dr_convert.py', 'calibrate', '--char', s.key, '--packs', s.roster)
                 running.append(calibration)
-            if study:
-                s.run('TTT1 study', 'tools/ttt1/study/corpus.py', '--ttt1', zip_)
-                s.run('TTT1 measures', 'tools/ttt1/study/measure.py')
+            if study: s.study_steps(zip_)
             if calibration:
                 running.remove(calibration); s.finish(calibration)
                 shutil.copyfile(ROOT / 'workspace/dr-convert' / f'calibration-{s.key}.json', cal)
                 s.calibrated = True
             if not (shared / f'landmarks-{s.key}.json').is_file(): s.run('build frames', 'tools/psp/modelbench/poses.py', 'frames', s.name)
             if not (shared / f'poses-{s.key}.json').is_file(): s.run('bench poses', 'tools/psp/modelbench/poses.py', 'select', s.name)
-            if not (s.data / 'physique' / 'equivalents.json').is_file():
-                s.run('builds', 'tools/psp/study/physique.py', 'measure')
-                s.run('build targets', 'tools/psp/study/physique.py', 'equivalents')
+            s.build_targets()
             s.run('skeleton', 'tools/psp/dr_skeleton.py', s.name)
             donor = s.body_recipe().get('head', {}).get('mask', {}).get('donor')
             if donor is not None:
                 s.run('face mask', 'tools/psp/dr_body/mask_donor.py', donor, *(['--eyes-from', s.eyes_from] if s.eyes_from else []))
             s.run('hands', 'tools/psp/dr_hands/pack.py', s.costume)
-            running.remove(wings); s.finish(wings)
+            if wings: running.remove(wings); s.finish(wings)
         finally:
             # a step failed: the ones still running are stopped, not left behind the setup
             for _, p, out, err in running:
                 p.kill(); p.wait(); out.close(); err.close()
         out = s.work / 'model' / f'{s.key}-c{s.c}'
         s.run('body and paint', 'tools/psp/dr_paint/part.py', s.costume, '--out', out, '--no-sheets')
+        if s.body_recipe().get('joints'):
+            s.run('joints', 'tools/psp/dr_body/joints.py', s.costume, out / f'{s.key}-c{s.c}.3dm')
         return out
 
     def install(s, radical):

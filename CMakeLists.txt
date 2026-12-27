@@ -90,6 +90,8 @@ target_sources(psx-runtime PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_context.c"
     # Ogre's hands in the game's cutscene before True Ogre, as on the arcade board.
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ogre_scene.c"
+    # The mod's own variables in save states.
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_state.c"
 )
 # A folder of content put beside the game at each link, as mods/<name>.
 # MARKER: the file the folder's maker writes last. Without it there is nothing
@@ -544,6 +546,8 @@ if(TEKKEN3_TTT1_CHARACTERS)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_faces.c")
     # Weapons, tail, hilt and accessory springs of the grafted models.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_accessories.c")
+    # The joints of a bare body worked out in the pose drawn: shoulders, one light.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_joints.c")
     # Readers of a guest's model files.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_model_files.c")
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_ttt1_renderer.c")
@@ -557,6 +561,8 @@ if(TEKKEN3_TTT1_CHARACTERS)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_camera.c")
     # The hands of a model on its DR moves (<prefix>-hands.bin).
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_hands.c")
+    # DR's finger movements on a TTT1 model's hands (<prefix>-hands-P<n>.bin).
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_hand_shapes.c")
     # A DR move's reactions on its victim: in the air, on the floor, as they end.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_dr_reactions.c")
     # What a DR move changes while it plays: the reach of its hits, its attributes.
@@ -612,6 +618,10 @@ if(TEKKEN3_TTT1_CHARACTERS)
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_floor.c")
     # Its actors' polygons behind the camera, left out at the end of each part.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_near.c")
+    # The half of a fighter's quad the body renderer drops with the whole quad, put back at the end of each part.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_bent_quads.c")
+    # Its extra actors (`extra`): copies of a fighter's model with their own pose and place.
+    target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_actors.c")
     # Its props (`prop`): objects held or set down, from the PS2 effects' props pack.
     target_sources(psx-runtime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/tekken3_cine_props.c")
     # Its trigger table (mods/ttt-cinematics/triggers.txt): event -> .cine.
@@ -754,12 +764,19 @@ endif()
 # ones there itself.
 set(TEKKEN3_CONTENT_REGISTRY "${CMAKE_CURRENT_SOURCE_DIR}/tools/content_registry.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TEKKEN3_CONTENT_REGISTRY}")
+# -DTEKKEN3_CONTENT_SKIP=<key>;...: contents this configure leaves out, put beside the game by whoever asks
+# (the setup copies the TTT1 catalogue itself, after the Dark Resurrection import that runs beside the
+# build). Not kept in the cache: the next configure stages them again.
+set(_content_skip "${TEKKEN3_CONTENT_SKIP}")
+unset(TEKKEN3_CONTENT_SKIP CACHE)
 file(READ "${TEKKEN3_CONTENT_REGISTRY}" _content_registry)
 string(JSON _content_count LENGTH "${_content_registry}" contents)
 math(EXPR _content_last "${_content_count} - 1")
 foreach(_content RANGE ${_content_last})
     string(JSON _content_stage GET "${_content_registry}" contents ${_content} stage)
-    if(_content_stage STREQUAL "setup" OR (_content_stage STREQUAL "ttt1" AND NOT TEKKEN3_TTT1_CHARACTERS))
+    string(JSON _content_key GET "${_content_registry}" contents ${_content} key)
+    if(_content_stage STREQUAL "setup" OR (_content_stage STREQUAL "ttt1" AND NOT TEKKEN3_TTT1_CHARACTERS)
+            OR "${_content_key}" IN_LIST _content_skip)
         continue()
     endif()
     string(JSON _content_made GET "${_content_registry}" contents ${_content} made)

@@ -32,6 +32,7 @@
 #include "tekken3_ttt1_mod.h"
 #include "tekken3_ttt1_wolf.h"
 #include "tekken3_bytes.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -260,10 +261,12 @@ static int ready(void) {
     return 1;
 }
 static int packets(void) {
-    if (pack.packets_tried) return pack.packets != 0;
-    pack.packets_tried = 1;
+    /* The block is the state's after a load (tekken3_state.h): asked for when there is none, once if refused. */
+    if (pack.packets) return 1;
+    if (pack.packets_tried) return 0;
     uint32_t a = psx_mod_alloc_gpu_dma_memory(4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES, 16);
     if (!a || !psx_mod_gpu_high_vram_source(a, 4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES)) {
+        pack.packets_tried = 1;
         LOG_WARNING("no GPU-DMA packet memory (%u bytes) or no upper-half source left, "
                 "Unknown's energy blade", 4 * TEKKEN3_PS2_WEAPON_PACKET_BYTES);
         return 0;
@@ -306,4 +309,8 @@ static void ps2_weapons_tick(void) {
 PSX_MOD_CONSTRUCTOR(register_ttt1_ps2_weapons) {
     (void)psx_mod_register_activation_plugin("tekken3.ttt1-ps2-weapons", ps2_weapons_activate);
     (void)psx_mod_register_vblank_plugin("tekken3.ttt1-ps2-weapons", ps2_weapons_tick);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(ps2_weapons,pack.packets);
 }

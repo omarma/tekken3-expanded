@@ -1,5 +1,5 @@
 {
- "_doc": "Paul's DR move sounds (as F35 for Jin; tools/psp/dr_move_sounds.py, tools/psp/dr_pack.py move_sounds). Numbers only, measured in DR (PPSSPP, SAS SetVoice / SetPitch / SetKeyOn logged frame by frame, Practice, Paul against Jin, the 96 commands of the sheet hit and whiffed, then Jin hitting Paul, 2026-11-26). voice: his bank (group +12) at its SAS pitch (0x800 = 22 050 Hz), by category in .juv rank order (attack n = DR's 0x20nn), DR's draw of an attack cry among the first `pool`, `odds` times in 256 (127 cries in 263 plain moves, #0..#3 alike); damage: the cries Jin's hits drew; KO chosen by ear (2026-11-26: 12 and 13; 14 is his name, left out); victory: the cries of his DR victory poses (Pl_Win_G: 0x2001 at frame 46, Pl_Win_H_n: 0x2006 at frame 225); `gain`: brought to the TTT1 guests' attack cries (median of the loudest 50 ms of the drawn cries, 15 771 against DR's 8 990), soft-limited. sounds: [bank, sample, SAS pitch (0x1000 = 44 100 Hz), gain, delay s], each layer of a sound; gains as Jin's (Paul-TTT1-sfx.jus has Jin-TTT1-sfx.jus's levels): the swings 0.131, the impacts and timed sounds 0.125. moves: per DR move, its swing (one sound: a whiff) and its impact (a hit: the sounds besides the swing), the most frequent of the takes. rules: the moves not measured, by hitting limb (punch, kick) and DR's damage. timed: DR's 0x815A codes (default: 0x10nn / 0x60nn / 0x70nn -> 'c<nn>', sample nn of 4991 at 16 000 Hz; 0x900n a body falling). line_gains: his lines (file +10, 0x80DD of his ceremonies) on Devil Jin's rule (dr/deviljin/moveset/voices.json, tools/psp/dr_sounds.py): 0.2, the intro's (4, Pl_Start_B) half that under the announcer; 0 is 4's take, unused.",
+ "_doc": "Paul's DR move sounds (as F35 for Jin; tools/psp/dr_move_sounds.py, tools/psp/dr_pack.py move_sounds). Numbers only, measured in DR (PPSSPP, SAS SetVoice / SetPitch / SetKeyOn logged frame by frame, Practice, Paul against Jin, the 96 commands of the sheet hit and whiffed, then Jin hitting Paul, 2026-11-26). voice: his bank (group +12) at its SAS pitch (0x800 = 22 050 Hz), by category in .juv rank order (attack n = DR's 0x20nn), DR's draw of an attack cry among the first `pool`, `odds` times in 256 (127 cries in 263 plain moves, #0..#3 alike); damage: the cries Jin's hits drew; KO chosen by ear (2026-11-26: 12 and 13; 14 is his name, left out); victory: the cries of his DR victory poses (Pl_Win_G: 0x2001 at frame 46, Pl_Win_H_n: 0x2006 at frame 225); `gain`: brought to the TTT1 guests' attack cries (median of the loudest 50 ms of the drawn cries, 15 771 against DR's 8 990), soft-limited. sounds: [bank, sample, SAS pitch (0x1000 = 44 100 Hz), gain, delay s], each layer of a sound; gains as Jin's (Paul-TTT1-sfx.jus has Jin-TTT1-sfx.jus's levels): the swings 0.131, the impacts and timed sounds 0.125. moves: per DR move, its swing (one sound: a whiff) and its impact (a hit: the sounds besides the swing), the most frequent of the takes. rules: the moves not measured, by hitting limb (punch, kick) and DR's damage. timed: DR's 0x815A codes (default: 0x10nn / 0x60nn / 0x70nn -> 'c<nn>', sample nn of 4991 at 16 000 Hz; 0x900n a body falling). c19, c24, c33 and c35 at the pitch DR plays them (0x813, 0x59D, 0x400, 0x69A), measured on King (2026-12-09): the bank is common to every character. line_gains: his lines (file +10, 0x80DD of his ceremonies) on Devil Jin's rule (dr/deviljin/moveset/voices.json, tools/psp/dr_sounds.py): 0.2, the intro's (4, Pl_Start_B) half that under the announcer; 0 is 4's take, unused.",
  "radical": "Paul",
  "voice": {
   "dr": "Paul",
@@ -85,7 +85,7 @@
    [
     4991,
     19,
-    1486,
+    2067,
     0.125,
     0
    ]
@@ -121,7 +121,7 @@
    [
     4991,
     24,
-    1486,
+    1437,
     0.125,
     0
    ]
@@ -157,7 +157,7 @@
    [
     4991,
     33,
-    1486,
+    1024,
     0.125,
     0
    ]
@@ -166,7 +166,7 @@
    [
     4991,
     35,
-    1486,
+    1690,
     0.125,
     0
    ]
@@ -195,6 +195,15 @@
     20,
     1486,
     0.125,
+    0
+   ]
+  ],
+  "none": [
+   [
+    4991,
+    30,
+    1486,
+    0,
     0
    ]
   ],
@@ -823,6 +832,30 @@
   "SPPlC_lprp": {
    "swing": "s30.5ce",
    "impact": "s12.5ce-31.5ce"
+  },
+  "ThrmvBB2_L0": {
+   "swing": "none"
+  },
+  "ThrmvBB2_R0": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00F": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00F": {
+   "swing": "none"
+  },
+  "Thrmv_B2_00": {
+   "swing": "none"
+  },
+  "Thrmv_B2_01": {
+   "swing": "none"
   },
   "k_rakuyo": {
    "swing": "s30.5ce",

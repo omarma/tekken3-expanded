@@ -4,7 +4,8 @@ The rules applied here: a record belongs to one layer; a base record keeps every
 but the 18 rotations of each frame, taken from the DR animation of the same role, frame for frame;
 when the pairing does not hold, TTT1's record whole; a loop of another length keeps TTT1's length,
 DR's animation played again from its start; the side step, one DR animation cut over TTT1's two
-records; and whose TTT1 base a character takes (referent_radical).
+records; DR's height, for a character whose profile asks for it (dr_heights); and whose TTT1 base a
+character takes (referent_radical, named_base).
 
 Which records are the base: the engine's own entry points (the ALIA chunk of the referent's tables:
 stance, walks, dashes, run, crouch, jumps, side steps, the floor game, the falls the engine picks
@@ -36,6 +37,7 @@ import dr as DR
 import jmv
 
 TWIN = 3.0            # degrees: under it, two clips are the same motion
+HEIGHT_NOISE = 10     # height units: past it, a DR animation's hips are not at TTT1's height (R305; the twins': 5 at most)
 ROLE = 45.0           # degrees: past it, two clips are not the same gesture
 HALF_TURN = 150          # degrees: past it, a motion at the same place of the graph is TTT1's turned round
 STILL = 50            # root distance travelled under which a loop is a waiting loop
@@ -46,6 +48,9 @@ NEUTRAL = 0x200       # a cancel command's neutral direction (the stick let go):
 LINEAGE_FILE = HERE.parents[2] / 'dr' / 'lineage.json'
 LINEAGE = json.loads(LINEAGE_FILE.read_text(encoding='utf-8')) if LINEAGE_FILE.is_file() else {}
 GENERAL = 'Jin'       # the general TTT1 base: Jin's table has none of TTT1's exceptions
+# The movements two bases must share for a profile to name one in place of the general one (the engine's numbers):
+# the walks and steps forward and back, the dash, the two back dashes, the run.
+MOVEMENTS = (0x15, 0x16, 0x18, 0x1a, 0x1b, 0x1e, 0x20, 0x24)
 # Round start and end, the engine's numbers: the base's until the assembler gives them DR's poses.
 CEREMONIES = (0, 1, 2, 0xd67, 0xd68, 0xd69, 0xd6a, 0xd6c, 0xd6d)
 # The side step, the engine's numbers: (first part, second part) per side, then turned away.
@@ -56,16 +61,37 @@ CONDITIONS = {(): 0, (57,): 36, (65,): 37, (66,): 38, (34,): 24, (35,): 25, (52,
               (151,): 0}
 
 
-def referent_radical(moveset, own=None, catalogue=None):
+def named_base(key):
+    """The TTT1 radical a character's profile names for its base (DR_PACK BASE), or None."""
+    import dr_profile
+    return dr_profile.profile(key, 'moveset').get('DR_PACK', {}).get('BASE')
+
+
+def same_movements(a, b):
+    """True when two referents move alike: the same frames and the same travel on every entry of MOVEMENTS."""
+    def travel(ref, alias):
+        t = ref.target(ref.alia.get(alias, 0))
+        return None if t is None else (ref.frames(t), ref.clip(t)[-1][2])
+    return all(travel(a, n) == travel(b, n) for n in MOVEMENTS)
+
+
+def referent_radical(moveset, own=None, catalogue=None, named=None):
     """The character's own TTT1 pack when the catalogue has one (its TTT1 twin); else the lineage of the
-    character's own forward walk (LINEAGE), else the general base."""
+    character's own forward walk (LINEAGE), else the base its profile names (named_base), else the general base.
+    A named base stands only where the lineage says nothing, and only with the general base's movements."""
     if own:
         import ttt1 as T
         folder = Path(catalogue) if catalogue else T.default_catalogue()
         if (folder / f'{own}-TTT1-combat.jmv').is_file(): return own
     walk = moveset.first(moveset.stance, lambda c: c.command == 0x40 and not c.conditions)
     name = moveset.names[walk] if walk is not None else ''
-    return LINEAGE.get(name[:3], GENERAL)
+    of_walk = LINEAGE.get(name[:3])
+    if not named or named == of_walk: return of_walk or GENERAL
+    if of_walk: raise SystemExit(f'base {named} named by the profile, but the walk {name} is of {of_walk}: the lineage stands')
+    import ttt1 as T
+    if not same_movements(T.Referent(named, catalogue), T.Referent(GENERAL, catalogue)):
+        raise SystemExit(f'base {named} named by the profile: its movements are not those of the general base ({GENERAL})')
+    return named
 
 
 def plain(entry):
@@ -184,6 +210,26 @@ def dress(base, animation):
     return [list(p[:3]) + list(animation[k % n][3:]) for k, p in enumerate(base)]
 
 
+def dr_heights(plan):
+    """R305, for a character whose profile asks for it (DR_PACK HEIGHTS): a base record dressed in DR's rotations takes
+    DR's height too, frame for frame, where the two are more than HEIGHT_NOISE apart. The heading and the distance
+    travelled stay TTT1's. A character who walks lower than TTT1's fighters floats without it: the legs bent as
+    DR's under hips held at TTT1's height. Returns {record: the root channels it must have}."""
+    ref, clips, s16 = plan.ref, plan.clips, plan.clips.X.s16
+    second = {ref.target(ref.alia.get(b, 0)): ref.target(ref.alia.get(a, 0)) for a, b in SIDE_STEPS}
+    out = {}
+    for k, (rule, note, poses) in list(plan.done.items()):
+        d = plan.partner.get(k)
+        if poses is None or d is None: continue
+        animation, at = clips.poses(d), len(ref.clip(second[k])) if rule == 'R6' and k in second else 0
+        height = [animation[(f + at) % len(animation)][1] for f in range(len(poses))]
+        if max(abs(s16(int(round(h - p[1])) & 0xffff)) for h, p in zip(height, poses)) <= HEIGHT_NOISE: continue
+        poses = [[p[0], h, *p[2:]] for h, p in zip(height, poses)]
+        plan.done[k] = (rule, f"{note}, at DR's height (R305)", poses)
+        out[k] = [p[:3] for p in poses]
+    return out
+
+
 def plan_for(ref, moveset, clips):
     """The plan of a character's base, kept between runs (comparing every clip takes a minute): made
     again when the referent's pack, the DR moveset, the animations' fit or this module changed."""
@@ -227,6 +273,7 @@ class Plan:
         self._roles(seeds)
         self._twins()
         self._roles([(k, d) for k, d in self.partner.items()])
+        self._near()
         self._side_steps()
         for k in self.why:
             if k not in self.done:
@@ -334,6 +381,11 @@ class Plan:
         back = end is not None and end != k and ref.target(ref.words(end)[jmv.RECOVERY] & 0xffff) == k
         loop = (end == k or back) and m.end(d) == d and travel < STILL
         if len(animation) == len(base): rule, how = 'R2', 'same place in the graph'
+        elif not loop and len(animation) == len(base) + 1:
+            # R407. The same movement one frame longer (a rise from the crouch of the character's own, 11 frames for the
+            # common one's 10): its last pose, the one before the next move's first, is left out. Without it the record
+            # stood for no DR move and had TTT1's list alone: every attack DR gives on the way up was lost.
+            rule, how, animation = 'R407', f"same place in the graph, one frame longer than TTT1's {len(base)}", animation[:len(base)]
         elif loop: rule, how = 'R5', f"same place in the graph, a waiting loop: DR's {len(animation)} frames over TTT1's {len(base)}"
         else:
             self.left.setdefault(k, f"{m.names[d]} at the same place in the graph is {len(animation)} frames, TTT1's {len(base)}")
@@ -350,6 +402,27 @@ class Plan:
                                  + ": TTT1's kept")
             return None
         return (rule, f'{m.names[d]}, {how} ({median:.1f} deg from TTT1)', dressed)
+
+    def _near(self):
+        """The records still without DR's motion that TTT1's stance enters below its entry "at a distance or further",
+        with no condition: DR writes both ("at P or further", "at P or nearer"), so its near entry is that one. The
+        record takes its move, and what goes on from it by the walk (a back dash of the character's own)."""
+        ref, m = self.ref, self.m
+        far, near, seeds = set(), {}, []
+        for c in m.cancels(m.stance):
+            key = self._key(c.command, c.conditions)
+            if key is None: continue
+            if key[1] == CONDITIONS[(35,)]: far.add((key[0], c.conditions[0][1]))
+            elif key[1] == CONDITIONS[(34,)] and (key[0], c.conditions[0][1]) in far: near.setdefault(key[0], m.resolve(c.move))
+        for e in ref.pack.cancels[ref.pack.neutral]:
+            t = ref.target(e[3])
+            if e[1] or e[0] not in near or t not in self.why or t in self.done: continue
+            fit = self._fit(t, near[e[0]])
+            if fit is None: continue
+            self.partner[t], self.done[t] = near[e[0]], fit
+            self.left.pop(t, None)
+            seeds.append((t, near[e[0]]))
+        self._roles(seeds)
 
     def _side_steps(self):
         """DR's side step animations (its two side-step commands' moves from the stance) cut over

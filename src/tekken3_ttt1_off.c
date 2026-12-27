@@ -3,6 +3,7 @@
  * sources, answered as the mod would with nothing staged.
  * tools/test_ttt1_off_link.py fails when a new call has no answer here. */
 #include "tekken3_cine_scene.h"
+#include "tekken3_cine.h"
 #include "spu.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -25,6 +26,10 @@ unsigned tekken3_ttt1_grid_character(unsigned cell) {
 
 /* No cinematic engine: the pace stays the player's (psxrecomp main.cpp). */
 int tekken3_cine_scene_turbo(void) { return 0; }
+
+/* No cinematic playing: a T3 stage at night in every fight of True Ogre's
+ * (src/tekken3_arcade_stages.c). */
+int tekken3_cine_engine_active(void) { return 0; }
 
 /* No guests: the cabinet selector says natives' names only
  * (src/tekken3_select_name.c). */

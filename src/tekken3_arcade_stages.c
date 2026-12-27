@@ -61,7 +61,9 @@
 #include "tekken3_files.h"
 #include "tekken3_arcade_stages.h"
 #include "tekken3_stage_source.h"
+#include "tekken3_cine.h"
 #include "tekken3_dr_camera.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <math.h>
@@ -669,12 +671,20 @@ static const uint8_t *section(const uint8_t *b, const char *id) {
 }
 
 static unsigned s_pack_generation;      /* a new value at each pack loaded or freed */
+/* The pack the animation's variables below belong to (source, stage; -1: none), kept in save states
+ * with them (tekken3_state.h). A pack lives in host memory and is not in a state: after a load that
+ * names another pack than the one held, the held one is dropped (after_state_load), the state's is
+ * read again when the stage next draws, and s_resume keeps its animation where the state had it
+ * instead of starting it again. */
+static int s_state_stage[2] = {-1, -1};
+static int s_resume;
 static void pack_free(void) {
     free(s_pack.file);
     free(s_pack.apixels);
     free(s_pack.hivram);
     memset(&s_pack, 0, sizeof s_pack);
     s_pack.stage = -1;
+    s_state_stage[0] = s_state_stage[1] = -1;
     s_pack_generation++;
 }
 
@@ -968,6 +978,8 @@ static int pack_load_from(int source, int stage) {
     long size = 0;
     uint8_t *b = pack_read(source, stage, &size, path, sizeof path);
     if (!b) return 0;
+    int resume = s_resume && source == s_state_stage[0] && stage == s_state_stage[1];
+    s_resume = 0;
     pack_free();
     Pack *p = &s_pack;
     p->file = b; p->size = (uint32_t)size; p->stage = stage; p->source = source;
@@ -1056,9 +1068,9 @@ static int pack_load_from(int source, int stage) {
                 p->storm ? "yes" : "no", p->nthunder, p->nlayout, p->tanm ? "yes" : "no", p->lite ? "yes" : "no",
                 p->part ? "yes" : "no", p->glow ? "yes" : "no");
         if (s_probe) fprintf(s_probe, "pack ttt %d\n", stage);
-        storm_reset();
-        ttt_anim_reset();
+        if (!resume) { storm_reset(); ttt_anim_reset(); }
         tanm_prime();
+        s_state_stage[0] = source; s_state_stage[1] = stage;
         return 1;
     }
     /* far background */
@@ -1090,7 +1102,8 @@ static int pack_load_from(int source, int stage) {
     p->fog = (const uint8_t *)(p->sqrt1 + 192); p->sqrt2 = (const int16_t *)(p->fog + 1024);
     LOG_INFO("stage %d loaded from %s (%ld bytes, %u textures and palettes, %u objects, "
             "%u animation frames)", stage, path, size, (unsigned)n, p->nlayout, p->aframes);
-    anim_reset();
+    if (!resume) anim_reset();
+    s_state_stage[0] = source; s_state_stage[1] = stage;
     return 1;
 }
 
@@ -1119,6 +1132,50 @@ static int ttt_night(void) {
            && !tekken3_stage_true_ogre_boss();
 }
 
+/* F54: Tekken 3's own stages at night, as TTT's: True Ogre on the field of a
+ * fight, no cinematic (they set the dark byte for a black arena of their
+ * own). Tekken 3 has no such variant: the cabinet as the PS1 leaves the
+ * stage out (0x801D8FD0: the far background only, a black TILE for character
+ * 0x14, 0x801A71E8) and lights the floor around the fighters. The stage is
+ * drawn instead (0x8006D7CC sent on to its lit path, see
+ * __wrap_func_80048374), its colours multiplied by a shade (128: day); the
+ * floor stays the game's dark one. With Arcade Stages the arcade's stage,
+ * else the PS1's (ps1_night). Tekken Ball and Tekken Force keep the game's
+ * rule, and so does everything with both features off.
+ *
+ * T3_NIGHT, the arcade's stages by arena: the sky black as TTT's, the rest
+ * under the shade TTT gives the same owner's stage (its TOGR byte), less for
+ * 3, 6, 9 and 12 (TTT: 40, 64, 48, 72), whose pictures are brighter than TTT's:
+ * measured on the screen above the fighters, both games' stages side by side.
+ * PS1_NIGHT, the PS1's: their sky is painted with the scenery, on the same
+ * pictures of one ring around the fight, and cannot be left out alone; the
+ * whole is darkened to the light TTT's nights have there. */
+static const uint8_t T3_NIGHT[13] = {48, 48, 32, 18, 48, 48, 36, 48, 64, 32, 48, 48, 54};
+static const uint8_t PS1_NIGHT[15] = {30, 20, 36, 36, 32, 26, 48, 20, 44, 48, 20, 16, 28, 20, 48};
+enum { TRUE_OGRE = 20, DAY = 128 };
+static int s_t3_night_on;               /* Arcade Stages or TTT Stages is on, packs or not */
+static unsigned s_shade = DAY;          /* of the colours being written; DAY outside a T3 night's drawing */
+
+/* This fight's stage is Tekken 3's, at night. */
+static int t3_night(void) {
+    if (!s_t3_night_on || !psx_mod_read_byte(TEKKEN3_DARK_ARENA) || s_force >= 0) return 0;
+    if (tekken3_screen() != TEKKEN3_SCREEN_FIGHT || tekken3_cine_engine_active()) return 0;
+    uint32_t mode = tekken3_mode();
+    if (mode == TEKKEN3_MODE_TEKKEN_BALL || mode == TEKKEN3_MODE_TEKKEN_FORCE) return 0;
+    if (psx_mod_read_half(TEKKEN3_ACTOR0 + TEKKEN3_ACTOR_ID) != TRUE_OGRE &&
+        psx_mod_read_half(TEKKEN3_ACTOR1 + TEKKEN3_ACTOR_ID) != TRUE_OGRE) return 0;
+    unsigned arena = psx_mod_read_half(TEKKEN3_ARENA);
+    return arena < sizeof PS1_NIGHT && ttt_wanted() < 0;
+}
+
+/* A packet's colour word (its command kept) under the shade. */
+static uint32_t shaded(uint32_t c) {
+    if (s_shade == DAY) return c;
+    uint32_t r = c & 0xFF000000u;
+    for (int i = 0; i < 24; i += 8) r |= ((c >> i & 0xFF) * s_shade >> 7) << i;
+    return r;
+}
+
 /* The arcade stage draws this frame. */
 static int active(void) {
     if (!s_on || !psx_mod_gpu_high_vram_ready() || !psx_mod_game_started()) return 0;
@@ -1126,10 +1183,11 @@ static int active(void) {
     if (psx_mod_read_byte(TEKKEN3_DRAW_SKIP)) return 0;
     uint32_t mode = tekken3_mode();
     if (mode == TEKKEN3_MODE_TEKKEN_BALL || mode == TEKKEN3_MODE_TEKKEN_FORCE) return 0;
-    /* The dark arena (True Ogre's fight) keeps the PS1's flat stage, unless
-     * a TTT stage is wanted there: drawn at night (ttt_night). */
+    /* The dark arena: a TTT stage wanted there is drawn at night
+     * (ttt_night), Tekken 3's too in a fight of True Ogre's (t3_night);
+     * otherwise (a cinematic's) the game's black one. */
     int ttt = ttt_wanted();
-    if (psx_mod_read_byte(TEKKEN3_DARK_ARENA) && ttt < 0) return 0;
+    if (psx_mod_read_byte(TEKKEN3_DARK_ARENA) && ttt < 0 && !t3_night()) return 0;
     if (ttt >= 0) {
         if (s_pack.source != TEKKEN3_STAGE_TTT || ttt != s_pack.stage) {
             if (ttt == s_tried_ttt) return 0;
@@ -1706,7 +1764,7 @@ static int emit_prim(uint32_t ot, const Prim *pr, const int *sx, const int *sy, 
     for (unsigned k = 0; k < n; k++) {
         unsigned i = pr->idx[k];
         if (k == 0 || gouraud) {
-            uint32_t c = rgbw(pr->rgb[gouraud ? k : 0]);
+            uint32_t c = shaded(rgbw(pr->rgb[gouraud ? k : 0]));
             psx_mod_write_word(o, k == 0 ? (uint32_t)pr->code << 24 | c : c); o += 4;
         }
         put_xy(o, sx[i], sy[i], px[i], py[i], sz[i]); o += 4;
@@ -2513,11 +2571,15 @@ static int floor_center_high(const View *w, int *ox, int *oz) {
     return 1;
 }
 
+/* T3's floor kind this frame: a kind 0 (fog) is lit around the fighters in
+ * True Ogre's fight, on the cabinet (0x801A6CD0) as on the PS1 (0x80048134). */
+static int t3_floor_kind(void) { return s_pack.lkind == 0 && t3_night() ? 2 : s_pack.lkind; }
+
 static int floor_center(const View *w, int *ox, int *oz) {
     const Pack *p = &s_pack;
     if (p->sin[(w->pitch + 0xEF) & 0xFFF] <= 0) return 0;
     int x = tdiv((int64_t)w->p1[0] + w->p2[0], 2), z = tdiv((int64_t)w->p1[1] + w->p2[1], 2);
-    if (p->lkind == 0) {
+    if (t3_floor_kind() == 0) {
         if ((w->pitch & 0xFFF) && !(w->pitch & 0x800) && w->cam[1] < -0x6B8)
             return floor_center_high(w, ox, oz);
         if (s12(w->pitch) < -0x25) {
@@ -2710,6 +2772,7 @@ static void probe_ps1grid(const View *w, int fx, int fz) {
 
 static void arcade_floor(const View *w, const Screen *s, int emit) {
     const Pack *p = &s_pack;
+    int kind = t3_floor_kind();
     int fx, fz;
     if (!floor_center(w, &fx, &fz)) return;
     int cx = snap(fx), cz = snap(fz);
@@ -2789,10 +2852,10 @@ static void arcade_floor(const View *w, const Screen *s, int emit) {
                 uint8_t col[4];
                 for (int k = 0; k < 4; k++) {
                     unsigned i = vi[k];
-                    if (p->lkind == 0 && !p->lfog) { col[k] = 0x80; continue; }
+                    if (kind == 0 && !p->lfog) { col[k] = 0x80; continue; }
                     if (shade[i] < 0) {
                         int x = p->lverts[2 * i], z = p->lverts[2 * i + 1], v;
-                        if (p->lkind == 0) {
+                        if (kind == 0) {
                             int64_t d = sz[i] - e0; if (d < 0) d = 0;
                             int64_t kk = (d * 8 * 0x1E0 + d * -0x1E5) * 2;
                             kk = (kk < 0 ? kk + 0xFFFF : kk) >> 16;
@@ -2800,7 +2863,7 @@ static void arcade_floor(const View *w, const Screen *s, int emit) {
                             int64_t cv = (int64_t)p->fog[kk] * p->lfog;
                             cv = ((cv < 0 ? cv + 0x7F : cv) >> 7) + 0x80;
                             v = cv < 0 ? 0 : cv > 0xFE ? 0xFE : (int)cv;
-                        } else if (p->lkind == 1) {
+                        } else if (kind == 1) {
                             int64_t a1 = w->p1[0] - (int64_t)cx * 0x9C4 - x, b1 = w->p1[1] - (int64_t)cz * 0x9C4 - z;
                             int64_t a2 = w->p2[0] - (int64_t)cx * 0x9C4 - x, b2 = w->p2[1] - (int64_t)cz * 0x9C4 - z;
                             int64_t d1 = a1 * a1 + b1 * b1, d2 = a2 * a2 + b2 * b2;
@@ -3269,12 +3332,16 @@ static int s_rand_seeded;
 typedef struct { const int16_t *pcm; uint32_t frames, pos; uint16_t sound; } ThunderVoice;
 static ThunderVoice s_thunder[2];       /* voices 0x1C, 0x1D */
 
-static int storm_rand(void) {
+static void storm_seed(void) {
     if (!s_rand_seeded) {
         const char *e = getenv("TEKKEN3_TTT_STAGES_SEED");
         s_rand = e && *e ? (uint32_t)strtoul(e, NULL, 0) : (uint32_t)now_ns() ^ (uint32_t)(now_ns() >> 32);
         s_rand_seeded = 1;
     }
+}
+
+static int storm_rand(void) {
+    storm_seed();
     s_rand = s_rand * 0x41C64E6Du + 12345u;
     return (int)(s_rand >> 16 & 0x7FFF);
 }
@@ -4459,6 +4526,14 @@ static void stage_draw(CPUState *cpu) {
         LOG_INFO("TTT stage %d at night (True Ogre, colour %u, floor kind %d)", s_pack.stage,
                 s_pack.togr[0], s_pack.togr[1] <= 2 ? s_pack.togr[1] : s_pack.gkind);
     }
+    unsigned night = !ttt && t3_night() && s_pack.stage < (int)sizeof T3_NIGHT ? T3_NIGHT[s_pack.stage] : 0;
+    if (night) {
+        s_shade = night;
+        if (night_said != night_key) {
+            night_said = night_key;
+            LOG_INFO("T3 stage %d at night (True Ogre, shade %u)", s_pack.stage, night);
+        }
+    }
     tiles(&g, &s, ot_a, ot_b);
     if (ttt) {      /* TTT Stages S4: stage 3's object, stage 11's beams, stage 2's particles */
         Gte w;
@@ -4484,9 +4559,9 @@ static void stage_draw(CPUState *cpu) {
     uint32_t priv = PRIVATE_OT + 8u * b;
     psx_mod_write_word(priv + 4, (psx_mod_read_word(priv + 4) & 0xFF000000u) | (priv & 0xFFFFFFu));
     if (!round_over()) s_dr_shot = 0;
-    if (ttt && ttt_night()) {       /* B124: one black TILE (0x80243790) */
+    if (ttt ? ttt_night() : night != 0) {       /* B124: one black TILE (0x80243790); F54: T3's sky too */
         static const uint8_t black[3];
-        tile_rect(ttt_slot(TTT_OT_FAR), -s.margin, 0, SCREEN_W + 2 * s.margin, SCREEN_H, black);
+        tile_rect(ttt ? ttt_slot(TTT_OT_FAR) : main_ot(1023), -s.margin, 0, SCREEN_W + 2 * s.margin, SCREEN_H, black);
     } else if (ttt) {
         int e = sky >= 15 && sky <= 20 ? sky - 15 : -1;
         (s_dr_shot ? far_background_shot : far_background_ttt)(
@@ -4498,6 +4573,7 @@ static void stage_draw(CPUState *cpu) {
         if (s_dr_shot) far_background_shot(&s, yaw, pitch, s_pack.fdesc, s_pack.fcluts);
         else far_background(&s, yaw, pitch);
     }
+    s_shade = DAY;
     /* TEKKEN3_ARCADE_STAGES_HOLES (bench, tools/test_arcade_stage_holes.py):
      * magenta under everything, the far background included (T3: last into
      * rank 1023, drawn first; TTT: TTT_OT_FILL). A magenta pixel is one
@@ -4521,6 +4597,9 @@ static void stage_draw(CPUState *cpu) {
 }
 
 static void stage_frame(CPUState *cpu) {
+    /* A state loaded while the stage routine was under way (it runs over several slices) ends it
+     * here: its pack is read first when this launch does not hold it (after_state_load). */
+    if (!s_pack.file && !active()) return;
     if (!perf_on()) { stage_draw(cpu); s_draws++; return; }
     uint64_t t = now_ns();
     stage_draw(cpu);
@@ -4529,12 +4608,42 @@ static void stage_frame(CPUState *cpu) {
     s_perf_floor = 0;
 }
 
+/* F54: the PS1's own stage at night (Gon's and Dr. B's, and every one without
+ * tekken3.zip): the packets 0x8006D014 has just written, one colour word each
+ * (FT4, FT3, F4), sky included, walked in its private OT from slot 1 to slot
+ * 0. The game's black TILE of the dark arena goes under them all the same;
+ * arena 11's, which 0x8006D7CC links itself, is its sky's colour. */
+#define FILL_TILES 0x8009E738u          /* 0x80048374's TILEs, one a buffer, black in the dark arena */
+#define PS1_PACKETS 200                 /* 0x8006D014's own limit */
+static void ps1_night(void) {
+    static const uint8_t arena11[3] = {0x48, 0x68, 0xC8};       /* 0x800482B0 */
+    static unsigned said = ~0u;
+    unsigned arena = psx_mod_read_half(TEKKEN3_ARENA), n = 0;
+    if (!t3_night()) return;
+    s_shade = PS1_NIGHT[arena];
+    uint32_t ot = PRIVATE_OT + 8u * buffer(), a = psx_mod_read_word(ot + 4) & 0xFFFFFFu;
+    for (; n < PS1_PACKETS && a != (ot & 0xFFFFFFu) && a != 0xFFFFFFu; n++) {
+        uint32_t q = 0x80000000u | a;
+        psx_mod_write_word(q + 4, shaded(psx_mod_read_word(q + 4)));
+        a = psx_mod_read_word(q) & 0xFFFFFFu;
+    }
+    uint32_t tile = FILL_TILES + 16u * buffer();
+    if (arena == 11) psx_mod_write_word(tile + 4, shaded(0x60000000u | rgbw(arena11)));
+    else add_prim(main_ot(1023), tile, 3);
+    if (said != tekken3_stage_decisions()) {
+        said = tekken3_stage_decisions();
+        LOG_INFO("PS1 stage %u at night (True Ogre, shade %u, %u packets)", arena, s_shade, n);
+    }
+    s_shade = DAY;
+}
+
+enum { RUN_ARCADE = 1, RUN_PS1_NIGHT };  /* s_running: what 0x8006D014's return leads to */
 extern void __real_func_8006D014(CPUState *cpu);
 void __wrap_func_8006D014(CPUState *cpu) {
     if (cpu->pc == 0 || cpu->pc == 0x8006D014u) {
         bench_force();          /* nothing without its variable */
         light_push(cpu);        /* nothing unless a TTT stage's light came or went */
-        s_running = active();
+        s_running = active() ? RUN_ARCADE : t3_night() ? RUN_PS1_NIGHT : 0;
         if (s_running) {
             s_ret = cpu->gpr[31];
             s_sp = cpu->gpr[29];
@@ -4549,8 +4658,10 @@ void __wrap_func_8006D014(CPUState *cpu) {
         s_probe_gte = 1;
     }
     if (cpu->pc == s_ret && cpu->gpr[29] == s_sp) {
+        int run = s_running;
         s_running = 0;
-        stage_frame(cpu);
+        if (run == RUN_PS1_NIGHT) ps1_night();
+        else stage_frame(cpu);
     }
 }
 
@@ -4600,9 +4711,8 @@ void __wrap_func_8004610C(CPUState *cpu) {
 
 /* 0x80048374 (a0 = buffer): a TILE of the arena's colour (0x80097A64)
  * over the whole screen (368 x 480 in fights), main OT rank 1023, drawn
- * first; 0x8006D7CC calls it after the stage for arena 11 only (and for
- * the dark arenas, which keep the PS1 stage). Not part of the arcade
- * stage: skipped while ours draws.
+ * first; 0x8006D7CC calls it after the stage for arena 11 only, and in the
+ * dark arena. Not part of the arcade stage: skipped while ours draws.
  *
  * The dark arena (0x800AFAA0, True Ogre's fight): 0x8006D7CC calls only
  * this TILE (0x8006D810), never the stage routine 0x8006D014, and the
@@ -4613,16 +4723,28 @@ void __wrap_func_8004610C(CPUState *cpu) {
  * GTE screen are the fight's; no axis step (the PS1 routine that turns it
  * does not run). B143: arena 11's skip in a lit arena only; in the dark
  * one it took this TILE first, and TTT's stage 11 (on arena 11) was never
- * drawn at night. */
+ * drawn at night.
+ *
+ * F54: Tekken 3's stage at night (t3_night): 0x8006D7CC goes on from here to
+ * its lit arena's part instead (0x8006D850: the private OT cleared, 0x8006D014,
+ * its links), $s0 as 0x8006D83C sets it, the rest read again there; the
+ * stage is then drawn, and its axis turns, as in any fight. */
+#define DARK_RETURN 0x8006D82Cu         /* 0x8006D7CC after this TILE in the dark arena */
+#define LIT_PART    0x8006D850u
 extern void __real_func_80048374(CPUState *cpu);
 void __wrap_func_80048374(CPUState *cpu) {
     int entry = cpu->pc == 0 || cpu->pc == 0x80048374u;
     if (entry) light_push(cpu);
-    if (entry && !s_shadow && psx_mod_read_half(TEKKEN3_ARENA) == 11 && !psx_mod_read_byte(TEKKEN3_DARK_ARENA) && active()) {
+    if (entry && cpu->gpr[31] == DARK_RETURN && t3_night()) {
+        cpu->gpr[16] = 0x800B0000u;
+        cpu->pc = LIT_PART;
+        return;
+    }
+    if (entry && !s_shadow && psx_mod_read_half(TEKKEN3_ARENA) == 11 && cpu->gpr[31] != DARK_RETURN && active()) {
         cpu->pc = cpu->gpr[31];
         return;
     }
-    if (entry && !s_shadow && psx_mod_read_byte(TEKKEN3_DARK_ARENA) && cpu->gpr[31] == 0x8006D82Cu && active()
+    if (entry && !s_shadow && psx_mod_read_byte(TEKKEN3_DARK_ARENA) && cpu->gpr[31] == DARK_RETURN && active()
         && s_pack.source == TEKKEN3_STAGE_TTT) {
         s_axis_before = (int)psx_mod_read_word(AXIS);
         stage_frame(cpu);
@@ -4676,6 +4798,7 @@ static int engine_up(void) {
 }
 
 static void tekken3_arcade_stages_activate(void) {
+    s_t3_night_on = 1;
     /* No packs (no tekken3.zip at setup): nothing allocated, the game as
      * with the feature off. */
     if (!packs_present(TEKKEN3_STAGE_T3)) {
@@ -4690,6 +4813,7 @@ static void tekken3_arcade_stages_activate(void) {
 /* TTT Stages (feature ttt-stages of the TTT1 package): the same engine with
  * TTT's packs; nothing allocated without them. */
 static void tekken3_ttt_stages_activate(void) {
+    s_t3_night_on = 1;
     if (!packs_present(TEKKEN3_STAGE_TTT)) {
         LOG_WARNING("no TTT stage packs in %s, TTT stages off", pack_dir_of(TEKKEN3_STAGE_TTT));
         return;
@@ -4717,4 +4841,50 @@ PSX_MOD_CONSTRUCTOR(tekken3_register_arcade_stages) {
                                              tekken3_ttt_stages_activate);
     (void)psx_mod_register_vblank_plugin("tekken3.ttt-stages",
                                          tekken3_ttt_stages_tick);
+}
+/* A loaded state whose stage is not the pack held: see s_state_stage. */
+static void after_state_load(Tekken3StateLoad load) {
+    int source = s_state_stage[0], stage = s_state_stage[1];
+    /* A state without the variables: whatever list the game before the load had begun is not its own. */
+    if (load == TEKKEN3_STATE_NO_VARIABLES) s_ttt_ot_draw = s_t3_ot_draw = ~0u;
+    if (s_pack.file ? source == s_pack.source && stage == s_pack.stage : stage < 0) return;
+    if (s_pack.file) pack_free();
+    s_state_stage[0] = source; s_state_stage[1] = stage;
+    s_tried = s_tried_ttt = -1;
+    s_resume = stage >= 0;
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    /* Seeded at start-up, not at the first storm: a state made before the fight's stage is read
+     * carries the seed, and its storm is the same at every load. */
+    storm_seed();
+    tekken3_state_after(after_state_load);
+    TEKKEN3_KEEP(arcade_stages,s_state_stage); TEKKEN3_KEEP(arcade_stages,s_st); TEKKEN3_KEEP(arcade_stages,s_ang);
+    TEKKEN3_KEEP(arcade_stages,s_pos);
+    /* The private OT is emptied once per stage frame drawn (ttt_ot, t3_ot). Left out, a load asked for
+     * between the floor and the tiles of the game before it passed the next frame's OT for one already
+     * emptied: a far background tile was linked to itself, and drawn until the DMA walk's limit. */
+    TEKKEN3_KEEP(arcade_stages,s_draws); TEKKEN3_KEEP(arcade_stages,s_ttt_ot); TEKKEN3_KEEP(arcade_stages,s_ttt_ot_draw);
+    TEKKEN3_KEEP(arcade_stages,s_t3_ot); TEKKEN3_KEEP(arcade_stages,s_t3_ot_draw);
+    TEKKEN3_KEEP(arcade_stages,s_tttanim); TEKKEN3_KEEP(arcade_stages,s_anim_count);
+    TEKKEN3_KEEP(arcade_stages,s_anim_frame); TEKKEN3_KEEP(arcade_stages,s_was_over);
+    TEKKEN3_KEEP(arcade_stages,s_storm); TEKKEN3_KEEP(arcade_stages,s_rand);
+    TEKKEN3_KEEP(arcade_stages,s_rand_seeded); TEKKEN3_KEEP(arcade_stages,s_particles);
+    TEKKEN3_KEEP(arcade_stages,s_particle_timer); TEKKEN3_KEEP(arcade_stages,s_beam);
+    TEKKEN3_KEEP(arcade_stages,s_beam_angle); TEKKEN3_KEEP(arcade_stages,s_beam_dir);
+    TEKKEN3_KEEP(arcade_stages,s_beam_bones); TEKKEN3_KEEP(arcade_stages,s_wind_sign);
+    TEKKEN3_KEEP(arcade_stages,s_wind_phase); TEKKEN3_KEEP(arcade_stages,s_wind);
+    TEKKEN3_KEEP(arcade_stages,s_wind_frame); TEKKEN3_KEEP(arcade_stages,s_t3_wind);
+    TEKKEN3_KEEP(arcade_stages,s_t3_wind_fight); TEKKEN3_KEEP(arcade_stages,s_light_arena);
+    TEKKEN3_KEEP(arcade_stages,s_light_stage); TEKKEN3_KEEP(arcade_stages,s_light_saved);
+    TEKKEN3_KEEP(arcade_stages,s_light_key); TEKKEN3_KEEP(arcade_stages,s_light_push);
+    TEKKEN3_KEEP(arcade_stages,s_light_back); TEKKEN3_KEEP(arcade_stages,s_force);
+    TEKKEN3_KEEP(arcade_stages,s_floor_at); TEKKEN3_KEEP(arcade_stages,s_floor_xz);
+    TEKKEN3_KEEP(arcade_stages,s_floor_half); TEKKEN3_KEEP(arcade_stages,s_floor_light_look);
+    TEKKEN3_KEEP(arcade_stages,s_embu_floor); TEKKEN3_KEEP(arcade_stages,s_cam_held);
+    TEKKEN3_KEEP(arcade_stages,s_cam_ret); TEKKEN3_KEEP(arcade_stages,s_cam_sp);
+    TEKKEN3_KEEP(arcade_stages,s_ret); TEKKEN3_KEEP(arcade_stages,s_sp);
+    TEKKEN3_KEEP(arcade_stages,s_axis_before); TEKKEN3_KEEP(arcade_stages,s_running);
+    TEKKEN3_KEEP(arcade_stages,s_dr_shot); TEKKEN3_KEEP(arcade_stages,s_cam_dr);
+    TEKKEN3_KEEP(arcade_stages,s_cam_scene); TEKKEN3_KEEP(arcade_stages,s_ps1_gte); TEKKEN3_KEEP_BLOCK(arcade_stages,s_memory);
 }

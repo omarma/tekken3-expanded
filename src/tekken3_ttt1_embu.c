@@ -7,11 +7,13 @@
 #include "tekken3_cine.h"
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_assets.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define LOG_MODULE "TTT1 Embu"
 #include "tekken3_log.h"
+#include "mod_plugins.h"
 
 /* Attract-mode Embu (state 6) with guests. The launcher's Embu TTT feature
  * (one choice per native of the Embu) or TEKKEN3_EMBU_CAST, which wins, lists
@@ -196,4 +198,11 @@ void tekken3_ttt1_embu_tick(void) {
         LOG_INFO("P%u %s on %s's model at %08X",p+1,own>=0?tekken3_ttt1_name_for(p):tekken3_guest_name_for(p),
                 native<20?t3_keys[native]:"a native",base);
     }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(embu,tekken3_ttt1_embu_base); TEKKEN3_KEEP(embu,embu_header); TEKKEN3_KEEP(embu,embu_seen);
+    TEKKEN3_KEEP(embu,embu_activated); TEKKEN3_KEEP(embu,tekken3_ttt1_embu_part);
+    TEKKEN3_KEEP(embu,tekken3_ttt1_embu_want); TEKKEN3_KEEP(embu,embu_is_native);
+    TEKKEN3_KEEP(embu,tekken3_ttt1_embu_variant);
 }

@@ -1,0 +1,86 @@
+{
+ "_": "Feng, costume 0. The paint goes part by part ; `parts` lists the parts done so far, in the order agreed.",
+ "page_budget": 7488,
+ "head_parts": ["neck", "mask", "front", "side", "hair", "fringe"],
+ "head_budget": 6072, "accessory_parts": ["hanging"], "accessory_budget": 1792,
+ "pool_images": true,
+ "image_cuts": {"pelvis.0": [17, 12]},
+ "_image_cuts": "DR's brocade image holds the black and gold leather of the boot shafts in its first 17 columns: with colours of its own the leather loses its brown blotches ; the underside of the roll at the waist reads that leather too, so the brocade tile keeps it from column 12",
+ "seams": {"tiles": ["chest.skin", "neck.skin", "shoulder.skin", "arm.skin", "forearm.skin"], "reach": 45},
+ "_seams": "a bare trunk: the neck, the shoulders and the arms are baked, the torso is DR's image as it is, and each edge between two of them showed as a straight line",
+ "budgets": {"forearms": 512, "hands": 512, "arms": 512, "chest": 1024, "shoulders": 192, "pelvis": 3328, "thighs": 0, "shins": 320, "feet": 1088, "neck": 192, "mask": 4160, "front": 336, "side": 256, "hair": 864, "fringe": 256},
+ "_budgets": "agreed on 2026-12-22, for the body and the hands ; the head, the braid, the cloths and the expressions take the rest of the 16 384 words. Pieces 6 to 9 keep their total of 4 736: pieces reading one image of DR share its tile, paid once by the first",
+ "parts": {
+  "forearms": {
+   "tiles": {"forearm.skin": [48, 24], "forearm.bracelets": [36, 24]},
+   "share": {"forearm.bracelets": true}, "smooth": ["forearm.skin", "forearm.bracelets"], "object": ["forearm.skin"], "mean": ["forearm.bracelets"],
+   "reflection": {"forearm.bracelets": 6},
+   "validated": "2026-12-22"
+  },
+  "hands": {
+   "_": "the hands of tools/psp/dr_hands read DR's own hand image, at its own size",
+   "scale": 0.92,
+   "_scale": "chosen on 2026-12-22 on sheets at 85, 92 and 100 %: at 85 the hand looked small beside bracelets of DR's size",
+   "validated": "2026-12-22"
+  },
+  "arms": {
+   "tiles": {"arm.skin": [64, 32]}, "smooth": ["arm.skin"], "object": ["arm.skin"],
+   "validated": "2026-12-22"
+  },
+  "chest": {
+   "_": "the torso reads DR's own skin image as it is (half a trunk, read in mirror): its tile sizes itself",
+   "tiles": {},
+   "validated": "2026-12-22"
+  },
+  "shoulders": {
+   "tiles": {"shoulder.skin": [64, 12]}, "share": {"shoulder.skin": true}, "smooth": ["shoulder.skin"], "object": ["shoulder.skin"],
+   "validated": "2026-12-22"
+  },
+  "pelvis": {
+   "_": "the cloths and the trousers read DR's own images as they are, and pay here for the brocade (2 048 words) and the grey cloth (1 024) the legs and the boot shafts read too",
+   "tiles": {},
+   "validated": "2026-12-22"
+  },
+  "thighs": {
+   "tiles": {},
+   "validated": "2026-12-22"
+  },
+  "shins": {
+   "tiles": {},
+   "validated": "2026-12-22"
+  },
+  "feet": {
+   "_": "each boot reads its own image of DR ; the sole, near black, is common to both and drawn at half size",
+   "tiles": {"foot_r.1": [2, 2]},
+   "validated": "2026-12-22"
+  },
+  "neck": {
+   "validated": "2026-12-22",
+   "tiles": {"neck.skin": [48, 16]}, "object": ["neck.skin"], "smooth": ["neck.skin"], "window": {"neck.skin": [1.05, 16]}, "share": {"neck.skin": true}, "_": "half a neck read in mirror, on 48 x 16: his throat is bare and lit in soft bands, 32 x 12 broke them into blocks"
+  },
+  "mask": {
+   "validated": "2026-12-22",
+   "tiles": {"mask.skin": [32, 64], "mask.under": [16, 16]}, "mean": ["mask.under"], "object": ["mask.skin"], "smooth": ["mask.skin", "mask.under"], "window": {"mask.under": [1.0, 8]}, "_window": "the underside of the jaw read the shoulder that stands behind the neck: a light triangle between the jaw and the neck (seen on 2026-12-22)", "deep": ["mask.skin"],
+   "teeth": {"tone": 0.98, "saturation": 0.51, "shadow": 0.61, "top": 0.79, "line": 0.75, "lower": 0.3},
+   "_faces": "the three expressions of the fighter whose face grid this is, each a frame of DR's own face animations. A good part of those frames come out of the decoder with a twisted mouth: the ones taken are symmetric (the joints within 3 mm of their mirror) and go on from their neighbours",
+   "faces": [
+    {"name": "pain", "validated": "2026-12-22", "roles": ["flag_a"], "from_front": 3000, "rows": [0, 57], "close": true, "rest": {"frame": [2, 0]}, "pose": {"frame": [4, 18], "only": [97, 98, 106, 107], "over": {"frame": [1, 133], "only": [86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 102, 103, 104, 105], "over": {"frame": [2, 0]}}}},
+    {"name": "blink", "validated": "2026-12-22", "roles": ["blink", "flag_b"], "rest": {"frame": [2, 0]}, "pose": {"frame": [4, 7], "only": [97, 98, 106, 107], "over": {"frame": [2, 0]}}},
+    {"name": "grimace", "validated": "2026-12-22", "roles": [], "from_front": 3000, "rows": [0, 57], "close": true, "rest": {"frame": [2, 0]}, "pose": {"frame": [1, 133], "only": [86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 102, 103, 104, 105], "over": {"frame": [2, 0]}}}
+   ]
+  },
+  "front": {
+   "validated": "2026-12-22",
+   "tiles": {"front.skin": [28, 28], "front.side": [20, 28]}, "object": ["front.skin", "front.side"], "smooth": ["front.skin", "front.side"]
+  },
+  "side": {
+   "validated": "2026-12-22",
+   "tiles": {"side.skin": [32, 32]}, "object": ["side.skin"], "smooth": ["side.skin"]
+  },
+  "fringe": {"tiles": {"fringe.locks": [2, 1]}, "_": "the two long locks before the ears: DR's own image, cut out by its clear texels, half as wide"},
+  "hair": {
+   "tiles": {"hair.locks0": [1, 1], "hair.locks1": [1, 1], "hair.notch": [24, 16]}, "object": ["hair.notch"], "smooth": ["hair.notch"]
+  },
+  "hanging": {"_": "the braid and the two panels, on bones the game swings"}
+ }
+}

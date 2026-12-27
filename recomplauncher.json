@@ -41,22 +41,14 @@
       "role": "other",
       "optional": true,
       "label": "Your Tekken: Dark Resurrection USA PSP disc (.iso), experimental",
-      "help": "The Tekken 5 DR content. Needs PPSSPP on this computer.",
-      "formats": [{ "type": "file", "extensions": ["iso"], "requires": ["ppsspp"] }]
-    },
-    {
-      "id": "ppsspp",
-      "role": "other",
-      "optional": true,
-      "label": "PPSSPP's folder",
-      "help": "Only if the setup does not find PPSSPP by itself.",
-      "formats": [{ "type": "folder" }, { "type": "file" }]
+      "help": "The Tekken 5 DR content.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }]
     }
   ],
   "prepare": {
     "program": ["Tekken 3 Expanded.exe", "Tekken 3 Expanded.app", "Tekken 3 Expanded.sh"],
     "args": ["--prepare", "--disc={input:disc}", "--ttt-rom={input:ttt-rom}", "--t3-rom={input:t3-rom}",
-             "--ttt-ps2={input:ttt-ps2}", "--dr-psp={input:dr-psp}", "--ppsspp={input:ppsspp}"],
+             "--ttt-ps2={input:ttt-ps2}", "--dr-psp={input:dr-psp}"],
     "label": "Building Tekken 3 Expanded from your files",
     "done": ["{install}/.setup/complete.json"],
     "options": [

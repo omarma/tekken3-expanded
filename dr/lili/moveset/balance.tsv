@@ -1,0 +1,4 @@
+command	dr_move	field	dr	retained	reference	rule	note	validated
+u/b+4	Co_jprk00B	free	53	46	-12	R144	same move, same number as Jin, Paul, King, Heihachi and Feng after balance and as Devil Jin's own; guard advantage -19 -> -12 (reference -12)	2026-12-24
+d/b+4	Mn_t_srk00B	damage	23	18	14	R144	no TTT1 character has her moves: the lows from standing of the balanced DR fighters at the same speed (14); Feng d, f, 1 has 18 too	2026-12-24
+f, f, f+4	Mn_fumi00	damage	21	18	14	R144	same reference as d/b+4	2026-12-24

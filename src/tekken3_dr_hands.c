@@ -6,6 +6,7 @@
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_dr_hands.h"
 #include "tekken3_ttt1_combat.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,4 +86,37 @@ unsigned tekken3_dr_hand_fade(unsigned p,unsigned h,unsigned *age,unsigned *requ
     if(p>1 || h>1 || !hands[p].data)return 0;
     *age=hands[p].age[h];*request=hands[p].request[h];
     return hands[p].fade[h];
+}
+/* The poses are read again from their file after a load, which starts the hands afresh: where the state
+ * had them, their fades in progress included, is put back over that. */
+static void after_state_load(Tekken3StateLoad load) {
+    for(unsigned p=0;p<2;p++) {
+        int record=hands[p].record,frame=hands[p].frame;
+        uint8_t level[2],fade[2];unsigned age[2],request[2],generation=hands[p].generation;
+        memcpy(level,hands[p].level,sizeof level);memcpy(fade,hands[p].fade,sizeof fade);
+        memcpy(age,hands[p].age,sizeof age);memcpy(request,hands[p].request,sizeof request);
+        hands[p].generation=TEKKEN3_STATE_STALE;
+        if(load==TEKKEN3_STATE_NO_VARIABLES)continue;
+        (void)tekken3_dr_hand(p,0);
+        if(!hands[p].data || hands[p].generation!=generation)continue;
+        hands[p].record=record;hands[p].frame=frame;
+        memcpy(hands[p].level,level,sizeof level);memcpy(hands[p].fade,fade,sizeof fade);
+        memcpy(hands[p].age,age,sizeof age);memcpy(hands[p].request,request,sizeof request);
+    }
+}
+/* What this module keeps in save states (tekken3_state.h): each hand's pose and fade, not the file. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    static const char *const names[2][7]={
+        {"dr_hands.0.generation","dr_hands.0.record","dr_hands.0.frame","dr_hands.0.level","dr_hands.0.fade","dr_hands.0.age","dr_hands.0.request"},
+        {"dr_hands.1.generation","dr_hands.1.record","dr_hands.1.frame","dr_hands.1.level","dr_hands.1.fade","dr_hands.1.age","dr_hands.1.request"}};
+    for(unsigned p=0;p<2;p++) {
+        tekken3_state_keep(names[p][0],&hands[p].generation,sizeof hands[p].generation);
+        tekken3_state_keep(names[p][1],&hands[p].record,sizeof hands[p].record);
+        tekken3_state_keep(names[p][2],&hands[p].frame,sizeof hands[p].frame);
+        tekken3_state_keep(names[p][3],hands[p].level,sizeof hands[p].level);
+        tekken3_state_keep(names[p][4],hands[p].fade,sizeof hands[p].fade);
+        tekken3_state_keep(names[p][5],hands[p].age,sizeof hands[p].age);
+        tekken3_state_keep(names[p][6],hands[p].request,sizeof hands[p].request);
+    }
+    tekken3_state_after(after_state_load);
 }

@@ -44,6 +44,7 @@ enum tekken3_trace_topic {
     TEKKEN3_TRACE_ARCADE_STAGES,        /* the arcade stages' counts every 120 frames, lightning, light */
     TEKKEN3_TRACE_ARCADE_STAGES_ORDER,  /* the game's packets drawn over an arcade stage */
     TEKKEN3_TRACE_ARCADE_STAGES_PERF,   /* the arcade stages' time per frame */
+    TEKKEN3_TRACE_BENT_QUADS,           /* each half of a dropped quad put back in a fighter */
     TEKKEN3_TRACE_CINE,                 /* the cinematic engine's script steps */
     TEKKEN3_TRACE_CINE_FLOOR,           /* a cinematic's floor */
     TEKKEN3_TRACE_CINE_GTE,             /* a cinematic's projection every 60 frames */
@@ -60,6 +61,7 @@ enum tekken3_trace_topic {
     TEKKEN3_TRACE_NATIVE,               /* the TTT1 renderer's native draws */
     TEKKEN3_TRACE_ROUND_MUSIC,          /* the round music's arming and splices */
     TEKKEN3_TRACE_SOUND,                /* each TTT1 sound and cry asked for */
+    TEKKEN3_TRACE_STATE,                /* the variables of the mod a loaded save state changes */
     TEKKEN3_TRACE_STICK,                /* Tetsujin's weapon */
     TEKKEN3_TRACE_TAIL,                 /* Tetsujin's tail every N frames */
     TEKKEN3_TRACE_THROWS,               /* a TTT1 throw's damage parts and the frame it KOs on */

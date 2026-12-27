@@ -13,6 +13,7 @@ static const char *const topic_names[TEKKEN3_TRACE_TOPICS] = {
     "arcade-stages",
     "arcade-stages-order",
     "arcade-stages-perf",
+    "bent-quads",
     "cine",
     "cine-floor",
     "cine-gte",
@@ -29,6 +30,7 @@ static const char *const topic_names[TEKKEN3_TRACE_TOPICS] = {
     "native",
     "round-music",
     "sound",
+    "state",
     "stick",
     "tail",
     "throws",
@@ -51,6 +53,7 @@ static int alias_on(enum tekken3_trace_topic topic)
     case TEKKEN3_TRACE_ARCADE_STAGES:       return getenv("TEKKEN3_ARCADE_STAGES_LOG") != NULL;
     case TEKKEN3_TRACE_ARCADE_STAGES_ORDER: return getenv("TEKKEN3_ARCADE_STAGES_ORDER") != NULL;
     case TEKKEN3_TRACE_ARCADE_STAGES_PERF:  return getenv("TEKKEN3_ARCADE_STAGES_PERF") != NULL;
+    case TEKKEN3_TRACE_BENT_QUADS:          return 0;   /* no former variable */
     case TEKKEN3_TRACE_CINE:                return getenv("TEKKEN3_CINE_TRACE") != NULL;
     case TEKKEN3_TRACE_CINE_FLOOR:          return getenv("TEKKEN3_CINE_FLOOR_LOG") != NULL;
     case TEKKEN3_TRACE_CINE_GTE:            return getenv("TEKKEN3_CINE_GTE") != NULL;
@@ -69,6 +72,7 @@ static int alias_on(enum tekken3_trace_topic topic)
         e = getenv("TEKKEN3_ROUND_MUSIC_TRACE");
         return e && strcmp(e, "0") != 0;
     case TEKKEN3_TRACE_SOUND:               return getenv("TEKKEN3_TTT1_SOUND_LOG") != NULL;
+    case TEKKEN3_TRACE_STATE:               return 0;   /* no former variable */
     case TEKKEN3_TRACE_STICK:               return getenv("TEKKEN3_STICK_LOG") != NULL;
     case TEKKEN3_TRACE_TAIL:                return getenv("TEKKEN3_TAIL_LOG") != NULL;
     case TEKKEN3_TRACE_THROWS:              return 0;   /* no former variable */

@@ -27,6 +27,7 @@
 #include "mod_plugins.h"
 #include "psx_runtime.h"
 #include "tekken3_arcade_stages.h"
+#include "tekken3_cine_actors.h"
 #include "tekken3_cine_props.h"
 #include "tekken3_game.h"
 #include "tekken3_cine.h"
@@ -35,6 +36,7 @@
 #include "tekken3_native_moves.h"
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_wolf.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,13 +48,16 @@ enum { ACTORS_MAX=8, PLAYED=2, MODELS_MAX=8, FADES_MAX=64, BONES_MAX=32, CHANNEL
 enum { SPARKS_MAX=64, SPRITES_MAX=64, SPRITE_POINTS_MAX=32, SWAPS_MAX=16, LOADS_MAX=2*(SWAPS_MAX+1), SHOWS_MAX=64, STORMS_MAX=64 };
 typedef struct { int from,to,a,b; } Fade;
 /* `filter`: a screen filter over frames from..to (both drawn). */
+/* `extra-track` / `extra`: figurants, clones of a played actor's model with a pose track
+ * of their own (src/tekken3_cine_actors.c). */
+enum { TRACKS_MAX=8, EXTRAS_MAX=64 };
 enum { FILTERS_MAX=16, FILTER_VIGNETTE=0, FILTER_TINT=1, FILTER_IRIS=2, PROP_STEPS_MAX=16, STAGE_OFFS_MAX=8 };
 typedef struct { int from,to,type,p[4]; } Filter;
 typedef struct { int frame,actor,bone,kind; } Spark;
 /* A sprite block: k soft puffs a frame, each x y z (stage), radius, alpha (0: not drawn). */
 typedef struct { int first,count,points; uint32_t colour; int32_t (*p)[5]; } Sprites;
 typedef struct {
-    char character[32]; int costume;
+    char character[32]; int costume,look;   /* look: the native's TTT1 model file (1 = P1...), 0 its costume's */
     int place[4];
     struct { int frame; char prefix[96]; } models[MODELS_MAX]; int model_count;
     char effect[512];
@@ -62,7 +67,7 @@ typedef struct {
     /* `hand-shapes`: per hand, vertex lists (x y z each) a `hand` step can name instead of a level. */
     struct { int count,vertices; int16_t (*p)[3]; } shapes[2];
     /* `swap`: from each frame on, another character (segment i; -1 the actor's own). */
-    struct { int frame; char character[32]; int costume; } swaps[SWAPS_MAX]; int swap_count;
+    struct { int frame; char character[32]; int costume,look; } swaps[SWAPS_MAX]; int swap_count;
     /* `hide` / `show`: from each frame on, drawn or not (shown before the first). */
     struct { int frame,shown; } shows[SHOWS_MAX]; int show_count;
     /* `eyes`: from each frame on, closed (1) or open (0); the game's own before the first. */
@@ -94,6 +99,11 @@ typedef struct {
     Tekken3CineProp props[PROP_STEPS_MAX]; int prop_count;
     /* `stage-off`: frames from..to (both) black behind an actor (the stage hidden behind it). */
     struct { int from,to; } stage_offs[STAGE_OFFS_MAX]; int stage_off_count,stage_off_actor;
+    /* `extra-track`: pose tracks (57 channels a frame) the figurants share. */
+    struct { int first,count; uint16_t (*p)[CHANNELS]; } tracks[TRACKS_MAX];
+    /* `extra`: a figurant, a clone of actor `source`'s model playing a track at a place. */
+    struct { int source,track,place[4]; } extras[EXTRAS_MAX]; int extra_count;
+    int extras_max;                             /* `extras-max`: at most this many drawn a frame, 0 no limit */
 } Cine;
 static void storms(void);
 
@@ -107,6 +117,7 @@ static void cine_free(Cine *c) {
     if(!c) return;
     for(int i=0;i<ACTORS_MAX;i++) { free(c->actors[i].poses); free(c->actors[i].shapes[0].p); free(c->actors[i].shapes[1].p); }
     for(int i=0;i<c->sprite_count;i++) free(c->sprites[i].p);
+    for(int i=0;i<TRACKS_MAX;i++) free(c->tracks[i].p);
     free(c->cam); free(c);
 }
 
@@ -119,6 +130,13 @@ static int words(char *line,char **w,int max) {
     return n;
 }
 static int num(const char *s) { return (int)strtol(s,NULL,0); }
+/* A costume, "0" to "2", and the TTT1 model a native is drawn by when it is not the one its
+ * costume gives: "0/P3", Kuma's third (the brown bear). */
+static void costume_of(const char *s,int *costume,int *look) {
+    const char *p=strstr(s,"/P");
+    *costume=num(s); *look=p?num(p+2):0;
+    if(*look<0 || *look>8) *look=0;
+}
 static Actor *actor_of(Cine *c,const char *index) {
     int i=num(index);
     if(i<0 || i>=ACTORS_MAX) return NULL;
@@ -172,7 +190,7 @@ static Cine *cine_read(const char *path) {
             c->storms[c->storm_count++].type=num(w[2])|(n==4?TEKKEN3_TTT_FLASH_QUIET:0);
         }
         else if(!strcmp(w[0],"actor") && n==4 && (a=actor_of(c,w[1]))) {
-            snprintf(a->character,sizeof a->character,"%s",w[2]); a->costume=num(w[3]);
+            snprintf(a->character,sizeof a->character,"%s",w[2]); costume_of(w[3],&a->costume,&a->look);
         }
         else if(!strcmp(w[0],"place") && n==6 && (a=actor_of(c,w[1])))
             for(int k=0;k<4;k++) a->place[k]=num(w[2+k]);
@@ -200,7 +218,7 @@ static Cine *cine_read(const char *path) {
             if(a->swap_count==SWAPS_MAX || (a->swap_count && frame<=a->swaps[a->swap_count-1].frame)) ok=0;
             else {
                 snprintf(a->swaps[a->swap_count].character,sizeof a->swaps[0].character,"%s",w[2]);
-                a->swaps[a->swap_count].costume=num(w[3]); a->swaps[a->swap_count++].frame=frame;
+                costume_of(w[3],&a->swaps[a->swap_count].costume,&a->swaps[a->swap_count].look); a->swaps[a->swap_count++].frame=frame;
             }
         }
         else if((!strcmp(w[0],"hide") || !strcmp(w[0],"show")) && n==3 && (a=actor_of(c,w[1]))) {
@@ -307,6 +325,20 @@ static Cine *cine_read(const char *path) {
             if(ok) c->sprite_count++;
             else { free(s->p); s->p=NULL; }
         }
+        else if(!strcmp(w[0],"extra-track") && n==4 && num(w[1])>=0 && num(w[1])<TRACKS_MAX) {
+            int t=num(w[1]),count=num(w[3]);
+            free(c->tracks[t].p); c->tracks[t].p=NULL; c->tracks[t].count=0;
+            c->tracks[t].first=num(w[2]);
+            ok=count>0 && (c->tracks[t].p=malloc(sizeof *c->tracks[t].p*(size_t)count)) && block(f,count,CHANNELS,c->tracks[t].p,0);
+            if(ok) c->tracks[t].count=count;
+        }
+        else if(!strcmp(w[0],"extra") && n==8 && c->extra_count<EXTRAS_MAX && num(w[1])==c->extra_count
+                && num(w[2])>=0 && num(w[2])<PLAYED && num(w[3])>=0 && num(w[3])<TRACKS_MAX) {
+            c->extras[c->extra_count].source=num(w[2]); c->extras[c->extra_count].track=num(w[3]);
+            for(int k=0;k<4;k++) c->extras[c->extra_count].place[k]=num(w[4+k]);
+            c->extra_count++;
+        }
+        else if(!strcmp(w[0],"extras-max") && n==2) c->extras_max=num(w[1]);
         else if(!strcmp(w[0],"sound") || !strcmp(w[0],"devil")) {}
                                                          /* reserved: not played by version 1 */
         else LOG_WARNING("%s line %d: \"%s\" ignored",path,lineno,w[0]);
@@ -318,9 +350,12 @@ static Cine *cine_read(const char *path) {
         ok=0;
     }
     if(!ok) { cine_free(c); return NULL; }
-    LOG_INFO("%s \"%s\", %d frames, %d actors, camera %d frames, %d fades, %d filters, %d sparks, %d sprite blocks, %d character changes",
+    for(int i=0;ok && i<c->extra_count;i++)
+        if(!c->tracks[c->extras[i].track].count) { LOG_WARNING("%s: figurant %d plays track %d, which it lacks",path,i,c->extras[i].track); ok=0; }
+    if(!ok) { cine_free(c); return NULL; }
+    LOG_INFO("%s \"%s\", %d frames, %d actors, camera %d frames, %d fades, %d filters, %d sparks, %d sprite blocks, %d character changes, %d figurants",
             path,c->name,c->length,c->actor_count,c->cam_count,c->fade_count,c->filter_count,c->spark_count,c->sprite_count,
-            c->actors[0].swap_count+c->actors[1].swap_count);
+            c->actors[0].swap_count+c->actors[1].swap_count,c->extra_count);
     if(c->actor_count>PLAYED)
         LOG_WARNING("actors %d and after are not drawn yet (two players only)",PLAYED);
     return c;
@@ -1065,7 +1100,7 @@ static void plan_loads(void) {
                     const char *w2=segment_character(&cine->actors[loads[k].player],loads[k].segment,&c2);
                     if(!strcmp(who,w2) && c==c2) seen=1;
                 }
-                if(!seen && strcmp(who,a->character)) loads[load_count++]=(Load){p,s};
+                if(!seen && (strcmp(who,a->character) || c!=a->costume)) loads[load_count++]=(Load){p,s};
             }
         }
         int preloaded=load_count;
@@ -1080,10 +1115,15 @@ static void plan_loads(void) {
         if(s!=loaded[p]) loads[load_count++]=(Load){p,s};
     }
 }
+/* The TTT1 model of the native loaded in each played actor (src/tekken3_ttt1_native_models.c):
+ * its variant, -1 for its costume's. Only read while a cinematic loads or plays; its scene sets it. */
+static int looks[PLAYED];
+int tekken3_cine_look(unsigned player) { return player<PLAYED?looks[player]-1:-1; }
 /* Before the game loads the actor: who it is to the roster and the moves. */
 static int load_begin(unsigned p,int s,int *id,int *costume) {
     const char *who=segment_character(&cine->actors[p],s,costume);
     if((*id=tekken3_cine_character_id(who))<0) { LOG_WARNING("no character \"%s\" for actor %u",who,p); return 0; }
+    looks[p]=s<0?cine->actors[p].look:cine->actors[p].swaps[s].look;
     tekken3_guest_follow(p,(unsigned)*id,(unsigned)*costume);
     if(*id<NATIVES) {
         /* A native plays the poses on its TTT1 moves (mode 4), as the scene loads it. */
@@ -1099,6 +1139,137 @@ static int load_begin(unsigned p,int s,int *id,int *costume) {
  * without its script or its change of the player's actor to Heihachi; tick
  * 1 its first frame (0x800B4060, state 0); then a frame each (state 1,
  * without the script). Everything kept across a call is static. */
+/* ---- Figurants: `extra` -------------------------------------------------
+ * Each one a clone of a played actor's model (src/tekken3_cine_actors.c)
+ * playing a shared pose track at its own place. Clones are slots: GPU
+ * packets of their own (~68 KB a native), rewritten whole at each drawing,
+ * so a slot serves any figurant. Each frame, only the figurants that can be
+ * seen (a sphere round the root against the fighters' view, the one the
+ * actors were just drawn with) get a slot, the nearest first, at most
+ * `extras-max` and at most what this machine affords (below); slots are
+ * added as more are seen at once, until the GPU-addressable memory runs out.
+ * TEKKEN3_CINE_STATS=1: figurants seen and drawn a frame and the budget,
+ * every 60 frames (and the clones' cost, cine actors).
+ *
+ * The budget. A figurant costs the host a fighter's drawing (about 0.8 ms
+ * on a fast PC, twice that on a mid-range one), outside the emulated time:
+ * 28 at once is more than a frame anywhere. So the count drawn follows the
+ * guest's work of the last frames (the runtime's psx_runtime_guest_work_us:
+ * the game, its mods and the figurants, without the pacer's wait or the
+ * present): over the target (12.5 ms of a 60 Hz frame, the rest left to the
+ * present and the jitter; TEKKEN3_CINE_WORK_MS), as many fewer as the
+ * excess takes at the figurants' measured cost, at once; well under it, as
+ * many more as the room left takes (2 at most a quarter of a second), if
+ * more are in view: learnt in the fade from black that opens an ending. The work is the median of the
+ * last 9 frames: a lone slow frame (a load, the system) changes nothing.
+ * The farthest go first, mostly hidden behind nearer rows.
+ * TEKKEN3_CINE_EXTRAS=N: N at most, fixed (tests). */
+enum { EXTRA_RADIUS=1400, WORK_TARGET_US=12500, WORK_FRAMES=9, GROW_WAIT=15, GROW_MOST=2, SHRINK_WAIT=6, EXTRAS_FIRST=4 };
+extern uint32_t psx_runtime_guest_work_us(void);
+static struct { int budget,fixed,since,count; uint32_t target,work[WORK_FRAMES]; double cost; } afford;
+static void afford_reset(void) {
+    memset(&afford,0,sizeof afford);
+    afford.budget=EXTRAS_FIRST; afford.fixed=-1; afford.target=WORK_TARGET_US;
+    const char *e=getenv("TEKKEN3_CINE_EXTRAS");
+    if(e && *e) afford.fixed=atoi(e);
+    if((e=getenv("TEKKEN3_CINE_WORK_MS")) && atof(e)>0) afford.target=(uint32_t)(atof(e)*1000);
+}
+static uint32_t median_work(void) {
+    uint32_t v[WORK_FRAMES]; int n=afford.count<WORK_FRAMES?afford.count:WORK_FRAMES;
+    memcpy(v,afford.work,sizeof v);
+    for(int i=1;i<n;i++) for(int j=i;j>0 && v[j-1]>v[j];j--) { uint32_t t=v[j]; v[j]=v[j-1]; v[j-1]=t; }
+    return v[n/2];
+}
+/* The count to draw this frame, n in view, the last frame's drawing known. */
+static int affordable(int n) {
+    if(afford.fixed>=0) return afford.fixed;
+    unsigned drawn; uint32_t us=cine_actors_last_cost(&drawn);
+    if(drawn) { double c=(double)us/drawn; afford.cost=afford.cost>0?afford.cost*0.9+c*0.1:c; }
+    uint32_t w=psx_runtime_guest_work_us();
+    if(!w) return afford.budget;
+    afford.work[afford.count++%WORK_FRAMES]=w;
+    afford.since++;
+    if(afford.count<WORK_FRAMES || afford.cost<=0) return afford.budget;
+    uint32_t m=median_work();
+    if(m>afford.target && afford.since>=SHRINK_WAIT && afford.budget>0) {
+        int fewer=(int)ceil((m-afford.target)/afford.cost);
+        if(fewer<1) fewer=1;
+        afford.budget=afford.budget-fewer<0?0:afford.budget-fewer;
+        afford.since=0;
+    } else if(m+afford.cost*1.5<afford.target && afford.since>=GROW_WAIT && n>afford.budget && afford.budget<EXTRAS_MAX) {
+        int more=(int)((afford.target-m)/afford.cost-0.5);
+        if(more>n-afford.budget) more=n-afford.budget;
+        if(more>GROW_MOST) more=GROW_MOST;
+        if(more<1) more=1;
+        afford.budget+=more;
+        if(afford.budget>EXTRAS_MAX) afford.budget=EXTRAS_MAX;
+        afford.since=0;
+    }
+    return afford.budget;
+}
+static int slot_id[PLAYED][CINE_ACTORS_MAX],slot_count[PLAYED],slots_full[PLAYED];
+static struct { unsigned frames,seen,drawn,most,budget; } extra_stats;
+static void extras_reset(void) {
+    cine_actor_clear();
+    afford_reset();
+    for(unsigned p=0;p<PLAYED;p++) slot_count[p]=slots_full[p]=0;
+    memset(&extra_stats,0,sizeof extra_stats);
+}
+static const uint16_t *track_pose(int t,int f) {
+    int i=f-cine->tracks[t].first;
+    if(i<0) i=0;
+    if(i>=cine->tracks[t].count) i=cine->tracks[t].count-1;
+    return cine->tracks[t].p[i];
+}
+static void extras(CPUState *cpu) {
+    if(!cine->extra_count) return;
+    int f=tekken3_cine_engine_frame();
+    if(f<0) return;
+    struct { int i; int32_t depth; } seen[EXTRAS_MAX];
+    int n=0;
+    for(int i=0;i<cine->extra_count;i++) {
+        const int *pl=cine->extras[i].place;
+        CinePlace place={pl[0],pl[1],pl[2],pl[3]};
+        int32_t root[3],depth;
+        cine_actor_root(track_pose(cine->extras[i].track,f),&place,root);
+        if(!cine_actor_in_view(cpu,root,EXTRA_RADIUS,&depth)) continue;
+        int k=n++;
+        while(k>0 && seen[k-1].depth>depth) { seen[k]=seen[k-1]; k--; }
+        seen[k].i=i; seen[k].depth=depth;
+    }
+    int limit=cine->extras_max>0?cine->extras_max:EXTRAS_MAX,used[PLAYED]={0},drawn=0,can=affordable(n);
+    if(can<limit) limit=can;
+    for(int k=0;k<n && drawn<limit;k++) {
+        const int *pl=cine->extras[seen[k].i].place;
+        unsigned p=(unsigned)cine->extras[seen[k].i].source;
+        if(used[p]==slot_count[p]) {
+            if(slots_full[p] || slot_count[p]==CINE_ACTORS_MAX) continue;
+            int id=cine_actor_add(p);
+            if(id<0) { slots_full[p]=1; LOG_WARNING("figurants of actor %u: %d clones at most",p,slot_count[p]); continue; }
+            slot_id[p][slot_count[p]++]=id;
+        }
+        CinePlace place={pl[0],pl[1],pl[2],pl[3]};
+        int id=slot_id[p][used[p]++];
+        cine_actor_set_channels(id,track_pose(cine->extras[seen[k].i].track,f),&place);
+        cine_actor_show(id,1);
+        drawn++;
+    }
+    for(unsigned p=0;p<PLAYED;p++)
+        for(int j=used[p];j<slot_count[p];j++) cine_actor_show(slot_id[p][j],0);
+    cine_actors_draw(cpu);
+    if(getenv("TEKKEN3_CINE_STATS")) {
+        extra_stats.frames++; extra_stats.seen+=(unsigned)n; extra_stats.drawn+=(unsigned)drawn; extra_stats.budget+=(unsigned)limit;
+        if((unsigned)drawn>extra_stats.most) extra_stats.most=(unsigned)drawn;
+        if(extra_stats.frames==60) {
+            LOG_INFO("figurants at frame %d: %.1f seen, %.1f drawn a frame (%u at most) of %d; budget %.1f, "
+                     "guest work %.1f ms (target %.1f), %.0f us a figurant",f,
+                     extra_stats.seen/60.0,extra_stats.drawn/60.0,extra_stats.most,cine->extra_count,extra_stats.budget/60.0,
+                     afford.count>=WORK_FRAMES?median_work()/1000.0:0.0,afford.target/1000.0,afford.cost);
+            memset(&extra_stats,0,sizeof extra_stats);
+        }
+    }
+}
+
 static int run(CPUState *cpu) {
     const uint32_t p1=TEKKEN3_ACTOR0,p2=TEKKEN3_ACTOR1;
     static unsigned p;
@@ -1225,6 +1396,7 @@ static int run(CPUState *cpu) {
             CALL(0x8003a818,x);
             psx_mod_write_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24,(psx_mod_read_word(psx_mod_read_word(x+TEKKEN3_ACTOR_MOVE)+0x24)&0xbfffffffu)|bit);
         }
+        extras(cpu);                /* `extra`: drawn with the same view as the actors */
         storms();                   /* the TTT stage's lightning (`storm`) */
         CALL(0x800670fc,0);
         tekken3_cine_floor_before();
@@ -1297,6 +1469,7 @@ static void let_go(void) {
     tekken3_cine_props_frame(0,NULL,NULL); tekken3_cine_props_frame(1,NULL,NULL); tekken3_cine_backdrop(-1);
     tekken3_cine_swap_forget();
     tekken3_ttt1_embu_effects_reset();
+    extras_reset();
 }
 /* The game left the fight under it (Start in the demo fight's mode, which
  * the scene borrows: 0x8005101C, the fight's first call, goes to the modes
@@ -1475,13 +1648,13 @@ void tekken3_cine_record_camera(const int32_t view[6]) {
 
 /* The prepared cinematic's scene, for its loading (src/tekken3_cine_scene.c):
  * arena, dark look and the played actors' characters and costumes (a single
- * actor stands for both). Returns the number of actors, 0 if none prepared. */
+ * actor stands for both), their TTT1 models now wanted (tekken3_cine_look). Returns the number of actors, 0 if none prepared. */
 int tekken3_cine_scene_of(int *arena,int *dark,char character[PLAYED][32],int costume[PLAYED]) {
     if(!cine) return 0;
     *arena=cine->arena; *dark=cine->dark;
     for(unsigned p=0;p<PLAYED;p++) {
         const Actor *a=&cine->actors[p<(unsigned)cine->actor_count?p:0];
-        snprintf(character[p],32,"%s",a->character); costume[p]=a->costume;
+        snprintf(character[p],32,"%s",a->character); costume[p]=a->costume; looks[p]=a->look;
     }
     return cine->actor_count;
 }
@@ -1516,6 +1689,7 @@ int tekken3_cine_play(const char *path,int pre,void (*on_done)(void)) {
     for(unsigned k=0;k<CAM_MODE_SIZE;k+=4) resume.mode[k/4]=psx_mod_read_word(CAM_MODE+k);
     for(unsigned k=0;k<CAM_OBJECT_SIZE;k+=4) resume.object[k/4]=psx_mod_read_word(CAM_OBJECT+k);
     tekken3_ttt1_embu_effects_reset();         /* its own lightning packs */
+    extras_reset();
     storm_last=-1; cut_last=-1;
     if(cine->ttt_stage>=0 && !(stage_forced=tekken3_ttt_stage_force(cine->ttt_stage)))
         LOG_WARNING("TTT stage %d unavailable, the arena's own",cine->ttt_stage);
@@ -1539,4 +1713,9 @@ void tekken3_cine_test_tick(void) {
     if(delay<0 || playing) return;
     if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || tekken3_phase()!=TEKKEN3_FIGHT_PHASE_ROUND) { count=0; return; }
     if(++count==delay) { tekken3_cine_play(path,0,NULL); delay=-1; }
+}
+/* The blocks of the mod memory this module holds, which follow a loaded state (tekken3_state.h). A cinematic in progress is not kept: its scene lives in host memory. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(cine,tiles); TEKKEN3_KEEP_BLOCK(cine,puffs); TEKKEN3_KEEP_BLOCK(cine,filter_area);
+    TEKKEN3_KEEP_BLOCKS(cine,sentinel); TEKKEN3_KEEP_BLOCKS(cine,record); TEKKEN3_KEEP_BLOCKS(cine,props);
 }

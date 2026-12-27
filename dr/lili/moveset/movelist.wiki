@@ -1,0 +1,206 @@
+'''Lili/Tekken 5: Dark Resurrection Movelist''': her command list as the PSP game shows it (names, order, commands).
+
+==Movelist==
+
+===Attacks===
+{| class="wikitable"
+! Move Name
+! Command
+|-
+![[Left Right Back Strike]]
+!1, 2, 3
+|-
+![[Left Right Piercing Thorn]]
+!1, 2, 4
+|-
+![[Sunrise Sunset]]
+!2, 3
+|-
+![[Bed Time]]
+!2, 4
+|-
+![[Broken Heart]]
+!1+2
+|-
+![[Divine Step]]
+!3+4
+|-
+![[Pendulum Strike]]
+!f+2, 1+2
+|-
+![[Circle Knee]]
+!f+3
+|-
+![[Ivory Revolver]]
+!f+4
+|-
+![[Stinging Nettle]]
+!f+1+2
+|-
+![[Sundial]]
+!f+3+4
+|-
+![[Delayed Sundial]]
+!f+3+4, 3
+|-
+![[Garland Kick Combo]]
+!f+3+4, 3, 4
+|-
+![[Direct Persuasion]]
+!d/f+1
+|-
+![[Submissive Heel]]
+!d/f+3
+|-
+![[Dominating Heel]]
+!d/f+4, 4
+|-
+![[Backflip Spinning Edge]]
+!d/f+3+4, 3+4
+|-
+![[Heavy Languish]]
+!d+1, 2, 4
+|-
+![[Bloody Masquerade Piton]]
+!d+2, 2, 3
+|-
+![[Bloody Masquerade Lance]]
+!d+2, 2, 4
+|-
+![[Matterhorn Ascension]]
+!d+3+4
+|-
+![[Freesia Thrust]]
+!d/b+3
+|-
+![[Edelweiss]]
+!d/b+4
+|-
+![[Shattered Crown]]
+!b+1
+|-
+![[Heliotrope]]
+!b+2, 1
+|-
+![[Twist of Fate]]
+!b+3
+|-
+![[Feisty Rabbit]]
+!b+4
+|-
+![[Rabbit's Foot]]
+!b+[4~3]
+|-
+![[Rabbit Thorn]]
+!b+[4~4]
+|-
+![[Dendrobium]]
+!b+1+2
+|-
+![[Mirror Image]]
+!b+3+4
+|-
+![[Piercing Thorn Fortissimo]]
+!b+1+4
+|-
+![[Angel Knee]]
+!u/f+3+4
+|-
+![[Angel Knee Ascension]]
+!u/f+3+4, 3+4
+|-
+![[Sunflower Lance]]
+!u/f+4, 3
+|-
+![[Allonger Le Bras]]
+!f, F+2
+|-
+![[Alstroemeria]]
+!f, F+3, 3+4
+|-
+![[Root of Evil]]
+!f, F+4
+|-
+![[Piercing Thorn]]
+!f, F+3+4
+|-
+![[Dew Glide]]
+!d, d/f, f
+|-
+![[Slashing Vine]]
+!d, d/f, f+1
+|-
+![[Angel Heart]]
+!d, d/f, f+2
+|-
+![[En Garde]]
+!WS 1
+|-
+![[Delicate Uprising]]
+!WS 2
+|-
+![[Honeysuckle]]
+!WS 3, 4
+|-
+![[Horizon Slide]]
+!FC d/f+3
+|-
+![[Stunning Toe Kick]]
+!SS 3
+|-
+![[Minuet]]
+!SS 1+2
+|-
+![[Shears to Spinning Edge]]
+!BT 4, 3+4
+|-
+![[Tempest]]
+!BT 1+2
+|-
+![[Reverse Divine Step]]
+!BT 3+4
+|-
+![[Autumn Wind]]
+!BT d+3, 4
+|-
+![[Orchid Ring]]
+!BT d+3+4
+|}
+
+===Throws===
+{| class="wikitable"
+! Move Name
+! Command
+|-
+![[Kiss of Devotion]]
+!1+3 (or f+1+3)
+|-
+![[Femme Fatale]]
+!2+4 (or f+2+4)
+|-
+![[Soleil]]
+!Left side 1+3 (or 2+4)
+|-
+![[Monaco Mixer]]
+!Right side 1+3 (or 2+4)
+|-
+![[Ravaging Beauty]]
+!Behind 1+3 (or 2+4)
+|-
+![[Rafflesia]]
+!d/f+1+2
+|-
+![[Attack Reversal]]
+!b+1+3 (or b+2+4)
+|}
+
+==10 Hit Combo==
+{| class="wikitable"
+! Command
+|-
+![[10 Hit Combo 1 (Lili)|4, 1, 3, 4, 4, 3, 4, 4, 3+4]]
+|-
+![[10 Hit Combo 2 (Lili)|4, 1, 3, 3+4, 3, 4, 3, 1, 3+4, 4]]
+|-
+![[10 Hit Combo 3 (Lili)|4, 1, 3, 3+4]]
+|}

@@ -27,6 +27,14 @@ DR_PACK = dict(
     # Mental Alertness 2 (b+1), Mental Alertness 1 (1+3+4), Power Stance (b+1+2), in DR's order on b+1+2: Power
     # Stance first. Lingering Soul Omen and its Soul Rage moves are left out (design choice, 2026-10-26).
     STANCES=('Jz_zettai_0', 'Jz_hadohB00', 'tac02xk'),
+    # 1+2+3+4 (the charge) ahead of his throws in the stance's list, as in his DR file and in TTT1 (R502): without it his 1, 2, 3 took it.
+    FOUR_BUTTONS_FIRST=True,
+    # The charge from the gesture's first frame and for DR's 150 frames (R513): the engine armed it at the gesture's end.
+    CHARGE_FROM_START=True,
+    # The opponent answers the tackle, as in DR (R505).
+    VICTIM_ANSWERS=True,
+    # His entrance Jz_Start_B (174 frames) kept him still into the fight: its last 150 frames (R507).
+    ENTRANCES_IN_TIME=True,
 )
 
 # tools/t5/move_sheet.py.

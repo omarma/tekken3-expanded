@@ -1,0 +1,69 @@
+{
+ "_": "Costume 0, painted piece by piece.",
+ "page_budget": 13000,
+ "_laid_over": "the laces down the outside of each shin",
+ "laid_over": [2],
+ "head_parts": ["neck", "mask", "side", "hair"], "head_budget": 8160,
+ "seams": {"tiles": ["chest.front.up", "chest.front.low", "chest.front.low.mid", "chest.back.up", "chest.back.low", "chest.notch", "neck.skin", "shoulder.skin", "arm.skin", "forearm.elbow"], "reach": 45},
+ "_seams": "bare neck, shoulders and arms: each edge between two images of the skin showed as a line, one side browner than the other (seen in game, in the close shots of the win poses)",
+ "accessory_parts": ["hanging"], "pool_images": true, "budgets": {"chest": 1432, "forearms": 408, "hands": 656, "arms": 336, "shoulders": 192, "hanging": 448, "neck": 192, "mask": 6048, "side": 384, "hair": 1536},
+ "parts": {
+  "chest": {
+   "_": "the laced garment and the skin around it: baked, the front read in mirror ; the lace down the front has an image of its own ; the strap at the back and its buckle are polygons laid over it, so its two halves share an image",
+   "halves": {"hide": [55, 56], "cut": {"front": "chest", "back": "edge"}, "strip": {"chest.front.low": 29}, "middle": {"chest.back.low": [30, 0.5]}},
+   "tiles": {"chest.front.up": [40, 28], "chest.front.low": [24, 40], "chest.front.low.mid": [24, 72], "chest.back.up": [24, 32], "chest.back.low": [24, 36], "chest.notch": [12, 24]},
+   "share": {"chest.front.up": true, "chest.front.low": true, "chest.front.low.mid": true, "chest.back.up": true, "chest.back.low": true, "chest.notch": true},
+   "_relief": "the spine and the shoulder blades, chosen on 2026-12-23: DR draws them with ten levels of light, lost once rounded to the console's colours",
+   "relief": {"chest.back.up": 1.6},
+   "_even": "the skin and the hair keep their hue: rounded channel by channel, the skin came out in pink and in yellow patches, the light of the hair pink",
+   "even": {"chest.back.up": 3, "chest.front.up": 3, "chest.back.low": 3, "chest.front.low": 3, "chest.front.low.mid": 3, "chest.notch": 3},
+   "smooth": ["chest.front.up", "chest.front.low", "chest.back.up", "chest.back.low"], "mean": ["chest.front.up", "chest.front.low", "chest.back.up", "chest.back.low"], "object": ["chest.front.low.mid", "chest.notch"],
+   "validated": "2026-12-23"
+  },
+  "forearms": {
+   "tiles": {"forearm.elbow": [24, 12], "forearm.plate": [32, 28], "forearm.under": [16, 28]}, "share": {"forearm.elbow": true, "forearm.plate": true, "forearm.under": true},
+   "rows": {"forearm.plate": [{"columns": [0, 31], "rows": [[26, 24], [27, 25]]}], "forearm.under": [{"columns": [0, 15], "rows": [[26, 24], [27, 25]]}]},
+   "_rows": "the last two lines fell on the skin past the edge of the wrapped sleeve ; the forearm ends on that edge",
+   "validated": "2026-12-22"
+  },
+  "hands": {
+   "_": "the glove is painted anew (its crossed straps and its studs lie across DR's own images), one finger for the four and the thumb ; the left hand reads the right one's images ; the straps and the studs are polygons of DR's laid over it, with their own two images",
+   "charts": {"back": [32, 20], "palm": [24, 16], "finger": [16, 24], "thumb": [16, 12]}, "over": {"straps": [32, 16], "studs": [16, 32]}, "bare": ["finger"], "webs": true, "band": {"straps": [[0, 1, 2, 3, 4, 5, ["W0", "T0b", "W5"], ["W5", "M1", "W4"], ["W4", "M2", "W3"], ["W4", "M1", "M2"], ["W3", "M2", "K4"]], [0, 1, 2, 3, 4, 5, ["W0", "T0b", "W5"], ["W5", "M1", "W4"], ["W4", "M2", "W3"], ["W4", "M1", "M2"], ["W3", "M2", "K4"]]]}, "smooth": true,
+   "validated": "2026-12-23"
+  },
+  "arms": {
+   "tiles": {"arm.skin": [48, 28]}, "share": {"arm.skin": true}, "smooth": ["arm.skin"], "object": ["arm.skin"], "even": {"arm.skin": 3},
+   "validated": "2026-12-22"
+  },
+  "shoulders": {
+   "tiles": {"shoulder.skin": [48, 12]}, "share": {"shoulder.skin": true}, "smooth": ["shoulder.skin"], "object": ["shoulder.skin"], "even": {"shoulder.skin": 3}, "specks": {"shoulder.skin": 60},
+   "validated": "2026-12-23"
+  },
+  "pelvis": {"_": "the jeans, one image a leg, read as DR's own ; the thighs and the shins read the same two images", "tiles": {}, "validated": "2026-12-23"},
+  "thighs": {"tiles": {}, "validated": "2026-12-23"},
+  "shins": {"tiles": {}, "validated": "2026-12-23"},
+  "feet": {"_": "DR's own images of the shoe and of its sole, common to both feet ; the sole at half its width: its bars stay", "tiles": {"foot_r.1": [2, 1]}, "validated": "2026-12-23"},
+  "neck": {"tiles": {"neck.skin": [48, 16]}, "object": ["neck.skin"], "even": {"neck.skin": 3}, "smooth": ["neck.skin"], "window": {"neck.skin": [1.05, 16]}, "relief": {"neck.skin": 0.45}, "share": {"neck.skin": true}, "validated": "2026-12-23"},
+  "mask": {
+   "_": "half a face. The forehead stands under the fringe: five rows of the image are enough for it, and the eyes and the mouth have what it leaves (spread). With as many rows everywhere the lashes and the lips went down in steps",
+   "tiles": {"mask.skin": [44, 64]}, "object": ["mask.skin"], "blend": ["mask.skin"], "smooth": ["mask.skin"], "deep": ["mask.skin"], "colours": {"mask.skin": 160}, "even": {"mask.skin": 3},
+   "spread": {"mask.skin": {"of": [32, 64], "columns": [[0, 0], [22, 29.5], [29, 39], [31, 43]], "rows": [[0, 0], [11, 2], [19, 5], [29, 22], [37, 30.5], [63, 63]]}},
+   "_faces": "each a frame of DR's own face animations, taken by the joints of the lids or of the mouth: the other joints of many of those frames come out of the decoder twisted. The two wings of the nose (93, 102) are left at rest: turned by 2 mm they washed out the nostrils",
+   "validated": "2026-12-23",
+   "faces_box": {"columns": [0, 39], "rows": [6, 63]},
+   "faces": [
+    {"name": "pain", "roles": ["flag_a"], "from_front": 3000, "threshold": 6, "match_share": 0, "close": true, "columns": [0, 39], "rows": [6, 63], "rest": {"frame": [7, 0]},
+     "pose": {"frame": [6, 14], "only": [97, 98, 106, 107], "over": {"frame": [4, 7], "only": [85, 86, 87, 88, 89, 90, 91, 92, 94, 95, 96, 103, 104, 105], "over": {"frame": [7, 0]}}}},
+    {"name": "blink", "roles": ["blink", "flag_b"], "from_front": 3000, "threshold": 6, "match_share": 0, "close": true, "columns": [0, 39], "rows": [6, 63], "rest": {"frame": [7, 0]},
+     "pose": {"frame": [6, 14], "only": [97, 98, 106, 107], "over": {"frame": [7, 0]}}},
+    {"name": "shout", "roles": [], "from_front": 3000, "threshold": 6, "match_share": 0, "close": true, "columns": [0, 39], "rows": [6, 63], "rest": {"frame": [7, 0]},
+     "pose": {"frame": [4, 28], "only": [85, 86, 87, 88, 89, 90, 91, 92, 94, 95, 96, 103, 104, 105], "over": {"frame": [7, 0]}}},
+    {"name": "smile", "roles": [], "from_front": 3000, "threshold": 6, "match_share": 0, "close": true, "columns": [0, 39], "rows": [6, 63], "rest": {"frame": [7, 0]},
+     "pose": {"frame": [4, 182], "only": [85, 86, 87, 88, 89, 90, 91, 92, 94, 95, 96, 103, 104, 105], "over": {"frame": [7, 0]}}}
+   ]
+  },
+  "side": {"tiles": {"side.skin": [48, 32]}, "object": ["side.skin"], "even": {"side.skin": 3}, "smooth": ["side.skin"], "validated": "2026-12-23"},
+  "hair": {"_": "DR's own two images of locks, their clear texels kept: the cap, the fringe, the locks before the ears ; the long hair behind reads the first one too", "tiles": {"hair.locks0": [1, 1], "hair.locks1": [1, 1]}, "even": {"hair.locks0": 3, "hair.locks1": 3}, "validated": "2026-12-23"},
+  "hanging": {"_": "the bows of the side laces", "validated": "2026-12-22"}
+ }
+}

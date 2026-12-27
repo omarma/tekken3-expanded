@@ -1,0 +1,16 @@
+command	dr_move	field	dr	retained	reference	rule	note	validated
+1+3	siho_n	damage	35	30	30	R146	same throw as TTT1 1+3, on its record: the attempt's line would scale the side and back throws, the same in both games	2026-12-23
+2+4	izori_n	damage	35	30	30	R146	same throw as TTT1 2+4, on its record	2026-12-23
+Leg Stretch Arm Lock from Triple Slaps	matasaki_n	damage	30	45	45	R146	same chain throw as TTT1, same presses	2026-12-23
+Leg Stretch Arm Lock from Twisted Nightmare	banmat_n	damage	30	45	45	R146	same chain throw as TTT1, same presses	2026-12-23
+Leg Stretch Arm Lock from the knee's 1+2	Spmatasaki_n	damage	30	45	45	R146	same chain throw as TTT1, same presses	2026-12-23
+Neck Crusher from Triple Slaps	harakao_n	damage	25	35	35	R146	same chain throw as TTT1, same presses	2026-12-23
+Neck Crusher from Twisted Nightmare	bankao_n	damage	25	35	35	R146	same chain throw as TTT1, same presses	2026-12-23
+Neck Crusher from the knee's 1+2	Spharakao_n	damage	25	35	35	R146	same chain throw as TTT1, same presses	2026-12-23
+Twisted Nightmare from Betrayer	banzai_n	damage	20	28	28	R146	same chain throw as TTT1, same presses	2026-12-23
+3	Ni_lk00	damage	18	25	25	R144	same move as TTT1 3	2026-12-23
+d+2, 4	Ni_srptrk	damage	10	15	15	R144	same move as TTT1 d+2, 4	2026-12-23
+d/f+1, 2	Ni_lurpf	damage	10	15	15	R144	same move as TTT1 d/f+1, 2	2026-12-23
+d+3, 4	Ni_slktrk	damage	20	15	15	R144	same move as TTT1 d+3, 4	2026-12-23
+3, 3, 4	Ni_lklkrk	damage	20	15	15	R144	the same last kick as TTT1 3, 3, 4	2026-12-23
+2, 4	Ni_rprkf	free	58	65	-19	R144	same move as TTT1 2, 4; guard advantage -12 -> -19 (reference -19)	2026-12-23

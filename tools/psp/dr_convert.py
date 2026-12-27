@@ -70,10 +70,13 @@ FIT_ON = {}
 # packs of the import: six of these seven records are the same clip to the byte in every pack, the seventh
 # (0x44) in 65 of them. The pairs are fixed, no fit is needed to choose them; a pair whose lengths differ is
 # left out (samples()), and calibrate() stops when one stays further than COMMON_TOLERANCE degrees under the
-# fit they make (a character whose TTT1 record at that number is a motion of its own).
+# fit they make (a character whose TTT1 record at that number is a motion of its own). A pair the DR file or the
+# TTT1 pack does not hold is skipped and named (a DR moveset with a back dash of its own has no sDASH_00B);
+# fewer than COMMON_MIN pairs present stop the fit.
 COMMON_PAIRS = (('dwDWN_00U', 0xcf), ('Co_AOzen', 0xf1), ('Co_UTzen', 0xfb), ('sJUMP_00_', 0xb5),
                 ('motOrigin', 0xb5), ('Co_newUkCD', 0x1275), ('dwMOV_L0R', 0xd7), ('sDASH_00B', 0x44))
 COMMON_TOLERANCE = 3.0
+COMMON_MIN = 6
 import dr_profile
 dr_profile.fill('dr_convert', globals())
 
@@ -255,8 +258,11 @@ def common_pairs(name, pack_dir=None):
     by_name = {m['name']: m['index'] for m in dr.m.moves}
     by_number = logical_records(ttt1)
     missing = [f'{n} / 0x{l:X}' for n, l in COMMON_PAIRS if n not in by_name or l not in by_number]
-    if missing: raise SystemExit(f'{name}: common pairs missing ({", ".join(missing)})')
-    return [(n, by_name[n], by_number[l]) for n, l in COMMON_PAIRS], dr, ttt1
+    present = [(n, by_name[n], by_number[l]) for n, l in COMMON_PAIRS if n in by_name and l in by_number]
+    if len(present) < COMMON_MIN:
+        raise SystemExit(f'{name}: {len(present)} common pairs, fewer than {COMMON_MIN} (missing: {", ".join(missing)})')
+    if missing: print(f'  common pairs skipped, missing: {", ".join(missing)}')
+    return present, dr, ttt1
 
 
 def ttt1_clip(ttt1, rec):
@@ -392,9 +398,13 @@ def fit_all(S, joints, workers=None, iters=40):
     return [fit_best(got[k * n:(k + 1) * n]) for k in range(len(rows))]
 
 
-def calibrate(name, limit=None, pack_dir=None):
+def calibrate(name, limit=None, pack_dir=None, left_out=()):
+    """Fits a character's animations and writes the calibration. On the common pairs, a pair can hold the name and be
+    another motion (a character with a back dash of its own under the shared name): while a pair stays past
+    COMMON_TOLERANCE under the fit, the furthest one is left out, named, and the fit made again on the others
+    (`left_out`). No fit is made on fewer than COMMON_MIN pairs: it stops there."""
     on = fit_on(name)
-    S = samples(name, limit, pack_dir, on)
+    S = [x for x in samples(name, limit, pack_dir, on) if x['cmd'] not in left_out]
     print(f'{len(S)} frames' + (' of the common pairs' if on == 'common' else ''))
     results, joints, swaps = [], [], list(itertools.product((False, True), repeat=2))
     for arms, legs in swaps:
@@ -415,17 +425,24 @@ def calibrate(name, limit=None, pack_dir=None):
           f'heading median error {root["heading_error"]:.0f} units')
     if on == 'common':
         # Each pair checked under the fit it made: a DR animation that is not its TTT1 record's motion stays far.
-        far = []
-        for n in dict.fromkeys(x['cmd'] for x in S):
+        far, pairs = [], list(dict.fromkeys(x['cmd'] for x in S))
+        for n in pairs:
             got = float(np.median([np.median([angle((C @ x['Wd'][rj[r]] @ Q[r]).T @ x['Wt'][r]) for r in ROWS])
                                    for x in S if x['cmd'] == n]))
             print(f'  {n}: median {got:.1f}°')
-            if got > COMMON_TOLERANCE: far.append(f'{n} {got:.1f}°')
-        if far: raise SystemExit(f'{name}: common pairs further than {COMMON_TOLERANCE}° under their fit: {", ".join(far)}')
+            if got > COMMON_TOLERANCE: far.append((got, n))
+        if far and len(pairs) > COMMON_MIN:
+            got, furthest = max(far)
+            print(f'  {furthest} left out, a motion of its own ({got:.1f}°): fitted again on {len(pairs) - 1} pairs')
+            return calibrate(name, limit, pack_dir, (*left_out, furthest))
+        if far:
+            raise SystemExit(f'{name}: common pairs further than {COMMON_TOLERANCE}° under their fit, on {len(pairs)} pairs: '
+                             + ', '.join(f'{n} {got:.1f}°' for got, n in far))
     cal = dict(char=name, pose=POSE_REV,
                row_joint={str(r): j for r, j in rj.items()}, C=C.tolist(), Q={str(r): Q[r].tolist() for r in ROWS},
                error_deg={str(r): err[r] for r in ROWS}, frames=len(S), root=root)
     if on != 'sheet': cal['fit_on'] = on
+    if left_out: cal['left_out'] = list(left_out)
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / f'calibration-{name}.json').write_text(json.dumps(cal, indent=1))
     print(f'-> {WORK / f"calibration-{name}.json"}')

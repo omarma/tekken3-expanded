@@ -2,6 +2,7 @@
 #include "tekken3_game.h"
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_mod.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -13,6 +14,7 @@
 #include "tekken3_ttt1_ps2_weapons.h"
 #include "tekken3_cine.h"
 #include "tekken3_cine_props.h"
+#include "tekken3_bent_quads.h"
 #define LOG_MODULE "TTT1 renderer"
 #include "tekken3_log.h"
 
@@ -119,6 +121,8 @@ static void project_beam(const uint32_t *ctrl,uint32_t actor,const int32_t w[3],
 static struct { int32_t x,y,z; int age; unsigned turn; } sparks[2][SPARKS]={[0 ... 1]={[0 ... SPARKS-1]={.age=SPARK_LIFE}}};
 static void tick_sparks(unsigned p,const int32_t *tip) {
     static int last[2]={-1,-1}; static unsigned floor_frames[2];
+    TEKKEN3_KEEP_HERE("renderer.sparks.floor_frames",floor_frames);
+    TEKKEN3_KEEP_HERE("renderer.sparks.last",last);
     uint32_t actor=tekken3_actor(p);
     int frame=(int)psx_mod_read_half(actor+0x58);
     if(frame==last[p]) return;
@@ -134,6 +138,7 @@ static void tick_sparks(unsigned p,const int32_t *tip) {
 }
 static void draw_sparks(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     static uint32_t bufs[2][2];
+    TEKKEN3_KEEP_BLOCKS_HERE("renderer.sparks.bufs",bufs);
     uint32_t *buf=bufs[p];
     enum { BYTES=4+4+SPARKS*6*32 };
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(BYTES,16); buf[1]=psx_mod_alloc_gpu_dma_memory(BYTES,16); }
@@ -329,6 +334,7 @@ static void draw_laser_beam(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     /* One packet per player and per buffer: both beams can start in the
      * same frame. */
     static uint32_t bufs[2][2];
+    TEKKEN3_KEEP_BLOCKS_HERE("renderer.beam.bufs",bufs);
     uint32_t *buf=bufs[p];
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(128,16); buf[1]=psx_mod_alloc_gpu_dma_memory(128,16); }
     if(!buf[0] || !buf[1]) return;
@@ -472,6 +478,7 @@ static void draw_quad_mesh(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned 
 static void draw_tail(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     int n=tekken3_ttt1_tail(p,(ot>>12)&1);
     static uint32_t bufs[2][TAIL_SEGMENTS][2];
+    TEKKEN3_KEEP_BLOCKS_HERE("renderer.tail.bufs",bufs);
     static int flat=-1;    /* TEKKEN3_TAIL_FLAT=1: unlit at 0x808080, as before (benches: the before) */
     if(flat<0) { const char *e=getenv("TEKKEN3_TAIL_FLAT"); flat=e && *e=='1'; }
     for(int s=0;s<n && s<TAIL_SEGMENTS;s++) {
@@ -489,6 +496,7 @@ static void draw_hilt(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned moves
     unsigned bone; const int16_t (*point)[3]; const unsigned char (*corner)[4]; uint32_t words[HILT_QUADS][4];
     if(tekken3_ttt1_hilt(p,moveset,&bone,&point,&corner,words)!=HILT_QUADS) return;
     static uint32_t bufs[2][2];
+    TEKKEN3_KEEP_BLOCKS_HERE("renderer.hilt.bufs",bufs);
     draw_quad_mesh(ctrl,ot,p,bone,point,HILT_POINTS,corner,words,HILT_QUADS,bufs[p]);
 }
 /* Body 15's weapon, on its TTT1 model (tools/ttt1/stick.py): Mokujin's wooden sword on Yoshimitsu's
@@ -500,6 +508,7 @@ static void draw_stick(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     int quads=tekken3_ttt1_stick(p,&bone,&count,&point,&corner,words);
     if(quads<=0 || quads>STICK_QUADS || count>MESH_POINTS) return;
     static uint32_t bufs[2][2];
+    TEKKEN3_KEEP_BLOCKS_HERE("renderer.stick.bufs",bufs);
     draw_quad_mesh(ctrl,ot,p,bone,point,count,corner,words,(unsigned)quads,bufs[p]);
 }
 
@@ -551,6 +560,8 @@ static int draw_ps2_weapon(const uint32_t *ctrl,uint32_t ot,unsigned p,unsigned 
 
 static void draw_blade(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     static unsigned grow[2],last[2];
+    TEKKEN3_KEEP_HERE("renderer.blade.grow",grow);
+    TEKKEN3_KEEP_HERE("renderer.blade.last",last);
     unsigned moveset=tekken3_guest_switches_on_button(p)?tekken3_guest_moveset(p):0;
     if(moveset!=last[p]) { last[p]=moveset; grow[p]=0; }
     if(moveset!=4 && moveset!=26) return;
@@ -562,6 +573,7 @@ static void draw_blade(const uint32_t *ctrl,uint32_t ot,unsigned p) {
     double hilt[3]={60,yoshimitsu?-30:30,yoshimitsu?70:-80},tip[3]={hilt[0],hilt[1],
         yoshimitsu?20+grow[p]*950/256.0:-20-grow[p]*490/256.0};
     static uint32_t bufs[2][2];
+    TEKKEN3_KEEP_BLOCKS_HERE("renderer.blade.bufs",bufs);
     uint32_t *buf=bufs[p];
     if(!buf[0]) { buf[0]=psx_mod_alloc_gpu_dma_memory(160,16); buf[1]=psx_mod_alloc_gpu_dma_memory(160,16); }
     if(!buf[0] || !buf[1]) return;
@@ -609,7 +621,10 @@ static void draw_blade(const uint32_t *ctrl,uint32_t ot,unsigned p) {
 }
 
 void __wrap_func_80036CAC(CPUState *cpu) {
-    if(cpu->pc==0 || cpu->pc==0x80036cacu) tekken3_ttt1_own_bone_mesh(cpu);   /* a second mesh on bone 22 / 23 */
+    if(cpu->pc==0 || cpu->pc==0x80036cacu) {
+        tekken3_ttt1_own_bone_mesh(cpu);          /* a second mesh on bone 22 / 23 */
+        tekken3_ttt1_joints_before_part(cpu);     /* the joints of a bare body, in the pose drawn */
+    }
     {
         uint32_t in[4]={cpu->gpr[4],cpu->gpr[5],cpu->gpr[6],cpu->gpr[7]}, pc0=cpu->pc, ra=cpu->gpr[31], actor=cpu->gpr[17];
         uint32_t ctrl[32], data[32];
@@ -624,14 +639,18 @@ void __wrap_func_80036CAC(CPUState *cpu) {
         if(mine) LOG_TRACE(TEKKEN3_TRACE_NATIVE, "enter row %u (a0=%08X)",(in[0]-m1-16)/56,in[0]);
         /* A cinematic drops, at the end of the part, its packets behind the
          * camera (src/tekken3_cine_near.c): they start at a1. */
-        if(pc0==0 || pc0==0x80036cacu) tekken3_cine_near_begin(cpu,in[1]);
+        if(pc0==0 || pc0==0x80036cacu) {
+            tekken3_bent_quads_begin(cpu);
+            tekken3_cine_near_begin(cpu,in[1]);
+        }
         __real_func_80036CAC(cpu);
         /* After the head (row 19): the beam and blade of the player drawn. Its
          * two calls (0x80037A00, 0x80037A30) read the row and the packets in
          * the actor in s1; in a mirror match, both players share the model
          * header (m1 == m2) and only s1 says which one is drawn. */
         int who=actor==TEKKEN3_ACTOR0?0:actor==TEKKEN3_ACTOR1?1:-1;
-        for(unsigned p=0;p<2;p++) {
+        extern int tekken3_cine_actor_drawing;      /* the cinematic engine's extra actor: not a fighter */
+        for(unsigned p=0;p<2 && !tekken3_cine_actor_drawing;p++) {
             uint32_t m=p?m2:m1;
             if(!m || in[0]!=m+16+19*56 || (who>=0?(unsigned)who!=p:(p && m2==m1))) continue;
             draw_laser_beam(ctrl,in[2],p); draw_blade(ctrl,in[2],p); draw_stick(ctrl,in[2],p); draw_tail(ctrl,in[2],p);
@@ -657,6 +676,7 @@ void __wrap_func_80036CAC(CPUState *cpu) {
 extern void __real_func_80035BC0(CPUState *cpu);
 void __wrap_func_80035BC0(CPUState *cpu) {
     static uint32_t return_pc;
+    TEKKEN3_KEEP_HERE("renderer.slice1.return_pc",return_pc);
     if(cpu->pc==0 || cpu->pc==0x80035bc0) {
         return_pc=cpu->gpr[31];
         tekken3_ttt1_before_init(cpu->gpr[6]);
@@ -668,6 +688,7 @@ void __wrap_func_80035BC0(CPUState *cpu) {
 extern void __real_func_80035190(CPUState *cpu);
 void __wrap_func_80035190(CPUState *cpu) {
     static uint32_t return_pc;
+    TEKKEN3_KEEP_HERE("renderer.slice2.return_pc",return_pc);
     if(cpu->pc==0 || cpu->pc==0x80035190) {
         return_pc=cpu->gpr[31];
         tekken3_ttt1_before_init(cpu->gpr[4]);
@@ -679,10 +700,15 @@ void __wrap_func_80035190(CPUState *cpu) {
 extern void __real_func_80035CE8(CPUState *cpu);
 void __wrap_func_80035CE8(CPUState *cpu) {
     static uint32_t return_pc;
+    TEKKEN3_KEEP_HERE("renderer.slice3.return_pc",return_pc);
     if(cpu->pc==0 || cpu->pc==0x80035ce8) {
         return_pc=cpu->gpr[31];
         tekken3_ttt1_before_init(cpu->gpr[5]);
     }
     __real_func_80035CE8(cpu);
     if(cpu->pc==return_pc) tekken3_ttt1_after_init();
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(renderer,sparks);
 }

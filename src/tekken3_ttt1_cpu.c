@@ -1,6 +1,7 @@
 /* The engine tables the TTT1 guests need beside their packs: the CPU's
- * spacing table and Tekken Force's boss routes, each copied with a row per
- * guest ID. The fight tick (src/tekken3_ttt1_combat.c) installs them. */
+ * spacing table, its own moves and Tekken Force's boss routes, each copied
+ * with rows for the guests. The fight tick (src/tekken3_ttt1_combat.c)
+ * installs them. */
 #include "tekken3_dr_engine.h"
 #include "tekken3_game.h"
 #include "tekken3_t3_roster.h"
@@ -8,6 +9,7 @@
 #include "mod_plugins.h"
 #include "tekken3_ttt1_cpu.h"
 #include "tekken3_ttt1_roster.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <string.h>
 #define LOG_MODULE "TTT1 characters"
@@ -23,6 +25,7 @@ enum { CPU_TABLE=0x80098260u };
 enum { CPU_NATIVE_ROWS=22, CPU_ROWS=64, CPU_ROW=12, CPU_DEFAULT_ROW=9 };
 void tekken3_ttt1_install_cpu_table(void) {
     static uint32_t table;
+    TEKKEN3_KEEP_BLOCK_HERE("cpu.cpu_table.table",table);
     if(table || psx_mod_read_word(CPU_TABLE+CPU_DEFAULT_ROW*CPU_ROW)!=0x06c00580 ||
        psx_mod_read_word(0x800616cc)!=0x3c04800a || psx_mod_read_word(0x800616d4)!=0x24848260)return;
     if(!(table=psx_mod_alloc_guest_memory(CPU_ROWS*CPU_ROW,16)))return;
@@ -31,6 +34,41 @@ void tekken3_ttt1_install_cpu_table(void) {
         for(unsigned i=0;i<CPU_ROW;i+=4)psx_mod_write_word(table+id*CPU_ROW+i,psx_mod_read_word(from+i));
     }
     tekken3_ttt1_patch_base(0x800616cc,0x800616d4,4,table);
+}
+/* The CPU's own moves (0x80022D14, 16 bytes per move key, actor +0x16): a
+ * flag for the parries it may pick, two scripts of pad inputs that answer an
+ * attack about to land, a list of counter moves. It stops at key 21 and every
+ * guest has key 23: the CPU took a flag of 5 and three stray words as
+ * pointers, and pressed what it read there (the game's code) for some eight
+ * frames instead of defending itself. A guest gets an empty row, as Tekken 3
+ * gives its own characters without such moves (15 for one). TTT1's row for
+ * the characters it adds (0x8001F824) also holds a script, d/f for one frame
+ * against a low; here a low parry only takes when d/f is still held as the
+ * low lands (0 of 17 with one frame, 12 of 14 with nine), so that frame only
+ * dropped the guard. The code itself says whether the table is in: a save
+ * state of an older build brings the engine's own code back under a table
+ * this launch still holds. */
+enum { CPU_MOVES=0x80022d14u };
+enum { CPU_MOVE_NATIVE_ROWS=22, CPU_MOVE_ROWS=64, CPU_MOVE_ROW=16 };
+void tekken3_ttt1_install_cpu_moves(void) {
+    static const struct { uint32_t at; unsigned reg; } readers[]={
+        {0x8005c3d0,2},{0x8005c780,3},{0x8005c7b8,3},{0x8005d464,3},{0x8005d48c,3},{0x8005f74c,3} };
+    enum { READERS=sizeof readers/sizeof *readers };
+    static uint32_t table;
+    TEKKEN3_KEEP_BLOCK_HERE("cpu.cpu_moves.table",table);
+    if(psx_mod_read_word(CPU_MOVES)!=1 || psx_mod_read_word(CPU_MOVES+12)!=0x80022c94)return;
+    for(unsigned i=0;i<READERS;i++) {
+        unsigned reg=readers[i].reg;
+        if(psx_mod_read_word(readers[i].at)!=(0x3c008002u|(reg<<16)) ||
+           psx_mod_read_word(readers[i].at+8)!=(0x24002d14u|(reg<<21)|(reg<<16)))return;
+    }
+    if(!table && !(table=psx_mod_alloc_guest_memory(CPU_MOVE_ROWS*CPU_MOVE_ROW,16)))return;
+    for(unsigned key=0;key<CPU_MOVE_ROWS;key++)
+        for(unsigned i=0;i<CPU_MOVE_ROW;i+=4)
+            psx_mod_write_word(table+key*CPU_MOVE_ROW+i,
+                key<CPU_MOVE_NATIVE_ROWS?psx_mod_read_word(CPU_MOVES+key*CPU_MOVE_ROW+i):0);
+    for(unsigned i=0;i<READERS;i++)
+        tekken3_ttt1_patch_base(readers[i].at,readers[i].at+8,readers[i].reg,table);
 }
 /* Tekken Force's overlay (0x800B2658) picks each stage's boss from a route:
  * 0x800B6378[selection], selection = character * 4 + costume (actor +0x14),
@@ -65,6 +103,8 @@ static uint32_t force_boss(const char *key) {
 }
 void tekken3_ttt1_install_force_bosses(void) {
     static uint32_t table,routes;
+    TEKKEN3_KEEP_BLOCK_HERE("cpu.force_bosses.routes",routes);
+    TEKKEN3_KEEP_BLOCK_HERE("cpu.force_bosses.table",table);
     if(psx_mod_read_word(0x800b2658)!=0x27bdffb8 || psx_mod_read_word(0x800b26d4)!=0x84720002 ||
        psx_mod_read_word(0x800b2694)!=0x3c05800b || psx_mod_read_word(0x800b2698)!=0x24a56378)return;
     for(unsigned i=0;i<FORCE_NATIVE;i++) {

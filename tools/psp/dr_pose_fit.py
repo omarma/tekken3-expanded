@@ -24,21 +24,21 @@ Callers: 0x089AF660 -> 0x089AF994 (animation) then 0x089AF40C.
 
 Semantics: those of PPSSPP 1.20.4 with the x86 JIT (CPUCore = 1 in ppsspp.ini), which produced
 the snapshots: its VFPU is plain IEEE float32 (vdot.t / vtfm / vmmul in term order, vdot.q by
-pairs (DPPS), vrsq = 1 / sqrtf, vrcp = 1 / x), except vsin / vcos / vrot, which call vfpu_sin /
-vfpu_cos, transcribed here with PPSSPP's tables (assets/vfpu/*.dat, read from the installation:
-variable PPSSPP_VFPU). No numpy: Python floats rounded to float32 after each operation (for +, -,
+pairs (DPPS), vrsq = 1 / sqrtf, vrcp = 1 / x), except vsin / vcos / vrot and vasin, the PSP's own to
+the bit (tools/psp/vfpu_exact.py). No numpy: Python floats rounded to float32 after each operation (for +, -,
 x, /, square root, the double rounding double -> float32 is exact).
 
 Usage: dr_pose_fit.py [--snaps dir] [--iso image]   bit-exact check against the snapshots
        (0x089AE50C, fingers), then the full chain from the ISO.
 """
-import argparse, json, math, os, struct, sys
+import argparse, json, math, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+from vfpu_exact import vfpu_sin, vfpu_cos, vfpu_asin    # noqa: E402
 SNAPS = ROOT / 'workspace/dr-snaps'
-VFPU_DAT = Path(os.environ.get('PPSSPP_VFPU', r'C:\Program Files\PPSSPP\assets\vfpu'))
 RAM0 = 0x08800000
 
 # ---------------------------------------------------------------- float32
@@ -74,128 +74,6 @@ ONE = 1.0
 MAXFLOAT = fbits(0x7F7FFFFF)      # vcst MaxFloat
 TWO_PI_INV = f32(2 / math.pi)     # vcst 2/PI (PPSSPP: (float)M_2_PI)
 PI_2 = f32(math.pi / 2)           # vcst PI/2
-SIN_SCALE = f32(3.7252903e-09)    # 0x1p-28f
-
-
-# ---------------------------------------------------------------- vfpu_sin / vfpu_cos (PPSSPP 1.20.4)
-class _SinLut:
-    """MIPSVFPUUtils.cpp: vfpu_sin_fixed and its four tables (assets/vfpu)."""
-    def __init__(s, d=VFPU_DAT):
-        rd = lambda n: (Path(d) / f'{n}.dat').read_bytes()
-        b = rd('vfpu_sin_lut8192'); s.l8192 = struct.unpack(f'<{len(b) // 4}I', b)
-        b = rd('vfpu_sin_lut_delta'); s.delta = struct.unpack(f'<{len(b)}b', b)
-        b = rd('vfpu_sin_lut_interval_delta'); s.idelta = struct.unpack(f'<{len(b) // 2}h', b)
-        s.exc = rd('vfpu_sin_lut_exceptions')
-
-
-_LUT = None
-
-
-def _lut():
-    global _LUT
-    if _LUT is None: _LUT = _SinLut()
-    return _LUT
-
-
-def _clz32(x): return 32 - x.bit_length()
-def _quantum(x): return 1 if x < (1 << 22) else 1 << (32 - 22 - _clz32(x))
-def _trunc(x): return x & (-_quantum(x) & 0xFFFFFFFF)
-
-
-def _sin_fixed(arg):
-    if arg == 0: return 0
-    if arg == 0x00800000: return 0x10000000
-    T = _lut(); M = 0xFFFFFFFF
-    L = T.l8192[(arg >> 13)]; H = T.l8192[(arg >> 13) + 1]
-    A = (L + (((((H - L) & M) * (((arg >> 6) & 127) + 0)) & M) >> 7)) & M
-    B = (L + (((((H - L) & M) * (((arg >> 6) & 127) + 1)) & M) >> 7)) & M
-    a = (A << 5) + (T.delta[2 * (arg >> 6)] * _quantum(A))
-    b = (B << 5) + (T.delta[2 * (arg >> 6) + 1] * _quantum(B))
-    a &= (1 << 64) - 1; b &= (1 << 64) - 1
-    v = ((((a * (64 - (arg & 63)) + b * (arg & 63)) & ((1 << 64) - 1)) >> 6) >> 5) & M
-    v = _trunc(v)
-    lo = ((169 * ((arg >> 7) + 0)) >> 7) + T.idelta[(arg >> 7) + 0] + 16384
-    hi = ((169 * ((arg >> 7) + 1)) >> 7) + T.idelta[(arg >> 7) + 1] + 16384
-    while lo < hi:
-        m = (lo + hi) // 2
-        bb = T.exc[m]
-        e = (arg & 0xFFFFFF80) + (bb & 127)
-        if e == arg:
-            v = (v + _quantum(v) * (-1 if bb >> 7 else 1)) & M
-            break
-        elif e < arg: lo = m + 1
-        else: hi = m
-    return v
-
-
-def _reduce(x):
-    u = bits(x); exponent = (u >> 23) & 0xFF; sig = (u & 0x007FFFFF) | 0x00800000
-    if exponent < 0x7F:
-        sig = 0 if exponent < 0x7F - 23 else sig >> (0x7F - exponent)
-    elif exponent > 0x7F:
-        if 25 <= exponent - 0x7F < 32: sig = 0
-        elif (exponent & 0x9F) == 0x9F: sig = 0
-        else: sig = (sig << ((exponent - 0x7F) & 31)) & 0xFFFFFFFF
-    return u, exponent, sig
-
-
-def vfpu_sin(x):
-    """sin(x * pi / 2) as the hardware computes it (PPSSPP vfpu_sin, tables)."""
-    u, e, sig = _reduce(x)
-    if e == 0xFF: return math.nan
-    sign = (u & 0x80000000) ^ ((sig << 7) & 0x80000000)
-    sig &= 0x00FFFFFF
-    if sig > 0x00800000: sig = 0x01000000 - sig
-    r = _sin_fixed(sig)
-    return f32((-1.0 if sign else 1.0) * f32(float(r)) * SIN_SCALE) if r else (-0.0 if sign else 0.0)
-
-
-def vfpu_cos(x):
-    u, e, sig = _reduce(fbits(bits(x) & 0x7FFFFFFF))
-    if e == 0xFF: return math.nan
-    sign = (sig << 7) & 0x80000000
-    sig &= 0x00FFFFFF
-    if sig >= 0x00800000:
-        sig = 0x01000000 - sig; sign ^= 0x80000000
-    r = _sin_fixed(0x00800000 - sig)
-    return f32((-1.0 if sign else 1.0) * f32(float(r)) * SIN_SCALE) if r else (-0.0 if sign else 0.0)
-
-
-_ASIN = None
-
-
-def _asin_lut():
-    global _ASIN
-    if _ASIN is None:
-        rd = lambda n: (VFPU_DAT / f'{n}.dat').read_bytes()
-        b = rd('vfpu_asin_lut65536'); c = struct.unpack(f'<{len(b) // 4}i', b)
-        lut = [c[3 * i:3 * i + 3] for i in range(len(c) // 3)]
-        b = rd('vfpu_asin_lut_indices'); idx = struct.unpack(f'<{len(b) // 2}H', b)
-        b = rd('vfpu_asin_lut_deltas'); dl = struct.unpack(f'<{len(b) // 8}Q', b)
-        _ASIN = (lut, idx, dl)
-    return _ASIN
-
-
-def _aq(x): return 1 if x < (1 << 23) else 1 << (32 - 23 - _clz32(x))
-
-
-def vfpu_asin(x):
-    """asin(x) / (pi / 2) as the hardware computes it (PPSSPP vfpu_asin, tables)."""
-    u = bits(x); sign = u & 0x80000000; u &= 0x7FFFFFFF
-    if u > 0x3F800000: return fbits(0x7F800001 ^ sign)
-    v = int(f32(abs(x) * 8388608.0))
-    if v == 0: r = 0
-    elif v == 1 << 23: r = 1 << 30
-    else:
-        lut, idx, dl = _asin_lut()
-        C = lut[v >> 16]; w = v & 0xFFFF
-        t = (((((C[2] * w) >> 16) + C[1]) * w) >> 16) + C[0]
-        t &= 0xFFFFFFFF
-        ret = t & (-_aq(t) & 0xFFFFFFFF)
-        d = dl[idx[v // 21]]
-        r = (ret + (3 - ((d >> (3 * (v % 21))) & 7)) * _aq(ret)) & 0xFFFFFFFF
-    y = f32(float(r if r < 0x80000000 else r - (1 << 32)) * 9.31322574615478515625e-10)
-    return -y if sign else y
 
 
 # ---------------------------------------------------------------- vectors and matrices (VFPU, x86 JIT)

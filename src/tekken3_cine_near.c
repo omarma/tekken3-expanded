@@ -37,6 +37,8 @@
 #include "psx_runtime.h"
 #include "tekken3_cine.h"
 #include "tekken3_dr_camera.h"
+#include "tekken3_bent_quads.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -213,9 +215,15 @@ int tekken3_cine_actor_near(uint32_t actor) {
 
 extern void __real_func_800377F8(CPUState *cpu);
 void __wrap_func_800377F8(CPUState *cpu) {
-    int win=-1;
-    if((cpu->pc==0 || cpu->pc==0x800377f8u) && (tekken3_cine_engine_active() || (win=tekken3_dr_win_close_shot())>=0 || part_k>1))
-        part_end(cpu,win>=0?win:tekken3_cine_engine_frame());
+    int win=-1, entry=cpu->pc==0 || cpu->pc==0x800377f8u;
+    int filtered=entry && (tekken3_cine_engine_active() || (win=tekken3_dr_win_close_shot())>=0 || part_k>1);
+    if(entry) tekken3_bent_quads_find(cpu,filtered?(cpu->gte_ctrl[26]&0xFFFFu)/2:0,part_k);
+    if(filtered) part_end(cpu,win>=0?win:tekken3_cine_engine_frame());
     else start=0;
+    if(entry) tekken3_bent_quads_link(cpu);
     __real_func_800377F8(cpu);
+}
+/* What this module keeps in save states (tekken3_state.h): the part being drawn, and the view under its scale. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(cine_near,start); TEKKEN3_KEEP(cine_near,part_k); TEKKEN3_KEEP(cine_near,saved_view);
 }

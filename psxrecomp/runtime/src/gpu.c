@@ -6047,6 +6047,20 @@ int psx_mod_gpu_high_vram_source(uint32_t address, uint32_t size) {
     return 1;
 }
 
+/* A mod's save states (psx_mod_state_register): the sources as lo, hi pairs,
+ * read and given back. Block addresses follow the state, so do the sources. */
+int psx_mod_gpu_high_vram_sources(uint32_t *pairs, int room) {
+    int n = s_hivram_nsrc < room ? s_hivram_nsrc : room;
+    for (int i = 0; i < n; i++) { pairs[2 * i] = s_hivram_src[i].lo; pairs[2 * i + 1] = s_hivram_src[i].hi; }
+    return n;
+}
+void psx_mod_gpu_high_vram_set_sources(const uint32_t *pairs, int count) {
+    if (count < 0) count = 0;
+    if (count > HIVRAM_SOURCES) count = HIVRAM_SOURCES;
+    for (int i = 0; i < count; i++) { s_hivram_src[i].lo = pairs[2 * i]; s_hivram_src[i].hi = pairs[2 * i + 1]; }
+    s_hivram_nsrc = count;
+}
+
 static int hivram_trusted(void) {
     uint32_t a = gp0_cmd_source_addr & 0x00FFFFFFu;
     for (int i = 0; i < s_hivram_nsrc; i++)

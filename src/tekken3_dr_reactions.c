@@ -9,6 +9,7 @@
 #include "tekken3_dr_reactions.h"
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,7 +99,7 @@ int tekken3_dr_ground_record(unsigned p,unsigned record) {
  * recorded frame's record back, the victim seemed to leave a DR reaction at each cut and was turned half
  * round by it (Devil Jin's laser K.O., 2026-11-25). */
 enum { POSE_BLEND_HOLD=0x800a8d6cu };
-static struct {int on_reaction,yaw,valid,facing;uint32_t record;} reaction_ends[2];
+static struct {int on_reaction,yaw,valid,facing,air_hits,air_hit;uint32_t record;} reaction_ends[2];
 static int body_yaw(uint32_t actor) {
     uint32_t a=actor+0x908+12*68,b=actor+0x908+15*68;
     int32_t dx=(int32_t)psx_mod_read_word(b)-(int32_t)psx_mod_read_word(a),dz=(int32_t)psx_mod_read_word(b+8)-(int32_t)psx_mod_read_word(a+8);
@@ -121,17 +122,33 @@ void tekken3_dr_reaction_end_step(unsigned state) {
          * 2026-11-26). Each change to one keeps the body where it was; the turn to the opponent waits
          * for the pack's end. */
         int floor=on && record!=reaction_ends[p].record && tekken3_dr_ground_record(p,(unsigned)index);
+        /* Not a victim that leaves the reaction because it is hit again in the air (2026-12-08): that is
+         * a reaction starting, not one ending, and DR starts it on the heading as it stands, the body
+         * back at once on the new animation's own yaw. Kept where it was, every juggled victim fell 25 to
+         * 45 degrees off the line between the fighters, its legs out of the next hit's way: the victim of
+         * a launcher that turns the hips as it lifts (the Mishimas' electric: 31 degrees in 42 frames) fell
+         * 32 degrees off it after a second one, and Devil Jin's f,f+3 after two electrics, which catches in
+         * DR on the victim's last frame in the air, missed (measured on the bones of both games: the same
+         * fall frame for frame, the trunk on the line in DR). The engine counts the hit in the air (+0x94)
+         * as it starts the fall: the count goes up on the frame the record changes; the frame before is
+         * taken as well. */
+        int air_hits=state==TEKKEN3_SCREEN_FIGHT?(int16_t)psx_mod_read_half(them+0x94):0;
+        int air_hit=air_hits>reaction_ends[p].air_hits,hit_again=air_hit || reaction_ends[p].air_hit;
+        reaction_ends[p].air_hits=air_hits;reaction_ends[p].air_hit=air_hit;
         if(state==TEKKEN3_SCREEN_FIGHT && reaction_ends[p].on_reaction && (!on || floor) &&
            reaction_ends[p].valid && yaw!=0x7fffffff) {
             int jump=(int16_t)(uint16_t)(yaw-reaction_ends[p].yaw);
-            if(jump>=0x0e39 || jump<=-0x0e39) {
+            if(hit_again) {
+                if(jump>=0x0e39 || jump<=-0x0e39)
+                    LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u hit again in the air, not turned %d",(p^1)+1,(int)(int16_t)(uint16_t)-jump);
+            } else if(jump>=0x0e39 || jump<=-0x0e39) {
                 uint16_t turn=(uint16_t)-jump;
                 psx_mod_write_half(them+0x2c,(uint16_t)(psx_mod_read_half(them+0x2c)+turn));
                 psx_mod_write_half(them+0x0e,(uint16_t)(psx_mod_read_half(them+0x0e)+turn));
                 reaction_ends[p].facing=on || tekken3_ttt1_pack_v2(p)?0:90;
                 LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u turned %d",(p^1)+1,(int)(int16_t)turn);
             }
-            if(!on && !tekken3_ttt1_pack_v2(p))reaction_ends[p].facing=90;
+            if(!hit_again && !on && !tekken3_ttt1_pack_v2(p))reaction_ends[p].facing=90;
         }
         /* Then the facing goes to Tekken 3's own aim (+0x34), the short way: the opponent standing, the
          * opposite of him lying (a lying fighter faces away from him: the natives' get-ups after
@@ -189,43 +206,152 @@ int tekken3_dr_air_push(unsigned p) {
     return -1;
 }
 
-/* Each frame: a victim whose hits in the air (+0x94) went up while its opponent hits on an AIRPUSH
- * record (its frame at or past the record's first active, +0x54 -> +0x2D: the previous move's hit
- * can land on the record's first frame) gets that push on its arc's speed, spread over the curve's
- * frames (frames x velocity plus eight steps, over frames + 8). Not the push curve (+0x106..+0x110):
- * the arc is set twice for a hit, a hook round reaction_air_arc_setup came before the second, and a
- * second hit in the air did not move the victim by it. */
+/* Each frame: a victim whose hits in the air (+0x94) went up while its opponent hits on a record with an
+ * air card, or on an AIRPUSH record (its frame at or past the record's first active, +0x54 -> +0x2D: the
+ * previous move's hit can land on the record's first frame), gets that push curve on its arc's speed.
+ * Tekken 3 moves a victim in the air by the arc's speed (+0x98) on every frame of the arc
+ * (fighter_motion_update, its vertical speed +0x9C up by 6 each frame); DR moves it by the curve on the
+ * curve's own frames only, then by the arc alone (2026-12-22, measured in DR: a curve of 1470 over 13
+ * frames, then 36 a frame). The curve is played as DR plays it: on the arc's frame f the speed carries
+ * the step while f < n plus the curve's f-th value, the previous frame's part taken off. Spread over the
+ * whole flight (frames x velocity plus the eight values, over frames + 8, until 2026-12-22), the travel
+ * was right only for a flight of frames + 8: half as far again for a short curve in a long flight. The
+ * arc's frames are counted on its vertical speed's changes (a frozen arc holds the curve too). The
+ * curve stops at its end, when the victim lands, and when the engine sets the arc again (another hit:
+ * the arc's speed is not the one written). Not the push curve (+0x106..+0x110): the arc is set twice for
+ * a hit, a hook round reaction_air_arc_setup came before the second, and a second hit in the air did not
+ * move the victim by it. */
 static int16_t air_hits_seen[2];
+static struct {int on,frame,part;uint32_t curve;int16_t speed,fall;} air_curve[2];   /* by victim */
+/* What curve moves a fighter by on its frame f: the step while f < n, plus the f-th of its eight values. */
+static int air_curve_part(uint32_t curve,int f) {
+    int part=f<(int16_t)psx_mod_read_half(curve)?(int16_t)psx_mod_read_half(curve+2):0;
+    if(f>=0 && f<8)part+=(int16_t)psx_mod_read_half(curve+4+2*f);
+    return part;
+}
+/* The victim's arc speed with the curve's part of frame f in place of the previous frame's. */
+static void air_curve_frame(unsigned v,uint32_t them,int f) {
+    int part=air_curve_part(air_curve[v].curve,f);
+    int16_t speed=(int16_t)((int16_t)psx_mod_read_half(them+0x98)+part-air_curve[v].part);
+    psx_mod_write_half(them+0x98,(uint16_t)speed);
+    air_curve[v].frame=f;air_curve[v].part=part;air_curve[v].speed=speed;
+    air_curve[v].fall=(int16_t)psx_mod_read_half(them+0x9c);
+    if(f>=8 && f>=(int16_t)psx_mod_read_half(air_curve[v].curve)) {
+        air_curve[v].on=0;
+        LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u air push curve played to its end (frame %d)",v+1,f);
+    }
+}
+static void air_curve_stop(unsigned v,const char *why) {
+    if(!air_curve[v].on)return;
+    air_curve[v].on=0;
+    LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u air push curve stopped at frame %d: %s",v+1,air_curve[v].frame,why);
+}
+/* The end of a fall at a card's own vertical speed (B263). A reaction in the air has a frame to land on, its hold
+ * frame (MoveInfo +0x1B): the pose on the floor. Tekken 3 stretches the arc until the animation gets there
+ * (reaction_air_arc_setup), and has nothing to do as the victim lands. DR leaves the arc as the card's speed
+ * makes it, lands the victim at the height of the hips one frame before the hold frame, and goes to the hold
+ * frame at once. Without that a flight shorter than the reaction touched the floor in the middle of its spin,
+ * and the hips went back up by the height of that pose (from 45 to 654 in a frame, then 14 more frames of spin
+ * and a second fall). Only a fall that ends before the reaction gets there: a longer one is on its hold frame as
+ * it lands, and keeps the engine's landing, as does a card with no speed of its own. */
+static uint32_t card_fall[2];                 /* by victim: the reaction it falls on, 0 none */
+static void card_fall_start(unsigned v,uint32_t them) {
+    uint32_t move=psx_mod_read_word(them+TEKKEN3_ACTOR_MOVE);
+    int hold=psx_mod_read_byte(move+0x1b),height=hold>1?tekken3_ttt1_pose_height(psx_mod_read_word(move),hold-2):0;
+    int frame=(int16_t)psx_mod_read_half(them+TEKKEN3_ACTOR_FRAME),speed=(int16_t)psx_mod_read_half(them+0x9c);
+    /* the engine's arc from here to the floor: 6 more a frame, then the move (up is negative) */
+    for(int32_t y=(int32_t)psx_mod_read_word(them+4);frame<hold && (speed<=0 || y<0);frame++){speed+=6;y+=speed;}
+    if(frame>=hold-1)return;
+    card_fall[v]=move;
+    if(height>0)psx_mod_write_half(them+0x96,(uint16_t)height);
+}
+/* The engine has just landed this fighter (fighter_motion_update, its pose not read yet). */
+void tekken3_dr_landing(uint32_t actor) {
+    unsigned v=actor==tekken3_actor(1);
+    uint32_t move=psx_mod_read_word(actor+TEKKEN3_ACTOR_MOVE);
+    int from=(int16_t)psx_mod_read_half(actor+TEKKEN3_ACTOR_FRAME),hold;
+    if((v==0 && actor!=tekken3_actor(0)) || !card_fall[v])return;
+    if(move==card_fall[v] && from<(hold=psx_mod_read_byte(move+0x1b))) {
+        psx_mod_write_half(actor+TEKKEN3_ACTOR_FRAME,(uint16_t)hold);
+        psx_mod_write_half(actor+0x50,(uint16_t)hold);      /* the frame the root is read at */
+        LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u lands on frame %d of its reaction, on to frame %d",v+1,from,hold);
+    }
+    card_fall[v]=0;
+}
 void tekken3_dr_air_push_step(unsigned state) {
     for(unsigned p=0;p<2;p++) {
-        uint32_t me=tekken3_actor(p),them=tekken3_actor(p^1);
+        unsigned v=p^1;
+        uint32_t me=tekken3_actor(p),them=tekken3_actor(v);
         int16_t hits=(int16_t)psx_mod_read_half(them+0x94);
         /* a card kept at the hit waits for the victim's arc a few frames, no longer */
         int card=air_card_kept[p].age;
         if(card && ++air_card_kept[p].age>5)card=air_card_kept[p].age=0;
-        if(state!=TEKKEN3_SCREEN_FIGHT || !psx_mod_read_half(them+0x92)){air_hits_seen[p^1]=0;continue;}
-        if(hits<=air_hits_seen[p^1])continue;
-        air_hits_seen[p^1]=hits;
-        int v;
+        if(state!=TEKKEN3_SCREEN_FIGHT || !psx_mod_read_half(them+0x92)){
+            air_curve_stop(v,"down");air_hits_seen[v]=0;card_fall[v]=0;continue;
+        }
+        if(hits>air_hits_seen[v]){air_curve_stop(v,"hit again");card_fall[v]=0;}
+        if(air_curve[v].on) {
+            if((int16_t)psx_mod_read_half(them+0x98)!=air_curve[v].speed)air_curve_stop(v,"arc set again");
+            else if((int16_t)psx_mod_read_half(them+0x9c)!=air_curve[v].fall)air_curve_frame(v,them,air_curve[v].frame+1);
+        }
+        if(hits<=air_hits_seen[v])continue;
+        air_hits_seen[v]=hits;
+        int c;
         if(card) {
             /* The card's vertical speed for the arc the engine has just set up (+0x9C, positive is down);
              * 0 leaves the engine's formula, and a slam already has the engine's 400. */
             air_card_kept[p].age=0;
             if(air_card_kept[p].speed && (int16_t)psx_mod_read_half(them+0x9c)!=air_card_kept[p].speed)
                 psx_mod_write_half(them+0x9c,(uint16_t)(int16_t)air_card_kept[p].speed);
-            v=air_card_kept[p].curve;
+            if(air_card_kept[p].speed<0)card_fall_start(v,them);
+            c=air_card_kept[p].curve;
         } else {
-            v=tekken3_dr_air_push(p);
+            c=tekken3_dr_air_push(p);
             uint32_t info=psx_mod_read_word(me+0x54);
             int frame=(int16_t)psx_mod_read_half(me+0x58),first=psx_mod_read_byte(info+0x2d);
             if(!first || frame<first)continue;
         }
-        if(v<0)continue;
-        if((unsigned)v*2>=0xce8-0x75c)v+=(int)(tekken3_ttt1_push_shift(p)/2);
-        uint32_t curve=tekken3_ttt1_push_base()+(uint32_t)v*2;
+        if(c<0)continue;
+        if((unsigned)c*2>=0xce8-0x75c)c+=(int)(tekken3_ttt1_push_shift(p)/2);
+        uint32_t curve=tekken3_ttt1_push_base()+(uint32_t)c*2;
         int n=(int16_t)psx_mod_read_half(curve),total=n*(int16_t)psx_mod_read_half(curve+2);
         for(unsigned k=0;k<8;k++)total+=(int16_t)psx_mod_read_half(curve+4+2*k);
-        if(n+8<=0 || total<=0)continue;
-        psx_mod_write_half(them+0x98,(uint16_t)((int16_t)psx_mod_read_half(them+0x98)+total/(n+8)));
+        if(total<=0)continue;
+        air_curve[v].on=1;air_curve[v].curve=curve;air_curve[v].part=0;
+        LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u air push curve %d: %d frames at %d, then %d %d %d %d %d %d %d %d",v+1,c,n,
+                  (int16_t)psx_mod_read_half(curve+2),(int16_t)psx_mod_read_half(curve+4),(int16_t)psx_mod_read_half(curve+6),
+                  (int16_t)psx_mod_read_half(curve+8),(int16_t)psx_mod_read_half(curve+10),(int16_t)psx_mod_read_half(curve+12),
+                  (int16_t)psx_mod_read_half(curve+14),(int16_t)psx_mod_read_half(curve+16),(int16_t)psx_mod_read_half(curve+18));
+        air_curve_frame(v,them,0);
+    }
+}
+/* What is left of a launcher's push ends as its victim is hit again in the air, for a pack that asks for it
+ * (DRV2's bit 2, tools/psp/dr_v2/assemble.py R514: Paul's, 2026-12-24). A push is a number of frames at one
+ * speed (+0x106, +0x108). DR takes it off as it sets the arc of a victim hit in the air; Tekken 3
+ * (reaction_air_arc_setup) leaves it, and the victim went on away from the attacker under the next hits: up to
+ * 320 units after Paul's launcher, past the reach of his palm (4 hits in DR, 3 here). Not for a slam (+0x90 at
+ * 1), whose push is its own, set with its arc. The count of the hits in the air (+0x94) is read as the
+ * victim's motion starts, after the hit has set everything and before the push moves it. */
+static int16_t push_hits_seen[2];
+void tekken3_dr_left_push(uint32_t actor) {
+    unsigned v=actor==tekken3_actor(1);
+    if(!tekken3_ttt1_air_hit_ends_push(v^1))return;
+    int16_t hits=(int16_t)psx_mod_read_half(actor+0x94),left=(int16_t)psx_mod_read_half(actor+0x106);
+    if(hits>push_hits_seen[v] && left>0 && psx_mod_read_half(actor+0x90)!=1) {
+        psx_mod_write_half(actor+0x106,0);
+        LOG_TRACE(TEKKEN3_TRACE_DR_REACTION_END,"P%u push ended by hit %d in the air, %d frames at %d left",v+1,hits,left,
+                  (int16_t)psx_mod_read_half(actor+0x108));
+    }
+    push_hits_seen[v]=hits;
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(dr_reactions,air_card_kept); TEKKEN3_KEEP(dr_reactions,reaction_ends);
+    TEKKEN3_KEEP(dr_reactions,push_hits_seen);
+    TEKKEN3_KEEP(dr_reactions,air_hits_seen); TEKKEN3_KEEP(dr_reactions,air_curve);
+    TEKKEN3_KEEP(dr_reactions,card_fall);
+    for(unsigned p=0;p<2;p++) {
+        tekken3_state_stale(&airs[p].generation);tekken3_state_stale(&grounds[p].generation);
+        tekken3_state_stale(&air_pushes[p].generation);
     }
 }

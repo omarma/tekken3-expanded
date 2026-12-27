@@ -5,6 +5,8 @@
 #include "tekken3_t3_roster.h"
 #include "tekken3_ttt1_mod_internal.h"
 #include "tekken3_cine.h"
+#include "mod_plugins.h"
+#include "tekken3_state.h"
 
 /* Yoshimitsu's sword glow (0x8003172C: actor +0x18 == 4, or Mokujin on
  * his moves) follows the native ID, which an Embu guest keeps: none for a
@@ -56,7 +58,14 @@ void __wrap_func_8003172C(CPUState *cpu) {
      * stop at a slice and go on later from a continuation, which reads them then. The PS1
      * points are kept the first time and put back for any other actor. */
     static uint32_t stock[8];
+    TEKKEN3_KEEP_HERE("glows.sword.stock",stock);
     static int kept,changed;
+    TEKKEN3_KEEP_HERE("glows.sword.changed",changed);
+    TEKKEN3_KEEP_HERE("glows.sword.kept",kept);
+    /* Not on the cinematic engine's extra actors: the glow's packets are the
+     * player's (0x8009BC88), linked twice they would loop. */
+    extern int tekken3_cine_actor_drawing;
+    if((cpu->pc==0 || cpu->pc==0x8003172c) && tekken3_cine_actor_drawing) { cpu->pc=cpu->gpr[31];return; }
     if(cpu->pc==0 || cpu->pc==0x8003172c) {
         int ttt1=0;
         for(unsigned p=0;p<2;p++)if(cpu->gpr[4]==tekken3_actor(p) && tekken3_ttt1_guest_skeleton(p)) {
@@ -228,4 +237,9 @@ static void glow_follow_limb(CPUState *cpu) {
         }
     }
     __real_func_800707F4(cpu);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(glows,dr_spark_mark); TEKKEN3_KEEP(glows,glow_head); TEKKEN3_KEEP(glows,spark_light);
+    TEKKEN3_KEEP(glows,glow_dr); TEKKEN3_KEEP(glows,spark_light_held);
 }

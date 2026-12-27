@@ -58,6 +58,7 @@
 #include "tekken3_ttt1_roster.h"
 #include "tekken3_ttt1_mod.h"
 #include "tekken3_cine.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -201,6 +202,7 @@ static int load(void) {
     if(!pack.pack || !pack.upper || !psx_mod_gpu_high_vram_ready()) return 0;
     uint32_t n=0;
     unsigned char *relocs=read_file("wolf.relocs",&n);
+    free(pack.model);
     pack.model=read_file("wolf.3dm",&pack.model_size);
     if(!pack.model || !relocs || n%4 || n/4>sizeof pack.relocs/4 || pack.model_size<HEADER ||
        tekken3_rd32(pack.model)!=ROWS || tekken3_rd32(pack.model+8)!=0x4b4d4433 || tekken3_rd32(pack.model+16)!=0x5f8) {
@@ -215,11 +217,13 @@ static int load(void) {
         }
     }
     free(relocs);
-    pack.memory=psx_mod_alloc_guest_memory(pack.model_size,16);
-    pack.gpu=psx_mod_alloc_gpu_dma_memory(2*PACKETS+2*2*SPRITES*SPRITE,16);
-    for(unsigned p=0;p<2;p++) wolves[p].actor=psx_mod_alloc_guest_memory(TEKKEN3_ACTOR_SIZE,16);
+    /* The blocks are the state's after a load (tekken3_state.h), their source of the upper half with them. */
+    int new_gpu=!pack.gpu;
+    if(!pack.memory) pack.memory=psx_mod_alloc_guest_memory(pack.model_size,16);
+    if(new_gpu) pack.gpu=psx_mod_alloc_gpu_dma_memory(2*PACKETS+2*2*SPRITES*SPRITE,16);
+    for(unsigned p=0;p<2;p++) if(!wolves[p].actor) wolves[p].actor=psx_mod_alloc_guest_memory(TEKKEN3_ACTOR_SIZE,16);
     if(!pack.memory || !pack.gpu || !wolves[0].actor || !wolves[1].actor ||
-       !psx_mod_gpu_high_vram_source(pack.gpu,2*PACKETS+2*2*SPRITES*SPRITE)) {
+       (new_gpu && !psx_mod_gpu_high_vram_source(pack.gpu,2*PACKETS+2*2*SPRITES*SPRITE))) {
         LOG_ERROR("no memory left"); return 0;
     }
     for(uint32_t i=0;i<pack.model_size;i+=4) psx_mod_write_word(pack.memory+i,tekken3_rd32(pack.model+i));
@@ -658,4 +662,17 @@ void tekken3_ttt1_wolf_after_actor(CPUState *cpu,uint32_t actor) {
 
 PSX_MOD_CONSTRUCTOR(register_ttt1_wolf) {
     (void)psx_mod_register_activation_plugin("tekken3.ttt1-characters",wolf_activate);
+}
+/* A loaded state's blocks may be another launch's, or older than the model written here: the model
+ * is written again and the wolves wired again when next drawn. */
+static void after_state_load(Tekken3StateLoad load) {
+    (void)load;
+    pack.tried=pack.ok=0; pack.uploaded=0;
+    for(unsigned p=0;p<2;p++) { wolves[p].live=0; wolves[p].built_from=0; }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(wolf,pack.memory); TEKKEN3_KEEP_BLOCK(wolf,pack.gpu);
+    TEKKEN3_KEEP_BLOCK(wolf,wolves[0].actor); TEKKEN3_KEEP_BLOCK(wolf,wolves[1].actor);
+    tekken3_state_after(after_state_load);
 }

@@ -7,12 +7,14 @@
 #include "tekken3_cine.h"
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_arcade_stages.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define LOG_MODULE "TTT1 models"
 #include "tekken3_log.h"
+#include "mod_plugins.h"
 
 /* The costume's beam origin (read_beam) in the world for the fighter drawn with the
  * costume (the head's bone: its matrix at actor + 0x8F4 + 2 * 68, its position 0x14
@@ -237,6 +239,7 @@ void tekken3_ttt1_accessory_rotation(uint32_t destination,uint32_t row) {
  * mode (+12, 2 in TTT1 only) to 0: T3 reads mode 1 with its own tables. */
 static uint32_t swing_block(unsigned player,unsigned bone) {
     static uint32_t blocks;              /* 2 players x 4 bones x 16 bytes */
+    TEKKEN3_KEEP_BLOCK_HERE("accessories.swing_block.blocks",blocks);
     GuestModel *m=&tekken3_ttt1_models[player];
     if(bone<18 || bone>21 || !m->swings[bone-18])return 0;
     if(!blocks && !(blocks=psx_mod_alloc_guest_memory(2*4*16,16)))return 0;
@@ -514,4 +517,8 @@ void __wrap_func_80037CBC(CPUState *cpu) {
         }
     }
     __real_func_80037CBC(cpu);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(accessories,accessory_tip); TEKKEN3_KEEP(accessories,tekken3_ttt1_extra_tick);
 }

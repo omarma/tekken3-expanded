@@ -15,11 +15,12 @@
  * moveset. True Ogre (ID 20) on either side makes the fight the game's dark
  * arena (0x800AFAA0, 0x80050F5C; Arcade: Ogre's arena 6, decided again when
  * the cutscene reloads Ogre as True Ogre): the same rules decide, a TTT
- * stage is drawn at night as TTT draws its stages with True Ogre in a team,
- * Tekken 3's stays the PS1's dark arena (B124, GH#172, design choices of
- * 2026-10-28). But True Ogre as Arcade's CPU, the boss, keeps 1.4.0's rule:
+ * stage is drawn at night as TTT draws its stages with True Ogre in a team
+ * (B124, GH#172, design choices of 2026-10-28), Tekken 3's at night too
+ * (F54, design choice of 2026-12-24; before, the PS1's black arena). But
+ * True Ogre as Arcade's CPU, the boss, keeps 1.4.0's rule for the stage:
  * TTT's stage 14, Unknown's, as it is, in TTT, T3 or 14 in RANDOM, his
- * Tekken 3 stage in AUTO and T3. A Continue fights the same fight again: it
+ * Tekken 3 stage, at night, in AUTO and T3. A Continue fights the same fight again: it
  * keeps its stage. Gon's arena 13 (Roger and Alex's too) and Dr. B's 14 have no TTT
  * stage of their own (B122, GH#171, design choice of 2026-10-27): Gon's
  * takes Eddy-A by day (13), Dr. B's Nina's (9), as any arena does in TTT,
@@ -51,6 +52,7 @@
 #include "mod_plugins.h"
 #include "tekken3_game.h"
 #include "tekken3_context.h"
+#include "tekken3_state.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -267,7 +269,7 @@ void tekken3_stage_source_tick(void) {
 
 /* The game's own stage: nothing decided, another mode, another arena than
  * the decided one, Gon's or Dr. B's (when they keep it), the dark arena with
- * Tekken 3's stage decided (a TTT stage is drawn there at night, B124). */
+ * Tekken 3's stage decided (drawn at night by the stage engine itself, F54). */
 static int own_stage(void) {
     int arena = psx_mod_read_half(TEKKEN3_ARENA);
     return decided < 0 || !deciding_mode(tekken3_mode()) || arena != decided_arena ||
@@ -279,3 +281,10 @@ int tekken3_stage_arena(void) { return own_stage() ? -1 : psx_mod_read_half(TEKK
 int tekken3_stage_true_ogre_boss(void) { return tekken3_stage_source() == TEKKEN3_STAGE_TTT && decided_boss; }
 int tekken3_stage_ttt_stage(void) { return tekken3_stage_source() == TEKKEN3_STAGE_TTT ? decided_stage : -1; }
 unsigned tekken3_stage_decisions(void) { return decisions; }
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(stage_source,decided); TEKKEN3_KEEP(stage_source,decided_stage);
+    TEKKEN3_KEEP(stage_source,decided_arena); TEKKEN3_KEEP(stage_source,decided_moved);
+    TEKKEN3_KEEP(stage_source,decided_boss); TEKKEN3_KEEP(stage_source,moving);
+    TEKKEN3_KEEP(stage_source,decisions);
+}

@@ -6,11 +6,13 @@
 #include "gpu_render.h"
 #include "tekken3_ttt1_assets.h"
 #include "mod_memory.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define LOG_MODULE "Move list"
 #include "tekken3_log.h"
+#include "mod_plugins.h"
 
 /* As guest_player (tekken3_ttt1_mod_internal.h), and a native's own TTT1
  * model, of the last fight's actor until the next fight's is loaded: the move
@@ -51,9 +53,16 @@ static int actor_native_model(unsigned player) {
 enum { ICON_X=384, ICON_Y=224, ICON_W=35, ICON_H=32, ICON_NX=MOVE_X0, ICON_NY=MOVE_ICONS_Y };
 static uint16_t icon_sheet[ICON_W*ICON_H], icon_costume[ICON_W*ICON_H], icon_under[ICON_W*ICON_H];
 static int icon_saved, icon_moved, icon_seen;
+static void icon_alias(int on) {
+    if(on)psx_mod_gpu_texture_alias(1,ICON_X/64,0,ICON_Y,ICON_W*4-1,ICON_Y+ICON_H-1,384,504,1023,510,
+                                    ICON_NX/64,ICON_NY-ICON_Y);
+    else psx_mod_gpu_texture_alias(0,0,0,0,0,0,0,0,0,0,0,0);
+}
+/* The alias is the renderer's and no state holds it: after a load, declared as the loaded game has it. */
+static void icon_after_state_load(Tekken3StateLoad load) { (void)load; icon_alias(icon_moved); }
 static void icon_release(void) {
     if(!icon_moved)return;
-    psx_mod_gpu_texture_alias(0,0,0,0,0,0,0,0,0,0,0,0);
+    icon_alias(0);
     gr_vram_transfer_in(ICON_NX,ICON_NY,ICON_W,ICON_H,icon_under);
     icon_moved=0;
 }
@@ -98,6 +107,7 @@ static unsigned icon_hold(void) {
  * for the rest of state 8. */
 void tekken3_ttt1_icon_tick(void) {
     static unsigned away;
+    TEKKEN3_KEEP_HERE("practice.icon_tick.away",away);
     unsigned state=tekken3_screen();
     int fight=state==8 && (icon_moved || tekken3_phase()>=TEKKEN3_FIGHT_PHASE_READY);
     int on=icon_saved && fight && actor_grafted(0) && tekken3_ttt1_original_base[0];
@@ -107,8 +117,7 @@ void tekken3_ttt1_icon_tick(void) {
         /* Rewritten at each fight: loading screens may use the spot. */
         gr_vram_transfer_out(ICON_NX,ICON_NY,ICON_W,ICON_H,icon_under);
         gr_vram_transfer_in(ICON_NX,ICON_NY,ICON_W,ICON_H,icon_sheet);
-        psx_mod_gpu_texture_alias(1,ICON_X/64,0,ICON_Y,ICON_W*4-1,ICON_Y+ICON_H-1,384,504,1023,510,
-                                  ICON_NX/64,ICON_NY-ICON_Y);
+        icon_alias(1);
         icon_moved=1;
     } else if(!on)icon_release();
 }
@@ -332,7 +341,9 @@ static void combo_reshow(uint32_t block,unsigned player) {
 }
 void tekken3_ttt1_combo_tick(void) {
     static int shown=-2;
+    TEKKEN3_KEEP_HERE("practice.combo_tick.shown",shown);
     static unsigned shown_generation;
+    TEKKEN3_KEEP_HERE("practice.combo_tick.shown_generation",shown_generation);
     if(tekken3_screen()!=TEKKEN3_SCREEN_FIGHT || psx_mod_read_byte(TEKKEN3_MODE)!=TEKKEN3_MODE_PRACTICE)return;
     if(!combo_memory && !(combo_memory=psx_mod_alloc_guest_memory(COMBO_MEMORY,16)))return;
     for(unsigned p=0;p<2;p++)combo_load(p);
@@ -412,4 +423,15 @@ void tekken3_ttt1_attack_label_tick(void) {
     for(unsigned i=0;i<LABEL_WORDS;i++)
         if(psx_mod_read_word(LABEL_SITE+i*4)!=label_stock[i])return;   /* patched, or not this overlay */
     for(unsigned i=0;i<LABEL_WORDS;i++)psx_mod_write_code_word(LABEL_SITE+i*4,label_bits[i]);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(practice,icon_sheet); TEKKEN3_KEEP(practice,icon_costume); TEKKEN3_KEEP(practice,icon_under);
+    TEKKEN3_KEEP(practice,icon_saved); TEKKEN3_KEEP(practice,icon_moved); TEKKEN3_KEEP(practice,icon_seen);
+    TEKKEN3_KEEP(practice,movelist); TEKKEN3_KEEP(practice,movelist_size);
+    TEKKEN3_KEEP(practice,movelist_prefix); TEKKEN3_KEEP(practice,combo_file);
+    TEKKEN3_KEEP(practice,combo_size); TEKKEN3_KEEP(practice,combo_prefix);
+    TEKKEN3_KEEP(practice,combo_generation); TEKKEN3_KEEP(practice,combo_key);
+    TEKKEN3_KEEP_BLOCK(practice,combo_memory);
+    tekken3_state_after(icon_after_state_load);
 }

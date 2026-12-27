@@ -3,8 +3,8 @@
 From the character's measured table (dr/<key>/moveset/sounds.json, tools/psp/dr_move_sounds.py), the
 same rules as the first chain's:
 
-- the cry: the one the move's sound list names (0x20nn: attack cry n), else on an attack DR's own
-  draw of an attack cry;
+- the cry: the one the move's sound list names (0x20nn: attack cry n; 0x23E7: none, R506), else on an
+  attack DR's own draw of an attack cry;
 - the impact of a hit: DR's sound for the move (measured), else the table's rule by hitting limb
   (punch, kick) and damage: a marked sound of the pack's .jus;
 - the timed sounds of a move (property 0x815A at a frame: throws, follow-ups): an event script of the
@@ -14,11 +14,14 @@ same rules as the first chain's:
   record's own script (who plays a sample does not matter); a cry goes on the script of the record
   the victim plays, at the same frame, so that it is said in the victim's voice; a K.O. cry asked of
   the other fighter as well (R197);
+- a sound DR plays at a frame of the move and names nowhere in its file, measured (R508: `at` of the
+  table's `moves`, [[frame, sound]]; a take-off, the grab of a tackle);
 - a voice line (property 0x815E at a frame, 0xccnn: line nn of the container of DR character cc, the
   character's own number: Jin 0x09nn, Paul 0x00nn; 0x80DD beside it is the same line's number in
   the game): the pack's sound LINE + nn started there and stopped on the pose's last frame (not at
   DR's 0x80DE); the high byte is the container's (the character's), and a 0x815E DR does not fire
-  at its frame (0x8000 | n) is said at the frame of 0x80DD.
+  at its frame (0x8000 | n) is said at the frame of 0x80DD. R311 (DR_PACK ENTRY_FRAMES): 0x8000 | n is n
+  frames after the entry into the move, and the line is said there. R409 (DR_PACK LINES_SAID_WHOLE, moves by name): no stop.
 
 A move of more than 255 frames is cut into records (R28): each timed sound, voice line and cry of the
 other fighter goes on the record that holds its frame, counted from that record's start, in an event
@@ -39,10 +42,11 @@ import dr_move_sounds as MS
 
 TIMED = 0x815A
 OTHER = 0x815B                       # the same for the other fighter
+PAIR = 0x8159                        # the same once for the two (the answer to a parry), only for a code of the table's `timed`
 LINE, LINE_STOP, LINE_NUMBER = 0x815E, 0x80DE, 0x80DD
 # A line's loudness in the pack (dBFS of its active part). The engine mixes a pack's sounds at twice their
-# level and the cries at a quarter: -21 here is -15 at the output, 6 to 7 dB over the cries and 4 to 5
-# under the announcer's name. The first level, the cries' own (the first chain's gains, 0.2 and half that
+# level and the cries at a quarter: -21 here is -15 at the output, 6 to 7 dB over the cries and
+# about the announcer's name. The first level, the cries' own (the first chain's gains, 0.2 and half that
 # for an entrance), was judged too low (2026-11-29).
 LINE_LEVEL = -21.0
 SCRIPT = 0x8000                      # a sound-list entry that names an event script
@@ -70,6 +74,21 @@ def victim(a, move):
     return found.pop() if len(found) == 1 else None
 
 
+def next_steps(a, held):
+    """R231: {move: the victim's} for the second step of a paired throw, which no reaction list names. Both sides go
+    on by themselves at the same frame, the thrower by an entry with no input and no condition, his victim by the
+    end of the move: the two moves they go on to are played together."""
+    m, out = a.m, {}
+    for move, v in held.items():
+        if v is None: continue
+        on = next((c for c in m.cancels(move) if c.command == 0 and not c.conditions and c.start == c.end), None)
+        if on is None or on.start != m.moves[v].frames: continue
+        mine, theirs = m.resolve(on.move), m.end(v)
+        if theirs != m.stance and theirs in a.rec_of and mine in held and held[mine] is None: out[mine] = theirs
+    return out
+
+
+NO_CRY = 999                         # R506: the attack cry 0x23E7 says nothing in DR, and stops its draw of a cry
 CRIES = (2, 3, 4)                    # attack, hurt and K.O. cries: said in the voice of who plays the record
 
 
@@ -94,6 +113,7 @@ def apply(assembly, first_script):
     a.lines = {}                                 # voice line -> its loudness (files())
     theirs = collections.defaultdict(list)       # move -> (frame, cry) the move the other fighter plays asks of it
     held = {move: victim(a, move) for move in a.rec_of}
+    held.update(next_steps(a, held))
     holder = {v: move for move, v in held.items() if v is not None}
     for move in a.rec_of:
         for frame, pid, value in m.properties(move):
@@ -108,7 +128,8 @@ def apply(assembly, first_script):
         kick = attack and (rec.words[10] & 0xff) >= KICK_BONES
         new, cry = [], None
         forced = [v for v in voiceclip(m, move) if v >> 12 == 2]
-        if forced: cry = forced[0]
+        if forced and forced[0] & 0xfff == NO_CRY: a.cover.add('sounds', 'converted', 'R506', name, 'no cry, as its list asks')
+        elif forced: cry = forced[0]
         elif attack: cry = MS.DR_DRAW
         if attack and damage < 16384:
             impact = own.get('impact')
@@ -118,6 +139,7 @@ def apply(assembly, first_script):
         raw = []                                 # (frame in the whole move, entry without its frame)
         props, last = m.properties(move), max(len(rec.poses) - 1, 1)
         for frame, pid, value in props:
+            if pid == LINE and frame & 0x8000 and a.entry_frames: frame &= 0x1fff       # R311
             if pid == LINE and frame & 0x8000:
                 # A line DR does not fire at its own frame (0x8000 | n: the move's start, not read) is
                 # said at the frame of the line's number in the game (0x80DD) in the same move.
@@ -136,9 +158,13 @@ def apply(assembly, first_script):
                 n = value & 0xff
                 line = MS.MARK | (MS.SND.LINE + n)
                 raw.append((frame, 1 << 12 | (1 << 12 | line) << 16))
-                if not getattr(rec, 'more', None): raw.append((last, 1 << 12 | line << 16))
+                # R409 (DR_PACK LINES_SAID_WHOLE): the pose named gets none either: its line, longer than the frames
+                # shown of an entrance (R220, R308), ends in the fight's first moments.
+                if name in a.lines_said_whole: a.cover.add('sounds', 'converted', 'R409', name, 'its line said to its end, past the pose')
+                elif not getattr(rec, 'more', None): raw.append((last, 1 << 12 | line << 16))
                 a.lines[n] = LINE_LEVEL
                 continue
+            if pid == PAIR and f'{value:#06x}' in table['timed']: pid = TIMED
             if pid not in (TIMED, OTHER) or (pid == OTHER and (not value or value >> 12 in CRIES)): continue
             code = value >> 12
             timed = table['timed'].get(f'{value:#06x}') or (f'c{value & 0xfff}' if code in (1, 6, 7) else None)
@@ -146,11 +172,17 @@ def apply(assembly, first_script):
             elif timed in index: raw.append((frame, 1 << 12 | mark(7, timed) << 16))
             else: left[f'{value:#06x}'] += 1
         raw += [(f, 1 << 12 | v << 16) for f, v in theirs.get(move, ())]
+        raw += [(f, 1 << 12 | mark(7, n) << 16) for f, n in own.get('at', ())]
         pieces = pieces_of(rec)
         events, later = [], collections.defaultdict(list)
         for frame, entry in raw:
             k = min(max(frame - 1, 0) // 255, len(pieces) - 1)
             at = min(max(1, frame - 255 * k), pieces[k])
+            # R222: the engine starts a win pose's script on the pose's second frame (its script clock is set
+            # to the frame it is read at, less one): an entry at frame 1 was never said (a line, 2026-12-21).
+            if not k and at == 1 and rec in getattr(a, 'win_poses', ()):
+                at = min(2, pieces[0])
+                a.cover.add('sounds', 'converted', 'R222', name, 'an entry at frame 1 of a win pose, said at frame 2')
             (later[k] if k else events).append(at | entry)
         rec.later_sounds = {}
         if not attack and not events and not later and cry is None: continue

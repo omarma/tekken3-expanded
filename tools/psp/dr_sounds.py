@@ -178,11 +178,17 @@ JUV = 0x3156554a                                 # 'JUV1'; the .jus magic is tak
 CATEGORIES = {'attack': 2, 'damage': 3, 'ko': 4, 'victory': 5}
 
 
-# The TTT1 guests' levels, which every DR pack is brought to (its name, cries and laser sound): RMS of a sound's
+# The levels every DR pack is brought to, the TTT1 guests' for its cries and laser sound: RMS of a sound's
 # active part (20 ms windows over -45 dBFS), dBFS, median of the installed guests (2026-11-25: DR's name
 # played about 5 dB over TTT1's, its laser 5.5 dB and its cries 2.4 dB under).
-TTT1_LEVEL = {'name': -16.8, 'cry': -10.9, 'laser': -24.6}
+# The name goes between the two announcers it is heard beside: at TTT1's own level (-16.8) DR's, a brighter
+# voice, was heard 6 dB over Tekken 3's and 1.7 dB over TTT1's (loudest 100 ms, K-weighted: medians -7.5,
+# -13.6 and -9.2 dB, 2026-12-26).
+TTT1_LEVEL = {'name': -22.0, 'cry': -10.9, 'laser': -24.6}
 KNEE = 0.75                                      # soft limiter: linear below 75 % of full scale
+# Highest peak of a voice in the .jus (the announced name, a voice line): the engine mixes the .jus at twice its
+# level (src/tekken3_ttt1_sfx.c, TEKKEN3_TTT1_SFX_VOLUME 200), so past half of full scale it goes out clipped.
+CEILING = 0.49
 
 
 def loudness(x):
@@ -213,6 +219,15 @@ def fit(clips, level):
     return out
 
 
+def under_ceiling(pcm):
+    """PCM s16 (bytes) turned down as a whole when its peak is past CEILING, else as it is."""
+    import numpy as np
+    x = np.frombuffer(pcm, '<i2').astype(np.float64)
+    peak = np.abs(x).max() / 32768 if len(x) else 0
+    if peak <= CEILING: return pcm
+    return np.round(x * (CEILING / peak)).astype('<i2').tobytes()
+
+
 def table(key):
     import json
     f = HERE.parents[1] / 'dr' / key / 'moveset' / TABLE
@@ -239,7 +254,7 @@ def samples(disc, t):
 def announcer(disc, t):
     bank = disc.file(ANNOUNCER)
     a, z = split(bank)[t['announcer']]
-    return fit([resample(decode(bank[a:z]), ANNOUNCER_RATE)], 'name')[0]
+    return under_ceiling(fit([resample(decode(bank[a:z]), ANNOUNCER_RATE)], 'name')[0])
 
 
 def juv(clips, t):
@@ -316,7 +331,7 @@ def jus(base, laser, name, lines=(), gains=(), extra=None):
     for n, pcm in enumerate(lines):
         g = gains[n] if n < len(gains) else 1.0
         x = np.clip(np.round(np.frombuffer(pcm, '<i2').astype(np.float64) * g), -32768, 32767).astype('<i2')
-        entries[LINE + n] = (entries[SFX.NAME][0], x.tobytes())
+        entries[LINE + n] = (entries[SFX.NAME][0], under_ceiling(x.tobytes()))
     for index, pcm in (extra or {}).items(): entries[index] = (entries[SFX.NAME][0], pcm)
     blob = bytearray(32 + 16 * len(entries))
     for i, index in enumerate(sorted(entries)):

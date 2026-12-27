@@ -93,6 +93,10 @@ int psx_mod_gpu_high_vram_upload(int x, int y, int w, int h,
                                  const uint16_t* pixels);
 int psx_mod_gpu_high_vram_source(uint32_t address, uint32_t size);
 int psx_mod_gpu_high_vram_ready(void);
+/* For a mod's save states: the sources named so far as lo, hi pairs (at most
+ * `room` pairs written; the count is returned), and a saved list given back. */
+int psx_mod_gpu_high_vram_sources(uint32_t *pairs, int room);
+void psx_mod_gpu_high_vram_set_sources(const uint32_t *pairs, int count);
 
 /*
  * Finer copies of a sprite's texture, in the upper half. A variable-size
@@ -162,6 +166,18 @@ void psx_mod_gpu_sprite_hd_region_clear(unsigned slot);
 void psx_mod_audio_state_register(uint32_t (*bytes)(void),
                                   void (*write)(uint8_t* out),
                                   int (*read)(const uint8_t* in, uint32_t len));
+
+/*
+ * A mod's own variables in save states (BS_SEC_MOD_STATE): what its host
+ * code holds about the game in progress, which the game's memory and the
+ * mod's memory do not say. bytes: their size now, 0 for no section; write
+ * fills that many bytes; read restores them, after every other section, and
+ * returns 0 to reject the load. A state without the section calls read with
+ * NULL and 0 once its other sections are applied. One mod.
+ */
+void psx_mod_state_register(uint32_t (*bytes)(void),
+                            void (*write)(uint8_t* out),
+                            int (*read)(const uint8_t* in, uint32_t len));
 
 /* Current per-side widescreen reveal in native game pixels (zero at 4:3). */
 int32_t psx_mod_widescreen_x_margin(void);

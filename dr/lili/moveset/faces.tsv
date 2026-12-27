@@ -1,0 +1,9 @@
+# The face expressions of the win poses (tools/psp/dr_v2/faces.py): DR move, first and last frame of the move,
+# the expression of the costume's .face. Read on DR's own pictures, 2026-12-24. 2 eyes closed
+Mn_Win_A	58	62	2	# a blink
+Mn_Win_A	117	122	2	# a blink
+Mn_Win_B	1	90	2	# she looks down at her hands
+Mn_Win_C_n	138	164	2	# eyes closed
+Mn_Win_D	2	23	2	# lids down at the start
+Mn_Win_D	138	147	2	# a long blink
+Mn_Win_D	343	350	2	# a long blink

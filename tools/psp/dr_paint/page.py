@@ -57,6 +57,29 @@ def palette(c5, n, weight=None):
     return pal, lab[inv]
 
 
+def apart(c, C, hue):
+    """How far the colours c (n, 3) are from the colours C (k, 3), both in levels of the console: (n, k)."""
+    d = c[:, None] - C[None]
+    return (d ** 2 * METRIC).sum(-1) + hue * ((d[..., 0] - d[..., 1]) ** 2 + (d[..., 1] - d[..., 2]) ** 2)
+
+
+def palette_even(rgb, n, hue, weight=None):
+    """As palette(), for skin, from the colours before they are rounded (0..255). A channel has 32 levels: rounded each on
+    its own, the three of a skin that only gets lighter step at different places, and it comes out in pink and in yellow
+    patches. Here a difference of hue (between two channels) counts `hue` times more, so a texel takes a colour of its
+    own hue, a little lighter or darker. The n colours are taken one by one, each the one that helps the most."""
+    c = np.asarray(rgb, float).reshape(-1, 3) * 31.0 / 255.0; w = np.ones(len(c)) if weight is None else np.asarray(weight, float).reshape(-1)
+    U, inv = np.unique(np.rint(c * 8).astype(int), axis=0, return_inverse=True); inv = inv.reshape(-1); cnt = np.bincount(inv, weights=w); U = U / 8.0
+    near = (np.floor(U)[:, None] + np.array([[r, g, b] for r in (0, 1) for g in (0, 1) for b in (0, 1)])).reshape(-1, 3)
+    C = np.unique(np.clip(near, 0, 31).astype(int), axis=0); D = apart(U, C, hue)
+    took = []; best = np.full(len(U), np.inf)
+    for _ in range(min(n, len(C))):
+        k = int((np.minimum(best[:, None], D) * cnt[:, None]).sum(0).argmin())
+        if k in took: break
+        took.append(k); best = np.minimum(best, D[:, k])
+    took = sorted(took); return C[took], D[:, took].argmin(1)[inv]
+
+
 def error(rgb, pal, idx):
     """Colour error of a quantised image against its source rgb (m, 3) 0..255: (mean |difference| per channel,
     99th percentile of the largest channel difference)."""

@@ -27,6 +27,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_cine.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -276,8 +277,10 @@ bad:
  * (tools/ttt1_stage_roster.py engine_text, from tools/data/ttt1_characters.json). Its loading
  * screen's tint, its Tekken Force bosses, whether it may be the hidden boss of stage 9, the reach
  * of its fists' Supercharge glows ("fist_reach <n>"), the TTT stage it fights on whatever its arena
- * ("ttt_stage <n>"), its place in Mokujin's DR draw, its lasers' beams and those the CPU side-steps
- * ("dodge <type>"). Without the file: none of them, and 0 returned. */
+ * ("ttt_stage <n>"), how far its elbows keep the opponent ("push <radius>"), how large the two
+ * bodies are to each other in its fights ("bodies <percent>"), its place in Mokujin's
+ * DR draw, its lasers' beams and those the CPU side-steps ("dodge <type>"). Without the file: none
+ * of them, and 0 returned. */
 static int engine_load(Tekken3Guest *g) {
     const char *root=tekken3_ttt1_asset_root();char path[4096];
     if(!root || snprintf(path,sizeof path,"%s/%s-engine.txt",root,g->data_prefix)>=(int)sizeof path)return 0;
@@ -297,6 +300,14 @@ static int engine_load(Tekken3Guest *g) {
         else if(n==9 && !strncmp(word,"ttt_stage",9)) {
             char *end;long s=strtol(p,&end,10);
             if(end!=p && s>=0 && s<=14)g->ttt_stage=(int)s;       /* TTT stages 0..14 */
+        }
+        else if(n==4 && !strncmp(word,"push",4)) {
+            long r=strtol(p,NULL,10);
+            if(r>0 && r<=480)g->push=(int)r;
+        }
+        else if(n==6 && !strncmp(word,"bodies",6)) {
+            long r=strtol(p,NULL,10);
+            if(r>=100 && r<=150)g->bodies=(int)r;
         }
         else if(n==4 && !strncmp(word,"beam",4))dr_beam_line(g->key,p);
         else if(n==5 && !strncmp(word,"dodge",5)) {
@@ -550,6 +561,8 @@ static unsigned forced_donor(const Tekken3Guest *g) {
 extern void __real_func_8004F2DC(CPUState *cpu);
 void __wrap_func_8004F2DC(CPUState *cpu) {
     static uint32_t actor,caller;
+    TEKKEN3_KEEP_HERE("roster.mokujin_draw.actor",actor);
+    TEKKEN3_KEEP_HERE("roster.mokujin_draw.caller",caller);
     if(cpu->pc==0 || cpu->pc==0x8004f2dc){actor=cpu->gpr[4];caller=cpu->gpr[31];}
     __real_func_8004F2DC(cpu);
     if(actor && cpu->pc==caller) {
@@ -1090,4 +1103,37 @@ void tekken3_roster_player_inputs(unsigned player,unsigned id,Tekken3RosterInput
     if(k>=0 && entry_used((unsigned)k))in->id_files=tekken3_roster[k].data_prefix;
     const Tekken3Guest *on=in->identity==2?d:in->identity==1?n:g;
     in->generation=on->generation;in->moves_generation=on->moves_generation;
+}
+/* A player's identity is a copy of its catalogue entry, and the interface pack it points at stays the
+ * catalogue's: after a load the pointers are this launch's, found by the entry's key. An identity with none
+ * (a native's moves) keeps none. */
+static void interface_back(Tekken3Guest *g) {
+    if(!g->ui)return;
+    int k=roster_index(g->key);
+    if(k<0)LOG_WARNING("%s of the loaded state is no longer in the catalogue, the first guest's portraits",g->key);
+    const Tekken3Guest *own=&tekken3_roster[k<0?0:k];
+    g->ui=own->ui;g->hd_tile=own->hd_tile;g->hd_portrait=own->hd_portrait;g->ui_size=own->ui_size;
+    memcpy(g->ui_offsets,own->ui_offsets,sizeof g->ui_offsets);memcpy(g->ui_lengths,own->ui_lengths,sizeof g->ui_lengths);
+}
+static void after_state_load(Tekken3StateLoad load) {
+    if(load==TEKKEN3_STATE_NO_VARIABLES)return;
+    for(unsigned p=0;p<2;p++) {
+        interface_back(&tekken3_roster_guests[p]);interface_back(&natives[p]);
+        interface_back(&lifted_native[p]);interface_back(&devil_moves[p]);
+    }
+}
+/* What this module keeps in save states (tekken3_state.h): who each player is. Not the catalogue read from the files, nor the settings. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(roster,tekken3_roster_guests); TEKKEN3_KEEP(roster,natives);
+    TEKKEN3_KEEP(roster,tekken3_roster_native_id); TEKKEN3_KEEP(roster,lifted_native);
+    TEKKEN3_KEEP(roster,lifted_native_id); TEKKEN3_KEEP(roster,devil_moves);
+    TEKKEN3_KEEP(roster,devil_moves_on); TEKKEN3_KEEP(roster,costumes); TEKKEN3_KEEP(roster,draw_state);
+    TEKKEN3_KEEP(roster,pool_used); TEKKEN3_KEEP(roster,pool_side);
+    TEKKEN3_KEEP(roster,tekken3_roster_switch_request); TEKKEN3_KEEP(roster,fight_frame);
+    TEKKEN3_KEEP(roster,pressure_until); TEKKEN3_KEEP(roster,last_switch); TEKKEN3_KEEP(roster,last_life);
+    TEKKEN3_KEEP(roster,regen_track); TEKKEN3_KEEP(roster,regen_last); TEKKEN3_KEEP(roster,regen_ceiling);
+    TEKKEN3_KEEP(roster,regen_fraction); TEKKEN3_KEEP(roster,tekken3_roster_lift_player);
+    TEKKEN3_KEEP_BLOCK(roster,pool[0][0]); TEKKEN3_KEEP_BLOCK(roster,pool[0][1]);
+    TEKKEN3_KEEP_BLOCK(roster,pool[1][0]); TEKKEN3_KEEP_BLOCK(roster,pool[1][1]);
+    tekken3_state_after(after_state_load);
 }

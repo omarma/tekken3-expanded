@@ -97,7 +97,7 @@ class Source:
     (not to a bone the costume owns, nor to an accessory by their image), their body part and side, the skeleton
     sheet of the fighter."""
 
-    def __init__(s, costume, accessory_images=True):
+    def __init__(s, costume, accessory_images=True, leave=()):
         import sheets as SH
         s.M = M = C.Model(costume); s.sk = sk = M.skel; s.m = m = M.mesh(2)
         s.key = costume; s.name = M.name
@@ -133,6 +133,8 @@ class Source:
             tobj = m.tobj[keep]; theirs = set(img[tobj[~body]].tolist())
             more = body & np.isin(img[tobj], sorted(theirs)) & (blend[tobj] == 0)
             s.with_accessory = int(more.sum()); body &= ~more
+        # what the recipe leaves out (rules.py, leave)
+        if len(leave): body &= ~np.isin(m.tobj[keep], list(leave))
         s.T = T[body]; s.P = m.V[s.T]; s.tobj = m.tobj[keep][body]
         s.tblend = blend[s.tobj]                    # 0 opaque ; 1 laid over the surface with alpha (a mark, a chain)
         s.tpart = np.array(C.PARTS)[part[s.T].sum(1).argmax(1)]

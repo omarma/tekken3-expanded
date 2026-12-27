@@ -7,6 +7,7 @@
 #include "tekken3_ttt1_assets.h"
 #include "tekken3_dr_moves.h"
 #include "tekken3_ttt1_combat.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 
 /* The reach of a DR moveset's hits (design choice, 2026-10-28): <prefix>-reach.txt beside the
@@ -55,6 +56,9 @@ void tekken3_dr_attribute_step(unsigned state) {
         uint32_t me=tekken3_actor(p),record=psx_mod_read_word(me+0x54),attributes;unsigned from;
         int frame=(int16_t)psx_mod_read_half(me+0x58);
         static uint32_t done_record[2];static unsigned done_from[2];static int done_frame[2];
+        TEKKEN3_KEEP_HERE("dr_moves.step.done_frame",done_frame);
+        TEKKEN3_KEEP_HERE("dr_moves.step.done_from",done_from);
+        TEKKEN3_KEEP_HERE("dr_moves.step.done_record",done_record);
         if(!tekken3_ttt1_attribute_change(p,&attributes,&from)){done_record[p]=0;continue;}
         /* the same change of the same record, the record not started again since */
         if(done_record[p]==record && done_from[p]==from && frame>=done_frame[p]){done_frame[p]=frame;continue;}
@@ -63,4 +67,9 @@ void tekken3_dr_attribute_step(unsigned state) {
         psx_mod_write_half(me+0x66,(uint16_t)(attributes&0x18));
         psx_mod_write_byte(me+0x69,(uint8_t)((attributes>>11)&0x1f));
     }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(dr_moves,widened);
+    for(unsigned p=0;p<2;p++)tekken3_state_stale(&reaches[p].generation);
 }

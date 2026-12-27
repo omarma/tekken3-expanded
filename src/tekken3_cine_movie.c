@@ -10,7 +10,7 @@
  * entry: u8 movie, s16 width, u16 height, s16 frames, u8 volume, u16
  * flags, s32 extra; the movies' positions at 0x800B8D58, 16 bytes: start
  * and end in sectors from TEKKEN3.XAS). The movie's entries are rewritten
- * there, before the player reads them: our size and frames, full volume,
+ * there, before the player reads them: our size and frames, our volume,
  * no fade, the end at start + our sectors. The game then reads its movie
  * from where that entry starts, and the disc's sectors there are ours
  * (cdrom_set_sector_source): our file, sector by sector, its position
@@ -47,7 +47,11 @@ enum {
     PLAY_ENTRIES = 25,
     MOVIE_ENTRIES = 23,
     STATE_ENDING = 19,
-    SECTOR = 2352
+    SECTOR = 2352,
+    /* The TTT movie is mastered louder than Tekken 3's endings, which play
+     * at 0x7F (-7.2 LUFS against -10.8 for the loudest of them, -13.6 for
+     * their median): 4 dB down. The volume is linear. */
+    MOVIE_VOLUME = 0x50
 };
 
 static uint8_t *movie;              /* the movie's sectors while it plays */
@@ -125,7 +129,7 @@ static void prepare(unsigned entry) {
     psx_mod_write_half(play_at + 2, (uint16_t)width);
     psx_mod_write_half(play_at + 4, (uint16_t)height);
     psx_mod_write_half(play_at + 6, (uint16_t)frames);
-    psx_mod_write_byte(play_at + 8, 0x7F);
+    psx_mod_write_byte(play_at + 8, MOVIE_VOLUME);
     psx_mod_write_half(play_at + 0xA, 0);
     psx_mod_write_word(movie_at + 4, psx_mod_read_word(movie_at) + sectors);
     /* The start the player writes tells where the movie is; until then the

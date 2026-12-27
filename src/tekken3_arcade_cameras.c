@@ -36,6 +36,7 @@
 #include "mod_plugins.h"
 #include "tekken3_arcade_stages.h"
 #include "tekken3_game.h"
+#include "tekken3_state.h"
 
 #define LCG_SEED  0x800A912Cu
 #define REPLAY    0x800A04C8u    /* s32 distance, u8 side +4, active +5, restart +6, spare +7, s16 yaw +8, angle +0xE, target +0x10 */
@@ -138,4 +139,8 @@ void tk3_arccam_replay_start(CPUState *cpu) {
     psx_mod_write_half(REPLAY + 16, (uint16_t)(to >> 2));
     psx_mod_write_byte(REPLAY + 7, REPLAY_ARCADE);
     s_cap_mask = 0;
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(arcade_cameras,s_cap); TEKKEN3_KEEP(arcade_cameras,s_cap_mask);
 }

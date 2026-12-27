@@ -182,6 +182,11 @@ def main(stamp=False):
     natives = sorted((WORK / 'native-models').glob('*-Native-TTT1-arcade-P*.*'))
     for p in natives: shutil.copyfile(p, OUT / p.name)
     if natives: print(f'Natives on a TTT1 model: {len({p.stem for p in natives})} models')
+    # The natives' cabinet voices (tools/ttt1_native_voices.py): <Name>-TTT1-voices.juv, heard on
+    # their TTT1 moves.
+    voices = sorted((WORK / 'native-voices').glob('*-TTT1-voices.juv'))
+    for p in voices: shutil.copyfile(p, OUT / p.name)
+    if voices: print(f'Natives with their TTT1 voices: {len(voices)}')
     print(f'{len(staged)} guests: {", ".join(staged)}')
     if missing: print(f'not imported: {", ".join(missing)}')
     stage_natives(table)

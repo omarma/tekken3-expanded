@@ -3,7 +3,7 @@ id = "tekken3.cinematic.ttt-cinematics"
 version = "1.0.0"
 name = "TTT Cinematics"
 author = "Tekken3Recomp"
-description = "Cinematics from Tekken Tag Tournament (PS2) in the Tekken 3 engine: TTT endings in place of the Arcade ending movies, and TTT's Embu in the attract. Needs TTT1 Characters and the setup's TTT Cinematics option."
+description = "Cinematics from Tekken Tag Tournament (PS2) in the Tekken 3 engine: TTT endings in place of the Arcade ending movies, and TTT's two Embu in the attract. Needs TTT1 Characters and the setup's TTT Cinematics option."
 resolver = "declarative"
 save_compatibility = "shared"
 
@@ -14,7 +14,7 @@ exe_sha256 = "fbda8b68e5799dbef4af39a161783bc670c15b0aa0e87dce65e210717da19b8c"
 [[feature]]
 id = "ttt-cinematics"
 name = "TTT Cinematics"
-description = "When Kazuya, Armor King, Michelle, Baek, Kunimitsu or Angel (TTT1 guests) clears the Arcade as player 1, their Tekken Tag Tournament ending plays instead of the ending movie, on its TTT stage when TTT Stages is installed; TTT's Embu replaces one Tekken 3 Embu in two in the attract. With the music of TTT's endings when the setup was given your Tekken Tag Tournament PS2 disc, otherwise with a piece of Tekken 3's music. Does nothing until the setup has prepared it."
+description = "Finish the Arcade as player 1 with Kazuya, Armor King, Michelle, Kunimitsu, Baek, Angel, Jun, Wang, Lee, Jack-2, P.Jack, Devil, Ganryu, Roger, Alex or Tetsujin: their Tekken Tag Tournament ending plays instead of the ending movie, on its TTT stage with TTT Stages. TTT's two Embu join Tekken 3's in the attract (hold L2 or R2 on the title screen). Music: TTT's when the setup was given your Tekken Tag Tournament PS2 disc, else Tekken 3's. Does nothing until the setup has prepared it."
 group = "Characters"
 default_enabled = true
 

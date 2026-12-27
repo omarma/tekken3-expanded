@@ -1,0 +1,408 @@
+'''Feng Wei/Tekken 5: Dark Resurrection Movelist''' is a list of all the moves that [[Feng Wei]] can perform in [[Tekken 5: Dark Resurrection]].
+
+==Movelist==
+
+===Throws===
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Throw Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Type
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Escape
+|-
+![[Neck Twister]]
+!1+3 (or f+1+3)
+!Front
+!35
+!1
+|-
+![[Serpent Slayer]]
+!2+4 (or f+2+4)
+!Front
+!35
+!2
+|-
+![[Jaws of Death]]
+!1+3 (or 2+4)
+!Left
+!40
+!1
+|-
+![[Wandering Soul]]
+!1+3 (or 2+4)
+!Right
+!40
+!2
+|-
+![[Violent Storm]]
+!1+3 (or 2+4)
+!Back
+!50
+!
+|-
+![[Avalanche (Feng Wei)|Avalanche]]
+!d/f+1+2
+!Front
+!40
+!1+2
+|-
+![[Attack Reversal]]
+!Synchro with the opponent's punch b+1+3 (or b+2+4)
+!Parry
+!25
+!
+|-
+![[Shifting Clouds|Shifting Clouds parry]]
+!Synchro with opponent's attack f+3+4
+!Parry
+!-
+!
+|}
+
+===Attacks===
+{| class="wikitable sortable" id="moves" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Move Name
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Hit Range
+|-
+![[Jab Spear Fist]]
+!1, 1
+!5, 21
+!High, mid
+|-
+![[Firestorm]]
+!1, 2, 2
+!5, 8, 10
+!High, high, high
+|-
+![[Jab Roundhouse Combo]]
+!1, 3
+!5, 15
+!High, high
+|-
+![[Pummeling Windmill]]
+![2~1]
+!12
+!Mid
+|-
+![[Mad Windmill]]
+![2~1], 1
+!12, 12
+!Mid, mid
+|-
+![[Leaping Whirlwind Combo]]
+![3~4], 3
+!32, 14
+!Mid, low
+|-
+![[Iron Shield]]
+!1+2
+!28
+!Mid
+|-
+![[Supercharger|Ki Charge]]
+!1+2+3+4
+!-
+!-
+|-
+![[Boar's Tusk]]
+!f+2, 1, 2
+!12, 13, 25
+!Mid, mid, mid
+|-
+![[Jade Spear to Hustle Elbow]]
+!f+3, 2
+!21, 22
+!High, mid
+|-
+![[Tornado Reverse]]
+!f+4
+!18
+!High
+|-
+![[Tornado Stomp]]
+!f+4, 3
+!18, 16
+!High, mid
+|-
+![[Tornado Sweep]]
+!f+4, 4
+!18, 10
+!High, low
+|-
+![[Reverse Backfist]]
+!f+1+2
+!35
+!High
+|-
+![[Shifting Clouds]]
+!f+3+4
+!-
+!-
+|-
+![[Deceptive Step]]
+!b+3+4
+!-
+!-
+|-
+![[Palm Thrust]]
+!f+3+4, 1
+!20
+!Mid
+|-
+![[Spinning Backfist (Feng)|Spinning Backfist]]
+!f+3+4, 2
+!18
+!High
+|-
+![[Scorpion Sting]]
+!f+3+4, 3
+!18
+!High
+|-
+![[Slingshot]]
+!f+3+4, 4
+!15
+!High
+|-
+![[Stunning Palm]]
+!d/f+1
+!12
+!Mid
+|-
+![[God Fist]]
+!d/f+2 ,2
+!15, 21
+!Mid, mid
+|-
+![[Lift Kick (Feng)|Lift Kick]]
+!d/f+3
+!21
+!Mid
+|-
+![[Front Kick (Feng)|Front Kick]]
+!d/f+4
+!15
+!Mid
+|-
+![[Heavy Hammer]]
+!d+2
+!18
+!Low
+|-
+![[Parting Heavens]]
+!d+4, 1+2
+!7, 22
+!Low, mid
+|-
+![[Spear of Lu Bu]]
+!d/b+1, 2
+!15, 21
+!Mid, mid
+|-
+![[Hellwinds]]
+!d/b+2, 2, 2
+!10, 10, 14
+!High, high, mid
+|-
+![[Piercing Arrow]]
+!d/b+3
+!10
+!Low
+|-
+![[Sweep Kick (Feng Wei)|Sweep Kick]]
+!d/b+4
+!21
+!Low
+|-
+![[Dragon Slayer]]
+!d/b+1+2, 2
+!15, 18
+!Mid, low
+|-
+![[Iron Palm]]
+!b+1
+!12
+!High
+|-
+![[Hungry Tiger]]
+!b+2, 3, 4, 2
+!15, 8, 12, 14
+!Mid, low, mid, mid
+|-
+![[Spin Kick Spear Fist]]
+!b+3, 1
+!12, 21
+!High, mid
+|-
+![[Fish Hook]]
+!b+4
+!15
+!Mid
+|-
+![[Iron Fortress]]
+!b+1+2
+!30
+!Mid
+|-
+![[Throat Gouge]]
+!u/b+2
+!13, 21
+!Mid, high
+|-
+![[Death Palm]]
+!u/b+1+2
+!60
+!!
+|-
+![[Eagle Claw]]
+!u/f (or u or u/b) +1
+!12
+!Mid
+|-
+![[Leaping Hammer Fist]]
+!u/f+2
+!30
+!Mid
+|-
+![[Side Swipe]]
+!u/f (or u or u/b) +3
+!25
+!High
+|-
+![[Soaring Eagle]]
+!u/f (or u or u/b) +4
+!13
+!Mid
+|-
+![[Assassin's Bow]]
+!u/f+3+4
+!10, 21, 10, 10
+!Mid, high, high, high
+|-
+![[Exploding Dagger]]
+!f, F+2
+!25
+!Mid
+|-
+![[Tremor Stomp]]
+!f, F+3
+!25
+!Mid
+|-
+![[Spreading Wings]]
+!f, F+4, 3
+!18, 14
+!Mid, mid
+|-
+![[Push Hands (Feng Wei)|Push Hands]]
+!f, F+1+2
+!25
+!Mid
+|-
+![[Falcon's Beak (Feng Wei)|Falcon's Beak]]
+!b, f+1
+!25
+!Mid
+|-
+![[Lingering Shadow]]
+!d, d/f, f
+!-
+!-
+|-
+![[Landslide]]
+!d, d/f, f+1
+!21
+!Low
+|-
+![[Demolishing Fist]]
+!d, d/f, f+2
+!30
+!Mid
+|-
+![[Severing Sword]]
+!f, f, f+3
+!30
+!Mid
+|-
+![[Dancing Dragon]]
+!WS+1, 2, 1
+!10, 10, 11
+!Mid, mid, mid
+|-
+![[Adamantine Uppercut]]
+!WS+2
+!21
+!Mid
+|-
+![[Bow Kick]]
+!WS+3
+!16
+!Mid
+|-
+![[Rising Heel Kick]]
+!WS+4
+!13
+!Mid
+|-
+![[Silent Arrow]]
+!FC+d/f+1
+!20
+!Low
+|-
+![[Hidden Intentions]]
+!SS+2
+!18
+!High
+|-
+![[Sweep Kick (Feng)|Sweep Kick]]
+!SS+4
+!15
+!Low
+|-
+![[Enlightened Circle]]
+!SS+1+2
+!24
+!Mid
+|-
+![[Tremor Stomp|Reverse Tremor Stomp]]
+!Back to opponent 3
+!25
+!Mid
+|-
+![[Reverse Sweep Kick]]
+!Back to opponent d+3
+!22
+!Low
+|-
+![[Hustle Elbow]]
+!Back to opponent 1+2
+!22
+!Mid
+|-
+![[Thunder Stomp]]
+!(With the opponent down) d+3+4
+!22
+!Low
+|}
+
+==10 hit combo==
+{| class="wikitable sortable" id="throws" style="text-align:center" width="83%" border="1"
+! style="background-color:#AC0A0A" |Command
+! style="background-color:#AC0A0A" |Damage
+! style="background-color:#AC0A0A" |Hit Range
+|-
+![[10 Hit Combo 1 (Feng Wei)|f+1, 1, 2, 1, 3, 4, 2, 2, 2, 2]]
+!98
+!hmmmlmllmm
+|-
+![[10 Hit Combo 2 (Feng Wei)|f+1, 1, 2, 1, 3, 4, 2, 4, 3, 1+2]]
+!109
+!hmmmlmlhmh
+|}
+
+<br />
+[[Category:Moves Lists]]
+[[Category:Feng Wei Moves]]
+[[Category:Tekken 5: DR Moves Lists]]

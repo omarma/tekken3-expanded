@@ -121,16 +121,14 @@ def measure(oracles) -> None:
     print(f'{REGISTERS.name}: {len(table["voices"])} voices')
 
 
-def build(ram: bytes, profile: int, sub: bytes, c352: bytes,
-          out: Path, name: str) -> dict:
-    """Writes out/<name>-TTT1-voices.juv, out/voices/*.wav and
-    out/voice-report.json. sub, c352: the TTT1 sound ROMs."""
+def pack(ram: bytes, profile: int, sub: bytes, c352: bytes) -> tuple[bytes, list, list]:
+    """(the runtime pack, its samples' report, their PCM) of a sound profile.
+    ram: TTT1's main RAM, 4 MiB; sub, c352: the TTT1 sound ROMs."""
     if len(ram) != 0x400000:
         raise ValueError('expected a 4 MiB RAM capture')
     if hashlib.sha256(sub).hexdigest() != SUB_SHA or hashlib.sha256(c352).hexdigest() != C352_SHA:
         raise ValueError('unexpected TTT1 sound ROMs')
     measured = read_registers()
-    moves, body, sound, asset2 = struct.unpack_from('<4H', ram, KEYS + 0x10)
     groups, ids = sound_table(ram, profile)
     if not 1 <= len(ids) <= 32:                    # MAX_SAMPLES of the runtime
         raise ValueError(f'unexpected voice table: categories {groups}')
@@ -141,10 +139,8 @@ def build(ram: bytes, profile: int, sub: bytes, c352: bytes,
         for index in range(n):
             slots.append((ids[k], g + 2, index)); k += 1
 
-    out.mkdir(parents=True, exist_ok=True)
-    directory = out / 'voices'; directory.mkdir(exist_ok=True)
     blob = bytearray(32 + len(slots) * 16)
-    report = []
+    report, sounds = [], []
     for i, (sample_id, group, index) in enumerate(slots):
         bank, flags, start, end, pitch = struct.unpack_from('<5H', sub, 0x9436 + sample_id * 10)
         if sample_id not in measured:
@@ -164,16 +160,29 @@ def build(ram: bytes, profile: int, sub: bytes, c352: bytes,
         struct.pack_into('<4I', blob, 32 + i * 16,
                          sample_id, len(blob), len(pcm) // 2, group << 16 | index)
         blob.extend(pcm)
-        role = ROLE[group]
-        with wave.open(str(directory / f'{sample_id:03d}-{role}-{index+1}.wav'), 'wb') as wav:
-            wav.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
-            wav.writeframes(pcm)
-        report.append(dict(slot=i, id=sample_id, role=role, index=index, bank=bank,
+        sounds.append(pcm)
+        report.append(dict(slot=i, id=sample_id, role=ROLE[group], index=index, bank=bank,
                            start=start, end=end, flags=flags,
                            driver_pitch=pitch, frequency=o['frequency'], source=source,
                            frames=len(pcm) // 2,
                            pcm_sha256=hashlib.sha256(pcm).hexdigest()))
     struct.pack_into('<8I', blob, 0, 0x3156554a, 1, len(blob), len(slots), 44100, 0, 0, 0)
+    return bytes(blob), report, sounds
+
+
+def build(ram: bytes, profile: int, sub: bytes, c352: bytes,
+          out: Path, name: str) -> dict:
+    """Writes out/<name>-TTT1-voices.juv, out/voices/*.wav and
+    out/voice-report.json. sub, c352: the TTT1 sound ROMs."""
+    blob, report, sounds = pack(ram, profile, sub, c352)
+    moves, body, sound, asset2 = struct.unpack_from('<4H', ram, KEYS + 0x10)
+    groups, ids = sound_table(ram, profile)
+    measured = read_registers()
+    directory = out / 'voices'; directory.mkdir(parents=True, exist_ok=True)
+    for r, pcm in zip(report, sounds):
+        with wave.open(str(directory / f"{r['id']:03d}-{r['role']}-{r['index']+1}.wav"), 'wb') as wav:
+            wav.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
+            wav.writeframes(pcm)
     (out / f'{name}-TTT1-voices.juv').write_bytes(blob)
     result = dict(format_version=1, sha256=hashlib.sha256(blob).hexdigest(),
                   bytes=len(blob), samples=report, sound_profile=profile,

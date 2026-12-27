@@ -1,7 +1,7 @@
 """Local first-run setup. Downloads only pinned tools; game data stays local."""
 from __future__ import annotations
 from pathlib import Path, PureWindowsPath
-import argparse, fnmatch, hashlib, json, os, platform, re, shutil, struct, subprocess, sys, time
+import argparse, ctypes, fnmatch, hashlib, json, os, platform, re, shutil, struct, subprocess, sys, threading, time
 import urllib.request, urllib.error, zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ class SetupError(Exception):
 class WrongInput(SetupError):
     """A file the player gave that the setup cannot use. input: its command-line
     option without the dashes (launcher/headless.py: disc, ttt-rom, t3-rom,
-    ttt-ps2, dr-psp, ppsspp), which the command line names in its wrong-input line."""
+    ttt-ps2, dr-psp), which the command line names in its wrong-input line."""
     def __init__(self,input,message):
         super().__init__(message);self.input=input
 
@@ -76,16 +76,49 @@ def digest(path):
 
 TEXT=False    # --text: plain lines for a terminal instead of the launcher's JSON events
 
+# Two parts of the setup at the same time (beside): each on its own thread, the
+# lines of both in one log. LANE.name: the part this thread runs (None: the setup
+# does one thing at a time), LANE.side: its Side when another part can stop it.
+LANE=threading.local()
+LOG_LOCK=threading.RLock()    # one line at a time, in the log and on the output
+BOARD=None                    # what the two parts are at, while they run (Board)
+
+class Board:
+    """What the setup window says while two parts run: the first one's message and
+    detail, and under it what the other is at. names: the parts, the one shown
+    first (the longest) first; once it is done the other is shown alone."""
+    def __init__(self,names):
+        self.said={name:{} for name in names}
+    def tell(self,name,data):
+        """The part's news; returns (the event's words, whether they are the second part's)."""
+        mine=self.said.setdefault(name,{})
+        if data.get('message'):mine.clear();mine['message']=data['message'];mine['detail']=data.get('detail','')
+        elif data.get('detail'):mine['detail']=mine['counter']=data['detail']
+        return self.words(),name!=next(iter(self.said),name)
+    def done(self,name):self.said.pop(name,None)
+    def words(self):
+        parts=[s for s in self.said.values() if s]
+        if not parts:return {}
+        beside=[s['message']+(f" ({s['counter']})" if s.get('counter') else '') for s in parts[1:]]
+        return {'message':parts[0]['message'],
+                'detail':'\n'.join([x for x in (parts[0]['detail'],) if x]+[f'At the same time: {x}.' for x in beside])}
+
 def emit(event='status', **data):
+    with LOG_LOCK:return emit_now(event,**data)
+
+def emit_now(event='status', **data):
     # In the log: every step the player is shown (not the progress counters, detail alone), and how it ends.
     said=' - '.join(x for x in (data.get('message'),data.get('detail')) if x)
     if said and (data.get('message') or event!='status'):
         log_line({'error':'ERROR: ','complete':'Done: ','apk':'APK: '}.get(event,'== ')+said)
-    if REPORT:REPORT(event,data);return
+    lane=getattr(LANE,'name',None)
+    words,second=BOARD.tell(lane,data) if BOARD and lane and event=='status' else (None,False)
+    if REPORT:REPORT(event,{**data,'beside':True} if second else data);return
     if TEXT:
         line='  '.join(x for x in (data.get('message'),data.get('detail')) if x)
         if line:print(('Error: ' if event=='error' else '')+line,flush=True)
         return
+    if words:data=words
     print(json.dumps({'event':event,**data}),flush=True)
 
 def save_json(path,data):
@@ -334,8 +367,7 @@ def cinematics_models_ready():
 # its MOVESET card, read from the player's PSP disc. Optional, with the TTT1 characters
 # (a DR pack starts from the native's TTT1 pack): written into the catalogue after the TTT1
 # import, then copied beside the game with it.
-DR_EXPECTED=('Expected: Tekken: Dark Resurrection USA for PSP (ULUS-10139), as an .iso, and PPSSPP on this computer '
-           '(installed or portable: the setup looks for it, or uses the PPSSPP folder you choose).')
+DR_EXPECTED='Expected: Tekken: Dark Resurrection USA for PSP (ULUS-10139), as an .iso.'
 
 def dr_tools():
     """tools/dr_import_version.py and tools/dr_setup.py (this checkout's, as import_version)."""
@@ -343,18 +375,6 @@ def dr_tools():
     if tools not in sys.path:sys.path.insert(0,tools)
     import dr_import_version,dr_setup
     return dr_import_version,dr_setup
-
-def ppsspp_note(choice=None):
-    """The setup window's line under PPSSPP folder (B162): where PPSSPP's VFPU tables were found
-    (the folder chosen, or the search's), else what to choose."""
-    dr_tools()
-    import ppsspp_vfpu
-    found=ppsspp_vfpu.vfpu_dir(choice or None)
-    if found:
-        source=found.parent.parent if found.parent.name.lower()=='assets' else found
-        return True,f'PPSSPP found: {source}'
-    if choice:return False,ppsspp_vfpu.problem(choice)
-    return False,f'PPSSPP not found on this computer: click Browse and choose {ppsspp_vfpu.where_to_point()}.'
 
 def names_and(names):
     return ', '.join(names[:-1])+' and '+names[-1] if len(names)>1 else ''.join(names)
@@ -429,7 +449,31 @@ def dr_zip_noted():
         return dr_model_install.ttt1_zip(ROSTER)
     except (ImportError,SystemExit):return None
 
-def prepare_dr(dr_iso,env,keep=False,ppsspp=None,ttt1=None):
+def dr_roster():
+    """workspace/ was deleted: the DR import goes into a copy of the catalogue beside the game, as update_ttt1's steps do."""
+    if not ttt1_ready(ROSTER) and ttt1_ready(INSTALLED):
+        remove_tree(ROSTER);shutil.copytree(INSTALLED,ROSTER)
+
+def dr_to_make(dr_iso,keep=False,anew=False):
+    """prepare_dr would run the DR import. anew: the catalogue is being imported again, without its DR files."""
+    return bool(dr_iso) and not keep and Path(dr_iso).is_file() and (anew or not dr_current(ROSTER) or bool(dr_missing(ROSTER)))
+
+def dr_ttt1_given(ttt1):
+    """tools/dr_setup.py's option for the tektagt.zip the setup was given (B203); none without it: the one the
+    TTT1 import noted."""
+    return ['--ttt1',ttt1] if ttt1 and ttt1_zip_problem(ttt1) is None else []
+
+def prepare_dr_models(dr_iso,env,ttt1=None):
+    """The TTT1 study the DR models start from (tools/dr_setup.py's part "models", about a minute), made while the
+    TTT1 characters are imported: it reads tektagt.zip and the DR disc only. A head start: the DR import makes what
+    is missing of it, and says why when it cannot."""
+    if not dr_tools()[1].ttt1_zip_needed(ROSTER):return
+    emit(message='Preparing the Dark Resurrection models',detail="Measuring the TTT1 models they are built on.")
+    try:run([sys.executable,ROOT/'tools/dr_setup.py','--iso',dr_iso,'--roster',ROSTER,*dr_ttt1_given(ttt1),'--part','models:'],
+            environment=env,friendly='The study of the TTT1 models stopped.')
+    except SetupError as error:log_line(f'{error} The Dark Resurrection import will make it.')
+
+def prepare_dr(dr_iso,env,keep=False,ttt1=None):
     """The DR movesets in the catalogue, unless this version is already there.
     Optional: without the disc an earlier version stays; a failure or a missing
     disc leaves the natives on their Tekken 3 and TTT1 moves. ttt1: the
@@ -442,17 +486,12 @@ def prepare_dr(dr_iso,env,keep=False,ppsspp=None,ttt1=None):
         log_line(f'{dr_iso}: missing, the Dark Resurrection movesets skipped')
         emit(message='Skipping the Dark Resurrection movesets',detail='Your Dark Resurrection PSP disc is no longer where the setup found it. Choose it again to add them.')
         return False
-    if not ttt1_ready(ROSTER) and ttt1_ready(INSTALLED):
-        # workspace/ was deleted: the catalogue beside the game, as update_ttt1 does.
-        remove_tree(ROSTER);shutil.copytree(INSTALLED,ROSTER)
+    dr_roster()
     emit(message='Adding the Dark Resurrection movesets',detail=dr_converting())
     log=STATE/'setup.log';start=log.stat().st_size if log.is_file() else 0
-    # ppsspp: the PPSSPP folder the player chose (B162); without it, dr_setup looks for one.
-    # ttt1: the zip of the tektagt.zip row (B203); without it, the one the TTT1 import noted.
-    given=bool(ttt1) and ttt1_zip_problem(ttt1) is None   # read by the chain only when its TTT1 study is not made
-    try:run([sys.executable,ROOT/'tools/dr_setup.py','--iso',dr_iso,'--roster',ROSTER,*(['--ppsspp',ppsspp] if ppsspp else []),
-             *(['--ttt1',ttt1] if given else [])],environment=env,
-            friendly='The Dark Resurrection movesets could not be prepared.')
+    # The zip is read by the chain only when its TTT1 study is not made.
+    try:run([sys.executable,ROOT/'tools/dr_setup.py','--iso',dr_iso,'--roster',ROSTER,*dr_ttt1_given(ttt1)],environment=env,
+            friendly='The Dark Resurrection movesets could not be prepared.',progress='Dark Resurrection')
     except SetupError:
         emit(message='Skipping the Dark Resurrection movesets',detail='They could not be prepared from your PSP disc (see the setup log). '+dr_without())
         return False
@@ -520,8 +559,8 @@ def update_ttt1(steps,env):
         friendly="The TTT1 characters' update could not finish. Open the setup log for details, then click Try again.")
 
 def install_roster():
-    """The roster beside the game, replacing the older copy (the build's own
-    copy only adds files, and only when the executable is linked again)."""
+    """The roster beside the game, replacing the older copy (the build leaves
+    it to this: TEKKEN3_CONTENT_SKIP in build_game)."""
     if not ttt1_ready(ROSTER):return
     temp=INSTALLED.with_name('ttt1.new')
     try:
@@ -532,7 +571,8 @@ def install_roster():
 
 # .setup/setup.log: one setup's log, the one before kept as setup.log.1. Each line starts with the
 # time of day (the window and the backend both write to it), the player's home folder written ~.
-LOG_STAMP=r'(?:\[\d\d:\d\d:\d\d\] )?'   # for the regular expressions that read the log back
+# While two parts of the setup run (beside), each line also names its own: [21:50:26] [game] ...
+LOG_STAMP=r'(?:\[\d\d:\d\d:\d\d\] )?(?:\[[\w ]+\] )?'   # for the regular expressions that read the log back
 _home=None
 
 def private(text):
@@ -545,13 +585,14 @@ def private(text):
     return _home.sub('~',text) if _home else text
 
 def log_text(text):
-    """The log's lines for text: the time of day before each one."""
-    stamp=time.strftime('[%H:%M:%S] ')
+    """The log's lines for text: the time of day before each one, and the part of the setup it is about when two run."""
+    lane=getattr(LANE,'name',None)
+    stamp=time.strftime('[%H:%M:%S] ')+(f'[{lane}] ' if lane else '')
     return ''.join(stamp+line+'\n' for line in private(str(text).rstrip('\n')).split('\n'))
 
 def log_line(text):
     STATE.mkdir(exist_ok=True)
-    with (STATE/'setup.log').open('a',encoding='utf-8') as f:f.write(log_text(text))
+    with LOG_LOCK,(STATE/'setup.log').open('a',encoding='utf-8') as f:f.write(log_text(text))
 
 _logs_started=set()
 
@@ -588,6 +629,156 @@ def remove_tree(path,best_effort=False):
     if remove(path,best_effort=best_effort):return True
     log_line(f'{path}: could not be deleted completely, left as it is');return False
 
+# Windows owns a process tree through a job: the setup window's Cancel (easy_launcher.py)
+# closes the backend's, stop_tree() a command's.
+class ProcessJob:
+    def __init__(self):
+        self.handle=None
+        if os.name!='nt':return
+        from ctypes import wintypes as w
+        class Basic(ctypes.Structure):
+            _fields_=[('process_time',ctypes.c_int64),('job_time',ctypes.c_int64),('flags',w.DWORD),
+                      ('min_work',ctypes.c_size_t),('max_work',ctypes.c_size_t),('count',w.DWORD),
+                      ('affinity',ctypes.c_size_t),('priority',w.DWORD),('scheduling',w.DWORD)]
+        class Io(ctypes.Structure):
+            _fields_=[(name,ctypes.c_uint64) for name in ('read_ops','write_ops','other_ops','read_bytes','write_bytes','other_bytes')]
+        class Extended(ctypes.Structure):
+            _fields_=[('basic',Basic),('io',Io),('process_memory',ctypes.c_size_t),('job_memory',ctypes.c_size_t),
+                      ('peak_process',ctypes.c_size_t),('peak_job',ctypes.c_size_t)]
+        k=ctypes.WinDLL('kernel32',use_last_error=True)
+        k.CreateJobObjectW.argtypes=[ctypes.c_void_p,w.LPCWSTR];k.CreateJobObjectW.restype=w.HANDLE
+        k.SetInformationJobObject.argtypes=[w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD]
+        k.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE]
+        k.CloseHandle.argtypes=[w.HANDLE]
+        self.kernel=k;self.limits=Extended();self.handle=k.CreateJobObjectW(None,None)
+        if not self.handle or not self.owns(True):
+            self.close();raise OSError('Could not create the setup process group.')
+    def owns(self,on):
+        """Whether closing the job stops what runs in it."""
+        self.limits.basic.flags=0x2000 if on else 0
+        return self.kernel.SetInformationJobObject(self.handle,9,ctypes.byref(self.limits),ctypes.sizeof(self.limits))
+    def assign(self,process):
+        if self.handle and not self.kernel.AssignProcessToJobObject(self.handle,int(process._handle)):
+            raise OSError('Could not manage the setup process group.')
+    def close(self):
+        if self.handle:self.kernel.CloseHandle(self.handle);self.handle=None
+    def release(self):
+        """Closed without stopping anything."""
+        if self.handle:self.owns(False)
+        self.close()
+
+class Tree:
+    """A command of the setup and every process it starts, stopped together: Windows, a job; elsewhere, its
+    descendants as ps lists them (they stay in the backend's process group, which Cancel signals whole)."""
+    def __init__(self,process):
+        self.process=process;self.job=None
+        if WINDOWS:
+            try:self.job=ProcessJob();self.job.assign(process)
+            except OSError:   # it has ended already
+                if self.job:self.job.close();self.job=None
+    def stop(self):
+        if self.process.poll() is not None and not self.job:return
+        if self.job:self.job.close();self.job=None
+        elif not WINDOWS:
+            held=set()   # held one by one before any is killed: none starts another meanwhile
+            while new:={self.process.pid,*self.descendants()}-held:
+                held|=new
+                for pid in new:self.signal(pid,'SIGSTOP')
+            for pid in held:self.signal(pid,'SIGKILL')
+        try:self.process.kill()
+        except OSError:pass
+    @staticmethod
+    def signal(pid,name):
+        import signal
+        try:os.kill(pid,getattr(signal,name))
+        except OSError:pass
+    def descendants(self):
+        try:listed=subprocess.run(['ps','-A','-o','pid=,ppid=,stat='],capture_output=True,text=True).stdout
+        except OSError:return []
+        children={}
+        for row in (l.split() for l in listed.splitlines()):
+            if len(row)>2 and not row[2].startswith('Z'):children.setdefault(int(row[1]),[]).append(int(row[0]))
+        found,look=[],[self.process.pid]
+        while look:
+            for pid in children.get(look.pop(),()):found.append(pid);look.append(pid)
+        return found
+    def ended(self):
+        if self.job:self.job.release();self.job=None
+
+class Stopped(BaseException):
+    """This part of the setup is stopped because the other one failed or the player cancelled. Not an
+    Exception: an optional step must not take it for its own failure and go on without."""
+
+class Side:
+    """A part of the setup on a thread of its own, beside the one the main thread runs."""
+    def __init__(self,name,work):
+        self.name,self.work=name,work
+        self.lock=threading.Lock();self.stopped=False;self.tree=None;self.made=None;self.error=None
+        self.thread=threading.Thread(target=self.go,name=name,daemon=True)
+    def go(self):
+        LANE.name,LANE.side=self.name,self
+        try:self.made=self.work()
+        except BaseException as error:self.error=error
+        finally:
+            with LOG_LOCK:
+                if BOARD:BOARD.done(self.name)
+    def started(self,start):
+        """A command's process, started unless the part was stopped."""
+        with self.lock:
+            if self.stopped:raise Stopped()
+            process=start();self.tree=Tree(process);return process,self.tree
+    def wait(self):
+        """What the part made, or its error raised here."""
+        while self.thread.is_alive():self.thread.join(.2)   # short waits: Ctrl+C gets in
+        if self.error:raise self.error
+        return self.made
+    def stop(self):
+        with self.lock:
+            self.stopped=True
+            if self.tree:self.tree.stop()
+        self.thread.join(30)
+
+def beside(main,side,first):
+    """Two parts of the setup at the same time, (name, work) each: main's here, side's on a thread; (what main
+    made, what side made). main holds the steps that stop the setup when they fail: side is then stopped with
+    everything it started, before the error goes on; so it is on Ctrl+C. first: the name of the part the
+    window shows first."""
+    global BOARD
+    BOARD=Board(sorted((main[0],side[0]),key=lambda name:name!=first))
+    other=Side(*side);LANE.name=main[0]
+    log_line(f'At the same time from here: {main[0]}, {side[0]}')
+    try:
+        other.thread.start()
+        made=main[1]()
+        with LOG_LOCK:BOARD.done(main[0])
+        return made,other.wait()
+    except BaseException:
+        other.stop();raise
+    finally:
+        LANE.name=None;BOARD=None
+
+def cores():
+    """The logical cores this process may use."""
+    return getattr(os,'process_cpu_count',os.cpu_count)() or 1
+
+def memory():
+    """The computer's memory in GB, 0 when it cannot be read."""
+    try:
+        if WINDOWS:
+            class Status(ctypes.Structure):
+                _fields_=[('length',ctypes.c_ulong),('load',ctypes.c_ulong)]+[(n,ctypes.c_ulonglong) for n in
+                          ('total','free','total_page','free_page','total_virtual','free_virtual','extended')]
+            status=Status();status.length=ctypes.sizeof(status)
+            return status.total/2**30 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else 0
+        return os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES')/2**30
+    except (AttributeError,OSError,ValueError):return 0
+
+def side_by_side():
+    """Two parts of the setup at the same time: on 8 logical cores and about 12 GB or more. Under that one part
+    fills the cores alone, and the other would only take memory. TEKKEN3_SETUP_SIDE_BY_SIDE=0 or 1 decides instead."""
+    asked=os.environ.get('TEKKEN3_SETUP_SIDE_BY_SIDE','')
+    return asked=='1' if asked in ('0','1') else cores()>=8 and memory()>=11
+
 def run(command, *, environment=None, directory=ROOT, friendly='Setup could not finish.', timeout=None, only_code=None,
         progress='Preparing game files'):
     """friendly: the message for a failure; with only_code, for that exit code
@@ -597,20 +788,29 @@ def run(command, *, environment=None, directory=ROOT, friendly='Setup could not 
     hundreds of lines long)."""
     log_line('RUN '+subprocess.list2cmdline([str(x) for x in command]))
     started=time.monotonic();STATE.mkdir(exist_ok=True)
-    # The log opened once for the command's output (a build writes thousands of lines), a line at a time.
-    with (STATE/'setup.log').open('a',encoding='utf-8') as log,subprocess.Popen([str(x) for x in command],cwd=directory,env=environment,
+    start=lambda:subprocess.Popen([str(x) for x in command],cwd=directory,env=environment,
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0) as process:
-        # The launcher's Windows Job owns this worker and all its children.
-        last=0;tail='';first_error=None
-        for line in process.stdout:
-            log.write(log_text(line.rstrip()));log.flush()
-            if line.strip():tail=line.strip()
-            if first_error is None:first_error=compiler_error(line)
-            match=re.match(r'\[(\d+)/(\d+)\]',line)
-            if match and time.monotonic()-last>.25:
-                emit(detail=progress+': '+match[1]+' / '+match[2]);last=time.monotonic()
-        code=process.wait(timeout=timeout)
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+    side=getattr(LANE,'side',None)
+    if side:process,tree=side.started(start)
+    else:process=start();tree=Tree(process)
+    # The log opened once for the command's output (a build writes thousands of lines), a line at a time.
+    with (STATE/'setup.log').open('a',encoding='utf-8') as log,process:
+        try:
+            # The launcher's Windows Job owns this worker and all its children.
+            last=0;tail='';first_error=None
+            for line in process.stdout:
+                with LOG_LOCK:log.write(log_text(line.rstrip()));log.flush()
+                if line.strip():tail=line.strip()
+                if first_error is None:first_error=compiler_error(line)
+                match=re.match(r'\[(\d+)/(\d+)\]',line)
+                if match and time.monotonic()-last>.25:
+                    emit(detail=progress+': '+match[1]+' / '+match[2]);last=time.monotonic()
+            code=process.wait(timeout=timeout)
+        except BaseException:tree.stop();raise   # Ctrl+C: nothing it started is left behind
+        tree.ended()
+    if side and side.stopped:
+        log_line(f'Stopped with the setup after {duration(time.monotonic()-started)}');raise Stopped()
     log_line(f'Exit code {code} after {duration(time.monotonic()-started)}')
     if code and only_code is not None and code!=only_code:
         raise SetupError(f'Setup stopped: {tail[-300:]} (details in {STATE/"setup.log"})')
@@ -1119,7 +1319,9 @@ def build_game(toolchain,env,include_ttt1,skip_addons=()):
     args+=['-DPSX_DEBUG_TOOLS=OFF','-DPSX_DEBUG_SERVER_LITE=OFF','-DPSX_NETPLAY=OFF',
           '-DPSXRECOMP_BIOS_STEMS=OpenBIOS','-DPSXRECOMP_FORCE_SETUP_HOST=OFF','-DPSXRECOMP_REQUIRE_GAME_C=ON',
           '-DTEKKEN3_TTT1_CHARACTERS='+('ON' if include_ttt1 else 'OFF'),
-          '-UCMAKE_PROJECT_INCLUDE','-DTEKKEN3_ADDONS_SKIP='+';'.join(skip_addons)]
+          '-UCMAKE_PROJECT_INCLUDE','-DTEKKEN3_ADDONS_SKIP='+';'.join(skip_addons),
+          # install_roster() puts the catalogue beside the game: the build does not read it, the DR import may be writing it.
+          '-DTEKKEN3_CONTENT_SKIP=ttt1']
     args+=bundled_sources()
     run(args,environment=env,friendly='The build tools could not finish setup. Open the setup log for details, then click Try again.')
     emit(message='Building your game',detail='This is the long part. Next time you can play immediately.')
@@ -1362,12 +1564,15 @@ def ttt_disc_without(cinematics,pc=True):
                     +" and Unknown's Arcade ending shows the game's own movie")
     return '; '.join(said)+'.'
 
-def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,pc=True,dr_iso=None,dr_content=True,ppsspp=None,ttt1=None,new=()):
+def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,pc=True,dr_iso=None,dr_content=None,ttt1=None,new=()):
     """The optional files given that this setup reads and cannot use: a
-    list of dicts (key, file, name, path, reason, without, expected).
+    list of dicts (key, file, name, path, reason, without, expected; only_said: nothing was given,
+    so the command line says it without refusing).
+    dr_content: Tekken 5 DR Content ticked; None, as the DR disc given (prepare's rule).
     ttt1: the tektagt.zip given, which the DR models may read again (B203).
     new: new_files' keys, checked even when this setup reads nothing from them (B240)."""
     problems=[]
+    if dr_content is None:dr_content=bool(dr_iso)
     cinematics=cinematics and include_ttt1
     if tekken3 and not tekken3_supported(tekken3):
         # Read for the arcade stages, and by an import for the difficulty levels.
@@ -1385,18 +1590,18 @@ def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,p
             without=ttt_disc_without(cinematics,pc),expected=TTT_DISC_EXPECTED))
     # Read only when this version's DR movesets and characters are not made yet, or a
     # partial import is tried again. Without the disc, an older DR import is said too:
-    # what it keeps (B85). A partial one is said when the import ends (dr_partial).
+    # what it keeps (B85); none made before, that the content ticked will not be in the game.
+    # A partial one is said when the import ends (dr_partial).
     # Only with Tekken 5 DR Content ticked: unticked, the DR import is taken out (dr_off).
     if include_ttt1 and dr_content:
         V=dr_tools()[0]
         made=dr_made();folder=ROSTER if ttt1_ready(ROSTER) else INSTALLED
         stamp=V.read_stamp(folder);gone=dr_missing(folder) if stamp else []
         runs=bool(dr_iso) and (not made or bool(gone))        # this setup's DR import reads the disc
-        # PPSSPP is only needed to read it: a disc just given that nothing is read from is checked alone.
-        reason=(dr_tools()[1].iso_problem(dr_iso,ppsspp) if runs else
-                dr_tools()[1].disc_problem(dr_iso) if dr_iso and 'dr_iso' in new else None)
-        if not dr_iso and stamp and not made:
-            reason='Your Dark Resurrection movesets and characters were made by an older version of this setup.'
+        reason=dr_tools()[1].disc_problem(dr_iso) if runs or (dr_iso and 'dr_iso' in new) else None
+        if not dr_iso and not made:
+            reason=('Your Dark Resurrection movesets and characters were made by an older version of this setup.' if stamp else
+                    'Tekken 5 DR Content is ticked, but no disc is given, and it is copied from that disc.')
         try:reimport=ttt1_plan(tekken3,cinematics)[0]=='import'
         except Exception:reimport=False
         if reason:
@@ -1406,7 +1611,7 @@ def optional_problems(include_ttt1,tekken3=None,ttt_disc=None,cinematics=False,p
                          if not stamp or reimport else
                          f'Dark Resurrection stays as an earlier setup made it (version {stamp}; this setup makes version {V.DR_IMPORT_VERSION}).' if not made else
                          'Dark Resurrection stays as it is'+(', without what is missing.' if gone else '.')),
-                expected=DR_EXPECTED))
+                expected=DR_EXPECTED,only_said=not dr_iso and not stamp))
         # B203: a DR character's model is built from tektagt.zip too, read again by the DR import when
         # the model chain's TTT1 study is not made (a first DR import, or workspace/ deleted). The zip
         # of the tektagt.zip row: moved since the TTT1 import, the character was left out unsaid.
@@ -1440,9 +1645,10 @@ def go_on_without(problems):
     for p in problems:log_line(f"{p['path']}: {p['reason']} Without it, {p['without']}")
     # The command line never asks: the first file it cannot use is refused (its other problems said
     # before), so a launcher asks for another one, or for the setup without it.
-    if problems and HEADLESS:
-        for p in problems[1:]:emit(message=f"Your {p['file']} cannot be used either",detail=f"{p['reason']} {p['expected']}")
-        p=problems[0]
+    refused=[p for p in problems if not p.get('only_said')]
+    if refused and HEADLESS:
+        for p in refused[1:]:emit(message=f"Your {p['file']} cannot be used either",detail=f"{p['reason']} {p['expected']}")
+        p=refused[0]
         raise WrongInput(OPTIONAL_INPUTS[p['key']],f"{p['reason']} {p['expected']} Without it, {p['without']}")
     if problems and TEXT and sys.stdin.isatty():
         one=len(problems)==1
@@ -1472,7 +1678,7 @@ def answer_path(answer):
 # are offered again (--choose-files, or an update that stopped).
 def ask_inputs(saved=None,ask=input,say=print):
     """prepare's files from the terminal's answers: a dict with disc, ttt1,
-    include_ttt1, tekken3, ttt_disc, ttt_cinematics, dr_iso, dr_content, ppsspp."""
+    include_ttt1, tekken3, ttt_disc, ttt_cinematics, dr_iso, dr_content."""
     saved=saved or {}
     def question(text):
         try:return ask(text).strip()
@@ -1491,7 +1697,7 @@ def ask_inputs(saved=None,ask=input,say=print):
         answer=question(f"{text} [{'Y/n' if before else 'y/N'}] ").lower()[:1]
         return before if not answer else answer in ('y','o')
     inputs=dict(disc=path('Your Tekken 3 PlayStation disc (.cue, .bin or .iso; USA, Europe or Japan)','disc',skip=''),tekken3='',ttt_disc='',
-                ttt_cinematics=False,dr_iso='',dr_content=False,ppsspp='')
+                ttt_cinematics=False,dr_iso='',dr_content=False)
     ttt1=path('Your TTT1 arcade ROM (tektagt.zip) for the Tekken Tag Tournament Content: TTT1 characters, TTT stages and music',
               'ttt1',skip='Return to set up without it',before=saved.get('ttt1','') if saved.get('include_ttt1',True) else '')
     inputs.update(ttt1=ttt1 or '',include_ttt1=bool(ttt1))
@@ -1504,21 +1710,11 @@ def ask_inputs(saved=None,ask=input,say=print):
                             "the TTT stages, the PS2 effects (Devil's and Angel's lasers, strong-hit effects, Unknown's weapons) "
                             "and, with TTT Cinematics, the endings' music, Ganryu's bouquet and Unknown's ending movie",'ttt_disc') or ''
     inputs['ttt_cinematics']=yes('Add-on TTT Cinematics, the Tekken Tag Tournament endings?','ttt_cinematics')
-    dr_iso=path("Optional, add-on Tekken 5 DR Content (experimental; Jin's, Paul's and King's DR movesets, and Devil Jin): "
-                'your Tekken: Dark Resurrection USA PSP disc (.iso), copied with PPSSPP','dr_iso',
+    dr_iso=path("Optional, add-on Tekken 5 DR Content (experimental; Devil Jin, Feng and Lili, and Jin's, Paul's, King's, Heihachi's and Nina's DR movesets): "
+                'your Tekken: Dark Resurrection USA PSP disc (.iso)','dr_iso',
                 skip='Return to keep it as it is, none to turn it off' if saved.get('dr_content') and not saved.get('dr_iso') else 'Return to skip')
     # Return with no disc keeps Tekken 5 DR Content as it was (an earlier DR import stays, as in the window).
     inputs.update(dr_iso=dr_iso or '',dr_content=bool(dr_iso) or (dr_iso is not None and bool(saved.get('dr_content'))))
-    if not inputs['dr_content']:return inputs
-    # PPSSPP's folder (B162): asked only when the search misses it.
-    ppsspp=saved.get('ppsspp') or ''
-    try:found,note=ppsspp_note(ppsspp)
-    except Exception as error:found,note=False,'';log_line(f'PPSSPP search: {error}')
-    if found:say(note);inputs['ppsspp']=ppsspp;return inputs
-    say(note if ppsspp and note else 'PPSSPP not found on this computer: Tekken 5 DR Content needs it, installed or portable.')
-    try:dr_tools();import ppsspp_vfpu;where=ppsspp_vfpu.where_to_point()
-    except Exception:where="PPSSPP's folder"
-    inputs['ppsspp']=path(f'Your PPSSPP: {where}','ppsspp') or ''
     return inputs
 
 def terminal_args(inputs):
@@ -1531,7 +1727,6 @@ def terminal_args(inputs):
     if inputs['dr_content']:
         args.append('--dr-content')
         if inputs['dr_iso']:args.append(f"--dr-iso={inputs['dr_iso']}")
-        if inputs['ppsspp']:args.append(f"--ppsspp={inputs['ppsspp']}")
     return args
 
 def prepare_cinematics(ttt_disc,catalogue=None,out=None):
@@ -1556,7 +1751,7 @@ def prepare_cinematics(ttt_disc,catalogue=None,out=None):
         emit(message="Going on without Unknown's ending movie",
              detail=f"Unknown's Arcade ending shows the game's own movie: {why}. The other TTT cinematics are ready.")
 
-def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,android=False,pc=True,dr_iso=None,dr_content=None,ppsspp=None,known=None):
+def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,android=False,pc=True,dr_iso=None,dr_content=None,known=None):
     """First setup, or an update: generate the game again only for a new
     RELEASE, and bring the TTT1 characters to this import version with the
     least work (ttt1_plan). A file other than the ones known (known_files) is
@@ -1575,7 +1770,7 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
     dr_content=bool(dr_content or dr_iso)
     given={'disc':str(disc),'ttt1':str(ttt) if include_ttt1 else '',
         'include_ttt1':include_ttt1,'tekken3':str(tekken3 or ''),
-        'ttt_cinematics':cinematics,'ttt_disc':str(ttt_disc or ''),'dr_iso':str(dr_iso or ''),'dr_content':dr_content,'ppsspp':str(ppsspp or ''),'android':android,
+        'ttt_cinematics':cinematics,'ttt_disc':str(ttt_disc or ''),'dr_iso':str(dr_iso or ''),'dr_content':dr_content,'android':android,
         'skip_addons':sorted(SKIP_ADDONS)}
     known=known_files() if known is None else known
     new=new_files(given,known)
@@ -1596,7 +1791,7 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
     # import a DR character's model (B203); checked now rather than failing
     # at the end of the import. The terminal setup asks whether to go on (the
     # window asked before starting).
-    problems=optional_problems(include_ttt1,tekken3,ttt_disc,cinematics,pc,dr_iso,dr_content,ppsspp,ttt1=ttt if include_ttt1 else None,new=new)
+    problems=optional_problems(include_ttt1,tekken3,ttt_disc,cinematics,pc,dr_iso,dr_content,ttt1=ttt if include_ttt1 else None,new=new)
     go_on_without(problems)
     if any(p['key']=='tekken3' for p in problems):tekken3=None
     # A disc set aside keeps what it made before (prepare_ttt_ps2_music's keep).
@@ -1642,27 +1837,48 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
         # Copied into disc/ by the generation: the converted track is not needed any more.
         remove_tree(STATE/'disc-converted',best_effort=True)
     prepare_textures()
-    if plan=='import':
-        emit(message='Adding the TTT1 characters',detail='Importing their models, moves, voices and portraits from your ROM. The first time takes 3 to 6 minutes.')
-        command=[sys.executable,ROOT/'tools/ttt1_setup.py','--ttt1',ttt,'--no-rebuild']
-        if tekken3:command+=['--tekken3',tekken3]
-        run(command,
-            environment=env,friendly="The TTT1 characters' import could not finish. Open the setup log for details, then click Try again.")
-    elif plan=='update':update_ttt1(steps,env)
-    # The Dark Resurrection movesets and characters, from the TTT1 catalogue just made (before install_roster).
-    if dr_content:dr=prepare_dr(dr_iso,env,keep=dr_set_aside,ppsspp=ppsspp,ttt1=dr_zip)
-    else:
-        # Unticked: no DR content, in the catalogue nor beside the game.
-        dr=False
+    together=side_by_side()
+    log_line(f"{cores()} logical cores, {memory():.0f} GB of memory: the setup's parts "+('two at a time where they can be' if together else 'one after the other'))
+    def ttt1_characters():
+        if plan=='import':
+            emit(message='Adding the TTT1 characters',detail='Importing their models, moves, voices and portraits from your ROM. The first time takes 3 to 6 minutes.')
+            command=[sys.executable,ROOT/'tools/ttt1_setup.py','--ttt1',ttt,'--no-rebuild']
+            if tekken3:command+=['--tekken3',tekken3]
+            run(command,environment=env,progress='TTT1 characters',
+                friendly="The TTT1 characters' import could not finish. Open the setup log for details, then click Try again.")
+        elif plan=='update':update_ttt1(steps,env)
+    def dark_resurrection():
+        """The movesets and characters, from the TTT1 catalogue just made (before install_roster)."""
+        return prepare_dr(dr_iso,env,keep=dr_set_aside,ttt1=dr_zip)
+    def dark_resurrection_off():
+        """Unticked: no DR content, in the catalogue nor beside the game."""
         for folder in (ROSTER,INSTALLED):dr_off(folder)
-    # Before the build: CMakeLists.txt stages the packs from workspace/.
-    arcade_stages=bool(tekken3) and prepare_arcade_stages(tekken3,env,pc)
-    # TTT's stages and music come from the same tektagt.zip as the characters.
-    ttt_stages,ttt_music=prepare_ttt_stages(ttt,env,pc) if include_ttt1 else (False,False)
-    # Their PS2 music from the TTT PS2 disc, if given (else an earlier copy goes).
-    ttt_ps2_music=prepare_ttt_ps2_music(ttt_disc,env,pc,keep=disc_set_aside)
-    # Devil's and Angel's PS2 laser textures from the same disc.
-    ttt_ps2_laser=prepare_ttt_ps2_laser(ttt_disc,env,pc,keep=disc_set_aside)
+        return False
+    def stages_and_music():
+        """Before the build: CMakeLists.txt stages the packs from workspace/. Each read from the player's files alone.
+        (arcade stages, TTT stages, TTT music, its PS2 version, PS2 effects) ready."""
+        arcade=bool(tekken3) and prepare_arcade_stages(tekken3,env,pc)
+        # TTT's stages and music come from the same tektagt.zip as the characters.
+        ttt_made=prepare_ttt_stages(ttt,env,pc) if include_ttt1 else (False,False)
+        # Their PS2 music from the TTT PS2 disc, if given (else an earlier copy goes); Devil's and Angel's PS2 laser textures from the same disc.
+        return (arcade,*ttt_made,prepare_ttt_ps2_music(ttt_disc,env,pc,keep=disc_set_aside),
+                prepare_ttt_ps2_laser(ttt_disc,env,pc,keep=disc_set_aside))
+    if together and plan in ('import','update'):
+        # The TTT1 characters, and beside them what waits for nothing they make: the stages and the music, then
+        # the study the DR models start from. The first alone can stop the setup.
+        def beside_the_characters():
+            made=stages_and_music()
+            if dr_content and dr_to_make(dr_iso,dr_set_aside,anew=plan=='import'):prepare_dr_models(dr_iso,env,dr_zip)
+            return made
+        _,made=beside(('characters',ttt1_characters),('stages',beside_the_characters),first='characters')
+        dr=None if dr_content else dark_resurrection_off()
+    else:
+        ttt1_characters()
+        if dr_content and together and pc:dr=None   # with the build
+        else:dr=dark_resurrection() if dr_content else dark_resurrection_off()
+        made=stages_and_music()
+    arcade_stages,ttt_stages,ttt_music,ttt_ps2_music,ttt_ps2_laser=made
+    if dr is None and not pc:dr=dark_resurrection()
     if not pc:
         # The Android build stages the TTT1 guests, the difficulty levels, the arcade stages
         # and TTT's stages and music from workspace/ itself (CMakeLists.txt).
@@ -1676,16 +1892,33 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
                                         'ttt_stages':ttt_stages,'ttt_music':ttt_music,'ttt_ps2_music':ttt_ps2_music,
                                         'ttt_ps2_laser':ttt_ps2_laser,'dr':dr})
         skip=android_apk(toolchain,env)[1]
-        emit('complete',message='Android APK ready',detail='Setup is complete.'+left_out_text(skip))
+        emit('complete',message='Android APK ready',detail='Setup is complete.'+dr_left_out_text(dr_content)+left_out_text(skip))
         return
-    skip=prepare_addons(env)
-    with kept_mods():build_with_addons(lambda skip:build_game(toolchain,env,include_ttt1,skip),skip)
-    if not EXE.is_file():raise SetupError('The game executable was not created.')
+    # An add-on's own setup step may read the catalogue: it waits for the DR import.
+    if dr is None and (not dr_to_make(dr_iso,dr_set_aside) or any(addon_setup(folder) for name,folder in addons() if name not in SKIP_ADDONS)):
+        dr=dark_resurrection()
+    def game():
+        """The build; the add-ons left out of it."""
+        skip=prepare_addons(env)
+        with kept_mods():build_with_addons(lambda skip:build_game(toolchain,env,include_ttt1,skip),skip)
+        if not EXE.is_file():raise SetupError('The game executable was not created.')
+        return skip
+    def cinematics_from(catalogue):
+        if cinematics:prepare_cinematics(cinematics_disc,catalogue)
+        else:cinematics_off(CINEMATICS)
+    def game_and_cinematics():
+        # The cinematics read the TTT1 characters' models, which the DR import leaves as they are.
+        skip=game();cinematics_from(ROSTER)
+        return skip
+    beside_dr=dr is None
+    if beside_dr:
+        dr_roster()   # from the copy beside the game, before the build moves it aside
+        skip,dr=beside(('game',game_and_cinematics),('dark resurrection',dark_resurrection),first='dark resurrection')
+    else:skip=game()
     if include_ttt1:
         install_roster()
         if not ttt1_current(INSTALLED):raise SetupError('The TTT1 characters are missing from the finished build. Click Try again.')
-    if cinematics:prepare_cinematics(cinematics_disc)
-    else:cinematics_off(CINEMATICS)
+    if not beside_dr:cinematics_from(INSTALLED)
     save_json(STATE/'ready.json',{'release':RELEASE,'ttt1':include_ttt1,'exe_sha256':digest(EXE),'ttt_cinematics':cinematics,
                                   'arcade_stages':arcade_stages,'ttt_stages':ttt_stages,'ttt_music':ttt_music,'ttt_ps2_music':ttt_ps2_music,
                                   'ttt_ps2_laser':ttt_ps2_laser,'dr':dr,
@@ -1696,7 +1929,13 @@ def prepare(disc,ttt,include_ttt1,tekken3=None,cinematics=False,ttt_disc=None,an
     save_json(STATE/COMPLETE,{'release':RELEASE,'inputs':{**given,**{aside.get(p['key'],p['key']):'' for p in problems}}})
     # After ready.json: the PC game plays even if the Android build stops.
     if android:skip=sorted(set(skip)|set(android_apk(toolchain,env,skip)[1]))
-    emit('complete',message='Ready to play',detail='Setup is complete.'+left_out_text(skip))
+    emit('complete',message='Ready to play',detail='Setup is complete.'+dr_left_out_text(dr_content)+left_out_text(skip))
+
+def dr_left_out_text(ticked):
+    """Tekken 5 DR Content ticked, and none of it in the game: no disc given, or an import that failed."""
+    if not ticked or any(dr_tools()[0].read_stamp(folder) for folder in (ROSTER,INSTALLED)):return ''
+    return (' Tekken 5 DR Content is not in the game: to add it, choose your Tekken: Dark Resurrection USA PSP disc '
+            'in the setup, then run it again.')
 
 def left_out_text(skip):
     return (' Without the add-on(s) '+', '.join(skip)+': they could not be set up or built with this release'
@@ -1767,7 +2006,7 @@ def update_install():
     prepare(path('disc'),path('ttt1'),saved.get('include_ttt1',True),path('tekken3') if saved.get('tekken3') else None,
             saved.get('ttt_cinematics',False),path('ttt_disc') if saved.get('ttt_disc') else None,
             dr_iso=path('dr_iso') if saved.get('dr_iso') else None,
-            dr_content=saved.get('dr_content',bool(saved.get('dr_iso'))),ppsspp=saved.get('ppsspp') or None,known=saved)
+            dr_content=saved.get('dr_content',bool(saved.get('dr_iso'))),known=saved)
 
 # .setup/game.log: what the game writes (the runtime, the mod, the add-ons) from the last start the
 # setup made, the one before kept as game.log.1: the file a bug report attaches. Its first line says
@@ -1810,8 +2049,8 @@ if __name__=='__main__':
     parser.add_argument('--ttt-disc',type=Path,help="Tekken Tag Tournament USA PS2 disc: the TTT stages' PS2 music, the PS2 effects, "
                         "and the endings' music, props and Unknown's ending movie")
     parser.add_argument('--dr-iso',type=Path,help="Tekken: Dark Resurrection USA PSP disc (.iso): the Tekken 5 DR Content (implies --dr-content)")
-    parser.add_argument('--dr-content',action='store_true',help="Tekken 5 DR Content (experimental; Jin's, Paul's and King's DR movesets, and Devil Jin): without it, no DR content")
-    parser.add_argument('--ppsspp',help="PPSSPP's folder or program, for the Tekken 5 DR Content (only if the setup does not find it)")
+    parser.add_argument('--dr-content',action='store_true',help="Tekken 5 DR Content (experimental; Devil Jin, Feng and Lili, and Jin's, Paul's, King's, Heihachi's and Nina's DR movesets): without it, no DR content")
+    parser.add_argument('--ppsspp',help=argparse.SUPPRESS)   # not needed since B258; still accepted, without effect
     parser.add_argument('--wait-for-parent',action='store_true')
     parser.add_argument('--text',action='store_true',help='plain progress lines (terminal setup)')
     parser.add_argument('--play',action='store_true',help='start the game once setup is complete')
@@ -1836,7 +2075,7 @@ if __name__=='__main__':
                              args.tekken3.resolve() if args.tekken3 else None,
                              args.ttt_cinematics,args.ttt_disc.resolve() if args.ttt_disc else None,
                              android=args.android or args.android_only,pc=not args.android_only,
-                             dr_iso=args.dr_iso.resolve() if args.dr_iso else None,dr_content=args.dr_content,ppsspp=args.ppsspp)
+                             dr_iso=args.dr_iso.resolve() if args.dr_iso else None,dr_content=args.dr_content)
         elif args.android:android_only()
         else:update_install()
     except KeyboardInterrupt:

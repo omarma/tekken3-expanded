@@ -5,12 +5,14 @@
 #include "tekken3_ttt1_mod_internal.h"
 #include "tekken3_cine.h"
 #include "tekken3_dr_hands.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define LOG_MODULE "TTT1 hands"
 #include "tekken3_log.h"
+#include "mod_plugins.h"
 
 /* Wings. Row 1 of a model (torso) may carry a table of poses (row word 13) that the engine
  * plays as wings: True Ogre's flap, a state machine in the per-fighter part update
@@ -120,7 +122,10 @@ static unsigned hand_index(int16_t gauge) {
 unsigned tekken3_ttt1_hand_epoch;         /* another model in place (a cinematic's `swap`): measured again */
 static unsigned hand_pose(uint32_t table,int level) {
     static struct { uint32_t table; float closure[4]; int ok; } seen[16];
+    TEKKEN3_KEEP_HERE("hands.hand_pose.seen",seen);
     static unsigned next,epoch;
+    TEKKEN3_KEEP_HERE("hands.hand_pose.epoch",epoch);
+    TEKKEN3_KEEP_HERE("hands.hand_pose.next",next);
     if(epoch!=tekken3_ttt1_hand_epoch) { epoch=tekken3_ttt1_hand_epoch; memset(seen,0,sizeof seen); }
     unsigned k=0;
     while(k<16 && seen[k].table!=table)k++;
@@ -166,6 +171,7 @@ static unsigned hand_pose(uint32_t table,int level) {
  * model itself: its entries are the relocated words that follow each other from its start. */
 static unsigned hand_table_length(unsigned player,uint32_t table) {
     static struct { uint32_t table; unsigned generation,length; } seen[2][2];
+    TEKKEN3_KEEP_HERE("hands.hand_table_length.seen",seen);
     const GuestModel *m=&tekken3_ttt1_models[player];
     if(table<m->memory || table>=m->memory+m->size)return 0;
     unsigned k=seen[player][0].table==table?0:1;
@@ -184,7 +190,7 @@ static unsigned hand_table_length(unsigned player,uint32_t table) {
 /* Where a position list keeps its own vertices (x y z pad halfwords each) and how long it is: head,
  * the two borrow groups (count, bytes padded to 4), the vertices, five groups of 9-bit fields three to
  * a word and one of 2-bit fields sixteen to a word (tools/ttt1/model/convert.py convert_positions). */
-enum { FADE_LIST=1024, FADE_VERTICES=120 };
+enum { FADE_LIST=1024, FADE_VERTICES=TEKKEN3_DR_HAND_VERTICES };
 static int hand_list(uint32_t at,uint32_t *vertices,unsigned *count,unsigned *size) {
     uint32_t q=at+4;
     for(int g=0;g<2;g++) {
@@ -210,15 +216,16 @@ static int hand_list(uint32_t at,uint32_t *vertices,unsigned *count,unsigned *si
  * hand was when the pose was asked for to the list asked for; the row points at it while the fade lasts.
  * Called after the engine stored table[index] in the row. TEKKEN3_DR_HAND_FADE=0: the poses, no fade.
  * TEKKEN3_DR_HAND_TRACE: each call on stderr, with the furthest a coordinate went since the last one. */
-typedef struct { uint32_t table,target; unsigned generation,request,count; int placed,fading;
+typedef struct { uint32_t table,target,listed; unsigned generation,request,count; int placed,fading;
                  int16_t from[FADE_VERTICES][3],now[FADE_VERTICES][3]; } HandFade;
 static HandFade hand_fades[2][2];
 static void hand_fade_reset(unsigned player,unsigned hand) {
     hand_fades[player][hand].placed=hand_fades[player][hand].fading=0;
-    hand_fades[player][hand].target=0;
+    hand_fades[player][hand].target=hand_fades[player][hand].listed=0;
 }
 static void hand_fade(unsigned player,unsigned hand,uint32_t slot,uint32_t table,unsigned entry) {
     static uint32_t memory;
+    TEKKEN3_KEEP_BLOCK_HERE("hands.hand_fade.memory",memory);
     static int off=-1,trace;
     if(off<0) { const char *e=getenv("TEKKEN3_DR_HAND_FADE"); off=e && !atoi(e); trace=tekken3_trace_on(TEKKEN3_TRACE_DR_HANDS); }
     HandFade *f=&hand_fades[player][hand];
@@ -230,13 +237,16 @@ static void hand_fade(unsigned player,unsigned hand,uint32_t slot,uint32_t table
         f->table=table;f->count=count;f->generation=tekken3_ttt1_models[player].generation;
     }
     if(request!=f->request) {            /* another pose asked for: from the hand as it is now */
-        f->request=request;
+        f->request=request; f->listed=0;
         f->fading=f->placed;
         if(f->fading)memcpy(f->from,f->now,sizeof f->from);
     }
     int moved=0,fading=f->fading && !off && age+1<length && (memory || (memory=psx_mod_alloc_guest_memory(4*FADE_LIST,16)));
     uint32_t list=memory+(player*2+hand)*FADE_LIST;
-    if(fading && f->target!=target)for(unsigned i=0;i<size;i+=4)psx_mod_write_word(list+i,psx_mod_read_word(target+i));
+    if(fading && f->listed!=target) {     /* the pose may be the one already shown: its list is not in the copy for all that */
+        for(unsigned i=0;i<size;i+=4)psx_mod_write_word(list+i,psx_mod_read_word(target+i));
+        f->listed=target;
+    }
     for(unsigned i=0;i<count;i++)for(unsigned k=0;k<3;k++) {
         int v=(int16_t)psx_mod_read_half(vertices+8*i+2*k);
         if(fading) {
@@ -258,10 +268,10 @@ static void hand_fade(unsigned player,unsigned hand,uint32_t slot,uint32_t table
  * lists are: a copy of the list the engine just stored in the row (its borrows and its groups as they
  * are), in the mods' memory, with the shape's vertices; the row points at it for this frame. Only on
  * a list of as many vertices as the shape (another model in place: the step's level stays). */
-static void hand_shape(unsigned player,unsigned hand,uint32_t slot) {
+static void hand_shape(unsigned player,unsigned hand,uint32_t slot,const int16_t (*shape)[3],unsigned want) {
     static uint32_t memory;
-    unsigned want=0,count,size;
-    const int16_t (*shape)[3]=tekken3_cine_hand_shape(player,hand,&want);
+    TEKKEN3_KEEP_BLOCK_HERE("hands.hand_shape.memory",memory);
+    unsigned count,size;
     uint32_t target=psx_mod_read_word(slot),vertices;
     if(!shape || !target || !hand_list(target,&vertices,&count,&size) || count!=want)return;
     if(!memory && !(memory=psx_mod_alloc_guest_memory(4*FADE_LIST,16)))return;
@@ -271,9 +281,19 @@ static void hand_shape(unsigned player,unsigned hand,uint32_t slot) {
         psx_mod_write_half(list+(vertices-target)+8*i+2*k,(uint16_t)shape[i][k]);
     psx_mod_write_word(slot,list);
 }
+/* DR's fingers on a model's hand while a DR move has them (src/tekken3_dr_hand_shapes.c), shown as a
+ * cinematic's shape is; on a model built with DR's hands, over its table's pose and its fade. */
+static void hand_dr_shape(unsigned player,unsigned hand,uint32_t slot,int dr_model) {
+    int16_t own[FADE_VERTICES][3];
+    unsigned count,size;
+    uint32_t target=psx_mod_read_word(slot),vertices;
+    if(!target || !hand_list(target,&vertices,&count,&size))return;
+    for(unsigned i=0;i<count;i++)for(unsigned k=0;k<3;k++)own[i][k]=(int16_t)psx_mod_read_half(vertices+8*i+2*k);
+    hand_shape(player,hand,slot,tekken3_dr_hand_shape(player,hand,dr_model,(const int16_t (*)[3])own,count),count);
+}
 void __wrap_func_80034844(CPUState *cpu) {
     uint32_t actor=cpu->gpr[6],slot=cpu->gpr[4];
-    int wings=0,fade=-1,shaped=-1;
+    int wings=0,fade=-1,shaped=-1,fingers=-1;
     unsigned fade_player=0,fade_entry=0;
     if(actor==TEKKEN3_ACTOR0 || actor==TEKKEN3_ACTOR1) {
         unsigned player=actor!=TEKKEN3_ACTOR0;
@@ -382,6 +402,8 @@ void __wrap_func_80034844(CPUState *cpu) {
         if(step>=0 && table)cpu->gpr[5]=indexed?(unsigned)step:hand_pose(table,step);
         if(table_long)fade=hand,fade_player=player,fade_entry=(unsigned)step;
         else if(hand>=0)hand_fade_reset(player,(unsigned)hand);
+        if(hand>=0 && shaped<0 && tekken3_screen()!=TEKKEN3_SCREEN_EMBU &&
+           (table_long || tekken3_ttt1_native_model_player(player)))fingers=hand;
         /* once a frame for each guest and for Devil Jin: the engine updates the hands every frame,
          * and this leaf is not resumed from a continuation as the part update (0x80034970) is */
         wings=hand==1 && (guest || tekken3_devil_jin_player(player)) &&
@@ -389,6 +411,16 @@ void __wrap_func_80034844(CPUState *cpu) {
     }
     __real_func_80034844(cpu);
     if(fade>=0)hand_fade(fade_player,(unsigned)fade,slot,psx_mod_read_word(slot+4),fade_entry);
-    if(shaped>=0)hand_shape(actor!=TEKKEN3_ACTOR0,(unsigned)shaped,slot);
+    if(shaped>=0) {
+        unsigned count=0;
+        const int16_t (*shape)[3]=tekken3_cine_hand_shape(actor!=TEKKEN3_ACTOR0,(unsigned)shaped,&count);
+        hand_shape(actor!=TEKKEN3_ACTOR0,(unsigned)shaped,slot,shape,count);
+    }
+    if(fingers>=0)hand_dr_shape(actor!=TEKKEN3_ACTOR0,(unsigned)fingers,slot,fade>=0);
     if(wings)wings_step(actor,actor!=TEKKEN3_ACTOR0);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(hands,wing_tape); TEKKEN3_KEEP(hands,hand_fades);
+    TEKKEN3_KEEP(hands,tekken3_ttt1_hand_epoch);
 }

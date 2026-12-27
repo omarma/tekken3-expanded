@@ -10,6 +10,7 @@
 #include "tekken3_bgm_select.h"
 #include "tekken3_select_name.h"
 #include "tekken3_arcade_hud.h"
+#include "tekken3_state.h"
 
 #define SELECTION 0x80097f40u
 #define STOCK_STATE 0x800ebfb8u
@@ -181,4 +182,8 @@ void __wrap_func_80028CD4(CPUState *cpu) {
     if (cpu->pc == MENU_ENTRY && cpu->gpr[31] == 0x80028cdcu &&
         tekken3_main_menu_enter())
         cpu->pc = cpu->gpr[31];
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(main_menu,state);
 }

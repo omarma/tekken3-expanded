@@ -74,7 +74,7 @@ def same_base(ref, i, combat, tables_rows, rec, number_of):
 def base_only(key, out, catalogue=None):
     who = dr_profile.character(key)
     moveset = DR.Moveset(who['NAME'])
-    radical = S.referent_radical(moveset, who['RADICAL'], catalogue)
+    radical = S.referent_radical(moveset, who['RADICAL'], catalogue, S.named_base(key))
     ref = T.Referent(radical, catalogue)
     clips = DR.Clips(key, who['NAME'])
     plan = S.plan_for(ref, moveset, clips)
@@ -129,6 +129,14 @@ def full(key, out, catalogue=None):
     # Layer 4: the balanced copies of DR reactions (DR BALANCE), added at the end of the pack before it is written.
     import balance_layer
     balance_layer.prepare(a, key)
+    # R510: DR's moves at the height the fighter has in TTT1, on a TTT1 body taller than DR's (DR_PACK STATURE=False: not).
+    import stature
+    stood = stature.apply(a, a.ref.catalogue, dr_profile.profile(key, 'moveset').get('DR_PACK', {}).get('STATURE', True))
+    # R509: the shoulders' rise in the length of DR's clavicle, when the TTT1 body's is longer (DR_PACK SHOULDERS=False: not).
+    import shoulders
+    rose = shoulders.apply(a, a.ref.catalogue, dr_profile.profile(key, 'moveset').get('DR_PACK', {}).get('SHOULDERS', True))
+    # R512: the shoulders of the win poses under the collar, for a profile that asks for it (DR_PACK WIN_SHOULDERS).
+    settled = shoulders.settle(a, a.ref.catalogue, dr_profile.profile(key, 'moveset').get('DR_PACK', {}).get('WIN_SHOULDERS'))
     combat, tables = a.write()
     name = a.who['RADICAL']
     out.mkdir(parents=True, exist_ok=True)
@@ -169,6 +177,9 @@ def full(key, out, catalogue=None):
     import hand_poses
     with_hands = hand_poses.write(a, key, a.ref.catalogue, out)
     if with_hands: print(f'{name}: hand poses on {with_hands} records')
+    # DR's finger movements on the hands of a character's TTT1 models (dr/<key>/moveset/hands.json).
+    import hand_shapes
+    for made, size in hand_shapes.write(a, key, a.ref.catalogue, out): print(f'{name}: {made}, {size} bytes')
     # Layer 4: the balance layer beside the pack (dr/<key>/moveset/balance.tsv by record), applied by the game when
     # its DR BALANCE option is on; the pack stays DR's (design choice of 2026-11-29: DR's moves as they are,
     # the balancing in a layer apart).
@@ -204,6 +215,9 @@ def full(key, out, catalogue=None):
     states = collections.Counter()
     for (what, state, rule), n in counts: states[state] += n
     print(f'{name}: {len(a.pk.recs)} records ({len(a.rec_of)} from DR), {len(combat)} bytes; ' + ', '.join(f'{s} {n}' for s, n in sorted(states.items())) + f' -> {out}')
+    if stood: print(f'{name}: a body {stood[0]:.2f} times DR\'s, stands {stood[1]:.0f} lower on {stood[2]} records')
+    if rose: print(f'{name}: shoulders at {rose[0][0]:.2f} of their rise on {rose[1]} records, {rose[2]} left as the TTT1 clips they are')
+    if settled: print(f'{name}: shoulders under the collar in {settled} win poses')
     if effect: print(f'{name}: strong-hit effect, {effect[1]} images from the {effect[0]} of DR' +
                      (f', on {effect[2]} turned squares' if effect[2] > 1 else ''))
     return a

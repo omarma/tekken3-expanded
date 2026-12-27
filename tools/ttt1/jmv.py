@@ -40,7 +40,7 @@ MAGIC, VERSION = 0x314d554a, 4
 HEADER, ENTRY, RECORD, CANCEL = 32, 16, 56, 12
 # The runtime's limits (ttt1_pack_validate).
 MAX_SIZE, MAX_RECORDS, MAX_SEQUENCES, MAX_CANCELS = 16 << 20, 2048, 1024, 4096
-MAX_SOUNDS, MAX_PROPERTIES, CONDITIONS = 4, 256, 92
+MAX_SOUNDS, MAX_PROPERTIES, CONDITIONS = 4, 256, 93
 PROVENANCE = range(0x80010000, 0x80400000)
 
 BASE_ID, STANCE = 8192, 3
@@ -68,7 +68,7 @@ INPUT_HISTORY, SEQUENCE_WORDS = 60, range(3, 66)
 # Hit limbs (the four bytes of word LIMBS) are bone numbers: 0..17 the PS1 skeleton, 18..23
 # a guest's accessory bones. Above, only these markers, which the runtime resolves itself.
 BONES = 24
-MIST_LIMB, BLADE_MID, BLADE_TIP, LASER_LIMB = 0x3c, 0x3d, 0x3e, 0x3f
+UNDER_LEFT_FOOT, MIST_LIMB, BLADE_MID, BLADE_TIP, LASER_LIMB = 0x3b, 0x3c, 0x3d, 0x3e, 0x3f
 
 Header = collections.namedtuple('Header', 'magic version size count neutral relocations_at relocations records_at')
 Entry = collections.namedtuple('Entry', 'clip provenance record_at cancels')
@@ -267,7 +267,7 @@ def invalid(data):
             if props + j * 4 > ro - 4: return f'record {i}: properties past the data'
             if not half(props + j * 4): break
         else: return f'record {i}: properties not ended'
-        if any(BONES <= limb < MIST_LIMB or limb > LASER_LIMB for limb in data[rp + 40:rp + 44]):
+        if any(BONES <= limb < UNDER_LEFT_FOOT or limb > LASER_LIMB for limb in data[rp + 40:rp + 44]):
             return f'record {i}: hit limb'
         for j in range(e.cancels):
             c = cp + j * CANCEL

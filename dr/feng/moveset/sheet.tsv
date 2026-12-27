@@ -1,0 +1,158 @@
+command	other commands	status	notes	DR move	DR level	DR damage	DR first active	DR last active	DR length	DR free	DR freeze	DR block	DR hit	DR counter	DR block reaction	DR hit reaction	DR counter reaction	T3 move	T3 level	T3 damage	T3 first active	T3 last active	T3 length	T3 free	T3 freeze	T3 block	T3 hit	T3 counter	T3 block reaction	T3 hit reaction	T3 counter reaction	TTT1 move	TTT1 level	TTT1 damage	TTT1 first active	TTT1 last active	TTT1 length	TTT1 free	TTT1 freeze	TTT1 block	TTT1 hit	TTT1 counter	TTT1 block reaction	TTT1 hit reaction	TTT1 counter reaction
+1	b, 1 / d, 1 / d/b, 1	modified: first, block, hit, ch		Ta_lp00	high	5	10	10	39	27	0	+2	+8	+8	sGrd_hM00	sDm_KAO0025G24	sDm_KAO0025G24	295	high	5	8	8	37	27	0	+0	+6	+9	2693	2247	2238	80040c24	high	5	8	8	37	27	0	+0	+6	+6	p416	p525	p525
+2	b, 2 / d, 2 / f, 2	modified: damage, block, hit, ch		Ta_rp00	high	10	10	10	40	32	0	-3	+5	+6	sGrd_hM00	sDm_KAOR27G	sDm_KAO00R	296	high	8	10	10	39	31	0	-2	+6	+7	2693	2309	2285	80041340	high	8	10	10	39	31	0	-2	+6	+7	p416	p541	p531
+3	b, 3 / d, 3 / f, 3	modified: damage, block		Ta_lk00	high	15	14	14	57	40	0	-7	(sDw_KAO00_)	(sDw_KAO00_)	sGrd_hM00	sDw_KAO00_	sDw_KAO00_	300	high	25	14	14	58	49	0	-16	(2556)	(2556)	2693	2556	2556	80041c30	high	25	14	14	58	49	0	-16	(p597)	(p597)	p416	p597	p597
+4	b, 4 / d, 4 / f, 4	replaced: damage, first, block, hit, ch		Ta_rk00	high	13	11	11	52	40	0	-10	+1	+1	sGrd_hM00	sDm_Sty03_	sDm_Sty03_	301	high	20	10	10	44	33	0	-7	-7	(2564)	2707	2302	2564	800420a8	high	20	10	10	44	33	0	-7	-7	(p602)	p420	p537	p602
+1+2	b, 1+2 / d, 1+2 / f, 1+2	replaced: damage, block		Ta_kaityuu	mid	28	21	22	67	53	0	-13	(sDm_PNG00_)	(dm_kaityuu)	sGrd_Tohtai19	sDm_PNG00_	dm_kaityuu	311	mid	25	21	21	75	64	0	+3	(2573)	(2579)	2764	2573	2579	80041888	mid	25	21	21	75	64	0	+3	(p618)	(p622)	p435	p618	p622
+1+3	b, 1+3 / d, 1+3 / f, 1+3	modified: damage		ThrmvLB2_00	high	throw	12	14	40	39	0							2792	high	throw	12	14	42	39	0							8006db34	high	throw	12	14	42	39	0						
+1+4	1, 4 / 4, 1 / b,b, N, 1+4	missing from DR																1265	mid	12	20	21	65	65	0	-26	-15	-15	2693	2262	2232	800566e0	mid	12	20	21	65	65	0	-26	-15	-15	p416	p521	p518
+2+3	2, 3 / 3, 2 / b,b, N, 2+3	missing from DR																1266	low	8	10	10	39	39	0	-10	+1	+1	2734	2341	2333	80056714	special mid	8	10	10	39	39	0	-10	+1	+1	p422	p547	p544
+2+4	b, 2+4 / d, 2+4 / f, 2+4	modified: damage		ThrmvRB2_00	high	throw	12	14	40	39	0							2796	high	throw	12	14	42	39	0							8006db68	high	throw	12	14	42	39	0						
+b+1	b, b+1 / d, b+1 / f, b+1	new in DR	T3 = 1; TTT1 = 1	Ta_8hakkei	high	12	8	9	50	37	0	-10	-4	(sDm_2K3_Fy)	sGrd_hM00	sDm_8hakkei	sDm_2K3_Fy	295	high	5	8	8	37	27	0	+0	+6	+9	2693	2247	2238	80040c24	high	5	8	8	37	27	0	+0	+6	+6	p416	p525	p525
+b+2	b, b+2 / d, b+2 / f, b+2	new in DR	T3 = 2; TTT1 = 2	Ta_combo1	mid	15	17	17	67	47	0	-11	+0	+0	sGrd_mM00	sDm_KAK0026G	sDm_KAK0026G	296	high	8	10	10	39	31	0	-2	+6	+7	2693	2309	2285	80041340	high	8	10	10	39	31	0	-2	+6	+7	p416	p541	p531
+b+3	b, b+3 / d, b+3 / f, b+3	replaced: level, first, block, hit, ch	T3 = 3	Ta_lk00B	high	12	23	25	57	50	0	-8	+3	+3	sGrd_hM00	sDm_Sty00_	sDm_Sty00_	300	high	25	14	14	58	49	0	-16	(2556)	(2556)	2693	2556	2556	800444d0	low	12	27	27	72	61	0	-18	+2	(p573)	p430	p651	p573
+b+4	b, b+4 / d, b+4 / f, b+4	replaced: level, damage, first, block, hit, ch	T3 = 4	Ta_hikyaku	mid	15	12	13	48	37	0	-6	+5	+5	sGrd_mM00	sDm_Lbody_L	sDm_Lbody_L	301	high	20	10	10	44	33	0	-7	-7	(2564)	2707	2302	2564	80056abc	high	17	14	22	54	42	0	-9	+2	(p650)	p416	p538	p650
+d+1	d+1+2 / b, d+1 / d, d+1	modified: first, block, hit, ch		Co_t_slp00	special mid	5	10	10	39	34	0	-5	+6	+6	sGrd_mM00	sDm_HAR00MG	sDm_HAR00M	353	special mid	5	8	8	37	29	0	-2	+9	+9	2711	2333	2333	80045b5c	special mid	5	8	8	37	29	0	-2	+9	+9	p422	p544	p544
+d+2	b, d+2 / d, d+2 / f, d+2	replaced: level, damage, first, block, hit, ch		Ta_hebi	low	18	20	21	55	50	0	-11	+0	(sDm_Fjn00C)	cGrd_lL00	sDm_ASI00L	sDm_Fjn00C	354	special mid	10	10	10	39	31	0	-2	+9	+9	2711	2341	2333	80045e68	special mid	10	10	10	39	31	0	-2	+9	+9	p422	p547	p544
+d+3	d/b+3+4 / b, d+3 / d, d+3	identical		Co_t_slk00	low	12	16	16	60	49	0	-17	-3	-3	cGrd_lR16	sDm_ASI00R	sDm_ASI00R	355	low	12	16	16	60	49	0	-17	-3	-3	2739	2352	2352	80046070	low	12	16	16	60	49	0	-17	-3	-3	p431	p555	p555
+d+4	b, d+4 / d, d+4 / f, d+4	replaced: damage, first, block, hit, ch		Ta_rakuyou	low	7	14	15	48	44	0	-11	+0	+0	cGrd_lR00	sDm_ASI00RG	sDm_ASI00R	356	low	10	20	20	54	48	0	-9	-10	-10	2734	2358	2358	80046584	low	10	20	20	54	48	0	-9	-10	-10	p428	p558	p558
+f+1	b, f+1 / d, f+1 / f, f+1	modified: first, block, hit, ch		Ta_lp00F	high	6	10	10	39	26	0	+3	+9	+9	sGrd_hM00	sDm_KAO0025G24	sDm_KAO0025G24	302	high	6	8	8	37	26	0	+1	+12	+12	2693	2262	2232	80042930	high	6	8	8	37	26	0	+1	+12	+7	p416	p521	p525
+f+2	b, f+2 / d, f+2 / f, f+2	replaced: level, first, block, hit, ch		Ta_rp00F	mid	12	16	17	50	41	0	-6	+5	(dm_hara_00J)	sGrd_mM00	sDm_Lbody_F	dm_hara_00J	303	high	12	10	10	39	31	0	-2	+6	+7	2693	2309	2285	80042ddc	high	12	10	10	39	31	0	-2	+6	+7	p416	p541	p531
+f+3	b, f+3 / d, f+3 / f, f+3	modified: damage, first, block, hit, ch		Ta_tora	high	21	18	19	60	50	0	-13	-2	-2	sGrd_hM00	sDm_Sty03_	sDm_Sty00_	304	high	25	16	16	60	51	0	-16	(2556)	(2556)	2693	2556	2556	80043358	high	25	16	16	60	51	0	-16	(p597)	(p597)	p416	p597	p597
+f+4	b, f+4 / d, f+4 / f, f+4	replaced: damage, first, block, hit		Ta_rk00F	high	18	18	19	55	46	0	-9	(sDm_kaiten)	(sDm_kaiten)	sGrd_Va_hR00	sDm_kaiten	sDm_kaiten	305	high	20	10	10	44	33	0	-7	-7	(2564)	2707	2302	2564	80043698	high	20	10	10	44	33	0	-7	-7	(p602)	p420	p537	p602
+u+1	u+1+2 / b, u+1 / d, u+1	modified: hit, ch		Co_jplp00	mid	12	18	18	52	45	0	-8	+3	+3	sGrd_hM00	sDm_Sty00_	sDm_Sty00_	3334	mid	12	18	18	52	45	0	-8	(2556)	(2556)	2693	2556	2556	8003e0ac	mid	12	18	18	52	45	0	-8	+3	+3	p416	p639	p639
+u+3	u+3+4 / b, u+3 / d, u+3	replaced: level, damage, first, block		Co_jplk00	high	25	21	23	65	57	0	-17	(sDm_nkdow2C)	(sDm_nkdow2C)	sGrd_hM00	sDm_nkdow2C	sDm_nkdow2C	3363	mid	20	15	16	64	63	0	-29	(2556)	(2556)	2693	2556	2556	8003efb4	mid	20	15	16	64	63	0	-29	(p597)	(p597)	p416	p597	p597
+u+4	b, u+4 / d, u+4 / f, u+4	replaced: damage, block		Co_jprk00	mid	15	15	17	53	46	0	-12	(sDw_KAO00_)	(sDw_UP_01_)	sGrd_hM00	sDw_KAO00_	sDw_UP_01_	3378	mid	25	15	16	64	63	0	-29	(2543)	(2543)	2693	2543	2543	8003f8a4	mid	25	15	16	64	63	0	-29	(p596)	(p596)	p416	p596	p596
+d/b+1	b, d/b+1 / d, d/b+1 / f, d/b+1	new in DR	T3 = d+1; TTT1 = d+1	Ta_lp00B	mid	15	26	27	58	55	0	-10	+1	(dm_hara_00J)	sGrd_mM00	sDm_Lbody_F	dm_hara_00J	353	special mid	5	8	8	37	29	0	-2	+9	+9	2711	2333	2333	80045b5c	special mid	5	8	8	37	29	0	-2	+9	+9	p422	p544	p544
+d/b+2	b, d/b+2 / d, d/b+2 / f, d/b+2	new in DR	T3 = d+2; TTT1 = d+2	Ta_senkai	low	10	20	21	68	47	0	-11	-9	+3	cGrd_lR03	sDm_ASI01R	sDm_ASI00R	354	special mid	10	10	10	39	31	0	-2	+9	+9	2711	2341	2333	80045e68	special mid	10	10	10	39	31	0	-2	+9	+9	p422	p547	p544
+d/b+3	b, d/b+3 / d, d/b+3 / f, d/b+3	modified: damage, first, block, hit, ch		Ta_tessa	low	10	16	18	65	50	0	-15	+4	+4	cGrd_lR00	sDm_Fjn00_	sDm_Fjn00_	364	low	12	15	17	60	49	0	-18	-4	-4	2739	2352	2352	80047fec	low	12	15	17	60	49	0	-18	-4	-4	p431	p555	p555
+d/b+4	b, d/b+4 / d, d/b+4 / f, d/b+4	new in DR	T3 = d+4; TTT1 = d+4	Co_t_srk00B	low	21	28	31	65	56	0	-12	(sDm_TAIkousou)	(sDm_TAIkousou)	cGrd_lR03	sDm_TAIkousou	sDm_TAIkousou	356	low	10	20	20	54	48	0	-9	-10	-10	2734	2358	2358	80046584	low	10	20	20	54	48	0	-9	-10	-10	p428	p558	p558
+d/f+1	b, d/f+1 / d, d/f+1 / f, d/f+1	replaced: damage, first, block, hit, ch		Ta_t_slpF	mid	12	14	14	46	32	0	+1	+7	+7	sGrd_mL00	sDm_KAO25L	sDm_KAO25L	357	mid	8	20	21	65	54	0	-15	-4	-4	2711	2341	2333	80046c6c	mid	8	20	21	65	54	0	-15	-4	-4	p422	p547	p544
+d/f+2	b, d/f+2 / d, d/f+2 / f, d/f+2	missing from DR																359	mid	10	16	16	52	41	0	-6	+5	+5	2711	2333	2333	80047048	mid	10	16	16	52	41	0	-6	+5	+5	p422	p544	p544
+d/f+3	d/f+3+4 / b, d/f+3 / d, d/f+3	replaced: damage, first, block, hit, ch		Ta_sokuteki	mid	21	18	19	58	43	0	-6	(c_y00)	(c_y00)	sGrd_hM00	c_y00	c_y00	360	mid	17	14	15	54	43	0	-10	+1	+1	2711	2232	2232	80047660	mid	17	14	15	54	43	0	-10	+1	+1	p422	p518	p518
+d/f+4	b, d/f+4 / d, d/f+4 / f, d/f+4	modified: first, block, hit, ch		Ta_t_srkF	mid	15	15	15	50	40	0	-6	+5	+5	sGrd_mM00	sDm_HAR00M	sDm_HAR00M	361	mid	15	12	12	45	35	0	-4	+7	+7	2711	2333	2333	80056984	mid	12	14	14	46	40	0	-7	+4	+4	p416	p641	p639
+u/b+1	b, u/b+1 / d, u/b+1 / f, u/b+1	identical		Co_jplp00B	mid	12	18	18	52	45	0	-8	+3	(sDw_KAO00_)	sGrd_hM00	sDm_KAO30M	sDw_KAO00_	3336	mid	12	18	18	52	45	0	-8	+3	(2556)	2693	2232	2556	8003e114	mid	12	18	18	52	45	0	-8	+3	(p597)	p416	p518	p597
+u/b+3	u/b+3+4 / b, u/b+3 / d, u/b+3	replaced: level, damage, first, block		Co_jplk00B	high	25	21	23	65	57	0	-17	(sDm_nkdow2C)	(sDm_nkdow2C)	sGrd_hM00	sDm_nkdow2C	sDm_nkdow2C	3365	mid	20	15	16	64	63	0	-29	(2556)	(2556)	2693	2556	2556	8003f01c	mid	20	15	16	64	63	0	-29	(p597)	(p597)	p416	p597	p597
+u/b+4	b, u/b+4 / d, u/b+4 / f, u/b+4	replaced: damage, block, hit		Co_jprk00B	mid	11	15	17	53	53	0	-19	-8	(sDw_KAO00_)	sGrd_hM00	sDm_KAO30M	sDw_KAO00_	3380	mid	25	15	16	64	63	0	-29	(2543)	(2543)	2693	2543	2543	8003f90c	mid	25	15	16	64	63	0	-29	(p596)	(p596)	p416	p596	p596
+u/f+1	u/f+1+2 / b, u/f+1 / d, u/f+1	modified: hit, ch		Co_jplp00F	mid	12	18	18	52	45	0	-8	+3	+3	sGrd_hM00	sDm_Sty00_	sDm_Sty00_	3335	mid	12	18	18	52	45	0	-8	(2556)	(2556)	2693	2556	2556	8003e0e0	mid	12	18	18	52	45	0	-8	+3	+3	p416	p639	p639
+u/f+3	b, u/f+3 / d, u/f+3 / f, u/f+3	replaced: level, damage, first, block		Co_jplk00F	high	25	21	23	65	55	0	-15	(sDm_nkdow2C)	(sDm_nkdow2C)	sGrd_hM00	sDm_nkdow2C	sDm_nkdow2C	3364	mid	20	15	16	64	63	0	-29	(2556)	(2556)	2693	2556	2556	8003efe8	mid	20	15	16	64	63	0	-29	(p597)	(p597)	p416	p597	p597
+u/f+4	b, u/f+4 / d, u/f+4 / f, u/f+4	replaced: damage, block		Co_jprk00F	mid	13	15	17	53	46	0	-12	(sDw_UP_01_)	(sDw_UP_01_)	sGrd_hM00	sDw_UP_01_	sDw_UP_01_	3379	mid	25	15	16	64	52	0	-18	(2543)	(2543)	2693	2543	2543	8003f8d8	mid	25	15	16	64	52	0	-18	(p596)	(p596)	p416	p596	p596
+b+1+2	b, b+1+2 / d, b+1+2 / f, b+1+2	new in DR	T3 = 1+2; TTT1 = 1+2	Ta_tetuzan2	mid	30	13	14	68	58	0	-25	(sDw_katay)	(sDw_katay)	sGrd_Tohtai20	sDw_katay	sDw_katay	311	mid	25	21	21	75	64	0	+3	(2573)	(2579)	2764	2573	2579	80041888	mid	25	21	21	75	64	0	+3	(p618)	(p622)	p435	p618	p622
+d+3+4	b, d+3+4 / d, d+3+4 / f, d+3+4	new in DR	T3 = d+3; TTT1 = d+3	Co_t_srk00	low	7	12	12	46	44	0	-13	-2	-2	cGrd_lR00	sDm_ASI00RG	sDm_ASI00R	355	low	12	16	16	60	49	0	-17	-3	-3	2739	2352	2352	80046070	low	12	16	16	60	49	0	-17	-3	-3	p431	p555	p555
+f+1+2	b, f+1+2 / d, f+1+2 / f, f+1+2	replaced: level, damage, block, hit	T3 = 1+2	Ta_tetuzan	high	35	19	20	55	45	0	-2	(sDm_PNG00_)	(sDm_PNG00_)	sGrd_ToroB3	sDm_PNG00_	sDm_PNG00_	311	mid	25	21	21	75	64	0	+3	(2573)	(2579)	2764	2573	2579	800568b4	mid	28	19	21	60	50	0	-3	-1	(p625)	p437	p639	p625
+f+1+3	b, f+1+3 / d, f+1+3 / f, f+1+3	new in DR		ThrmvLB2_00F	high	throw	15	17	45	42	0																																		
+f+2+4	b, f+2+4 / d, f+2+4 / f, f+2+4	new in DR		ThrmvRB2_00F	high	throw	15	17	45	42	0																																		
+f+3+4	b, f+3+4 / d, f+3+4 / f+4, f+3	new in DR		Ta_RSTEP	high	throw	0	0	58	55	0																																		
+d/b+1+2	b, d/b+1+2 / d, d/b+1+2 / f, d/b+1+2	new in DR	T3 = d+1; TTT1 = d+1	Ta_housui	mid	15	21	22	49	45	0	+1	+8	+8	sGrd_Bx12	sDm_toht_25G	sDm_toht32	353	special mid	5	8	8	37	29	0	-2	+9	+9	2711	2333	2333	80045b5c	special mid	5	8	8	37	29	0	-2	+9	+9	p422	p544	p544
+d/f+1+2	d/f, d/f+1+2 / d, d/f, d/f+1+2	modified: damage, first		Thrmv_B1_R0	high	throw	12	12	40	39	0							2834	high	throw	11	11	42	39	0							8006dfac	high	throw	11	11	42	39	0						
+u/b+1+2	b, u/b+1+2 / d, u/b+1+2 / f, u/b+1+2	new in DR	T3 = u/b+1; TTT1 = u/b+1	Ta_a_tetsuzan	unblockable	60	79	80	122	115	0	-6	(dm_kaityuu)	(dm_kaityuu)	sGrd_Tohtai30	dm_kaityuu	dm_kaityuu	3336	mid	12	18	18	52	45	0	-8	+3	(2556)	2693	2232	2556	8003e114	mid	12	18	18	52	45	0	-8	+3	(p597)	p416	p518	p597
+u/f+3+4	b, u/f+3+4 / d, u/f+3+4 / f, u/f+3+4	replaced: damage, first, block, hit, ch		Ta_step_rk00	mid	10	24	26	97	90	0	-47	-41	-41	sGrd_mL00	sDm_KAO25L	sDm_KAO25L	3397	mid	35	48	55	100	100	0	-33	(2595)	(2595)	2693	2595	2595	8003fbb0	mid	35	48	55	100	100	0	-33	(p627)	(p627)	p416	p627	p627
+1, 1		replaced: level, damage, first, block, hit, ch		Ta_lplp	mid	21	25	25	69	51	0	-7	+6	(dm_hara_07ex)	sGrd_Tohtai19	sDm_toht32	dm_hara_07ex	1214	high	10	8	8	37	37	0	-10	+1	+1	2693	2262	2232	800559ac	high	10	8	8	37	37	0	-10	+1	+1	p416	p521	p518
+1, 2	f+1, 2	modified: damage, first, block, hit, ch		Ta_lprp	high	8	10	10	40	29	0	+0	+8	+11	sGrd_hM00Esc	sDm_KAOR27	sDm_KAO00L	1215	high	10	8	8	37	37	0	-10	+1	+1	2693	2262	2232	800559e0	high	10	8	8	37	37	0	-10	+1	+1	p416	p521	p518
+1, 3	f+1, 3 / f,f, 1, 3	new in DR		Ta_lplk	high	15	16	17	58	41	0	-6	+5	+5	sGrd_mL00	sDm_KAO00L	sDm_KAO00L																												
+2, 1		replaced: damage, first, block, hit, ch		Ta_t_srpF	mid	12	23	25	57	52	0	-4	+14	+14	sGrd_KAKLg25C	sDm_KAKLcrG2	sDm_KAKLcrG2	1267	mid	6	22	23	67	67	0	-26	-15	-15	2711	2333	2333	80056af0	mid	6	22	23	67	67	0	-26	-15	-15	p422	p544	p544
+2, b	f+2, b	missing from DR																1216	high	12	10	10	39	31	0	-2	+9	+9	2693	2232	2232	80055a14	high	12	10	10	39	31	0	-2	+9	+9	p416	p518	p518
+3, 4		new in DR		Ta_senpu	mid	32	34	37	75	70	0	-12	(dw_nog00)	(dw_nog00)	sGrd_KAKLg24G	dw_nog00	dw_nog00																												
+4, 4		missing from DR																1257	low	12	18	18	52	44	0	-7	+4	+4	2734	2355	2352	8005650c	low	12	18	18	52	44	0	-7	+4	+4	p428	p561	p555
+f, 1		missing from DR (DR: = 1)	DR = 1	Ta_lp00	high	5	10	10	39	27	0	+2	+8	+8	sGrd_hM00	sDm_KAO0025G24	sDm_KAO0025G24	1237	mid	15	19	20	63	63	0	-25	(2538)	(2538)	2711	2538	2538	80056060	mid	15	19	20	63	63	0	-25	(p595)	(p595)	p422	p595	p595
+1+4, -	d/f+1, 4 / 1, 1, -, 4 / f+3, 2, 1, -, 4	missing from DR																1260	low	12	22	23	60	54	0	-13	-2	-2	2742	2379	2379	800565a8	low	12	22	23	60	54	0	-13	-2	-2	p432	p564	p564
+2+3, -	d+2, 3	missing from DR																1256	mid	9	25	27	66	55	0	-11	+0	+0	2711	2232	2232	800564d8	mid	9	25	27	66	55	0	-11	+0	+0	p422	p518	p518
+b+2, 3		new in DR		Ta_combo2	low	8	22	24	58	52	0	-11	+0	+8	cGrd_lL00	sDm_ASI00LG	sDm_Fjn00_																												
+b+3, -		new in DR		Ta_lk00B3	high	12	23	25	57	50	0	-8	+3	+3	sGrd_hM00	sDm_Sty00_	sDm_Sty00_																												
+b+3, 1		new in DR		Ta_lk00B2	high	12	23	25	57	50	0	-8	+3	+3	sGrd_hM00	sDm_Sty00_	sDm_Sty00_																												
+d+4, 1	4, 4, 1 / f+3, 2, 4, 1	missing from DR																1230	mid	21	26	28	64	63	0	-18	(2538)	(2538)	2711	2538	2538	80055df0	mid	21	26	28	64	63	0	-18	(p595)	(p595)	p422	p595	p595
+d+4, 4	d+4, b+4 / d+4, f+4 / 4, 4, 4	missing from DR																1258	high	23	23	23	67	56	0	-14	-3	-3	2693	2232	2232	80056540	high	23	23	23	67	56	0	-14	-3	-3	p416	p518	p518
+f+1, 1		new in DR	T3 = 1, 1; TTT1 = 1, 1	Ta_lplp_10	mid	21	25	26	69	51	0	-7	+6	+6	sGrd_Tohtai19	sDm_toht32	sDm_toht32	1214	high	10	8	8	37	37	0	-10	+1	+1	2693	2262	2232	800559ac	high	10	8	8	37	37	0	-10	+1	+1	p416	p521	p518
+f+1, 4	f+4, 1 / f, 1+4 / f, 1, 4	missing from DR																1264	unblockable	50	67	67	102	91	0	-5	(2594)	(2594)	2693	2594	2594	800566ac	unblockable	50	67	67	102	91	0	-5	(p626)	(p626)	p416	p626	p626
+f+2, 1		new in DR	TTT1 = f+1+2	Ta_rp00FH	mid	12	16	17	50	41	0	-6	+5	(dm_hara_00J)	sGrd_mM00	sDm_Lbody_F	dm_hara_00J															800568b4	mid	28	19	21	60	50	0	-3	-1	(p625)	p437	p639	p625
+f+3, 2		replaced: damage, first, block, hit, ch		Ta_senaka2	mid	22	29	30	63	58	0	-9	(sDw_katay)	(sDw_katay)	sGrd_Tohtai20	sDw_katay	sDw_katay	373	mid	15	18	19	65	48	0	-11	+0	+0	2711	2262	2232	8004880c	mid	15	18	19	65	48	0	-11	+0	+0	p422	p521	p518
+f+4, 3		new in DR		Ta_rk00F_2	mid	24	21	24	56	50	0	-10	(dw_nog00)	(dw_nog00)	sGrd_hM00	dw_nog00	dw_nog00																												
+f+4, 4		new in DR	T3 = 4, 4; TTT1 = 4, 4	Ta_zensoutai2	low	15	31	33	67	62	0	-12	(sDm_ASI10LD)	(sDm_ASI10LD)	cGrd_lR00	sDm_ASI10LD	sDm_ASI10LD	1257	low	12	18	18	52	44	0	-7	+4	+4	2734	2355	2352	8005650c	low	12	18	18	52	44	0	-7	+4	+4	p428	p561	p555
+u+2, -		missing from DR																3356	mid	18	11	13	53	53	0	-23	-12	-12	2693	2385	2385	8003e72c	mid	18	11	13	53	53	0	-23	-12	-12	p416	p612	p612
+u, d+1	u, d/b+1 / u, d/f+1 / u/b, d+1	missing from DR																330	special mid	3	8	8	37	29	0	-2	+9	+9	2711	2333	2333	80044810	special mid	3	8	8	37	29	0	-2	+9	+9	p422	p544	p544
+u, d+2	u, d/b+2 / u, d/f+2 / u/b, d+2	missing from DR																331	special mid	8	10	10	39	31	0	-2	+9	+9	2711	2341	2333	80044a4c	special mid	8	10	10	39	31	0	-2	+9	+9	p422	p547	p544
+u, d+3	u, d/b+3 / u/b, d+3 / u/f, d+3	missing from DR																332	low	12	16	16	60	49	0	-17	-3	-3	2739	2352	2352	80044cf0	low	12	16	16	60	49	0	-17	-3	-3	p431	p555	p555
+u, u+3	u/b, b+3 / u/b, f+3 / u/b, u+3	missing from DR																375	high	26	16	16	60	51	0	-16	(2556)	(2556)	2705	2556	2556	80048c50	high	26	16	16	60	51	0	-16	(p597)	(p597)	p419	p597	p597
+u, u+4	u/b, b+4 / u/b, f+4 / u/b, u+4	missing from DR																376	mid	15	11	12	48	47	0	-17	(2565)	(2565)	2693	2565	2565	8004902c	mid	15	11	12	48	47	0	-17	(p605)	(p605)	p416	p605	p605
+d/b+1, 2		new in DR		Ta_shokinda2	mid	21	27	28	65	57	0	-11	(sDm_PNG00_)	(sDm_PNG00_)	sGrd_mM00	sDm_PNG00_	sDm_PNG00_																												
+d/b+2, 2		new in DR		Ta_senkai2	low	10	28	30	76	62	0	-15	(sDm_ASI10LD)	(sDm_ASI10LD)	cGrd_lR00	sDm_ASI10LD	sDm_ASI10LD																												
+d/f+1, 1	1, 1, -, 1	missing from DR																1228	mid	21	23	24	67	56	0	-14	(2538)	(2538)	2711	2538	2538	80055cb8	mid	21	23	24	67	56	0	-14	(p595)	(p595)	p422	p595	p595
+d/f+2, -		new in DR		Ta_shokindaB	mid	15	20	20	58	48	0	-9	+2	(dm_hara_00J)	sGrd_mM00	sDm_Lbody_F	dm_hara_00J																												
+d/f+2, 1		missing from DR																1219	mid	15	16	16	52	51	0	-16	-5	-5	2711	2333	2333	80055ab0	mid	15	16	16	52	51	0	-16	-5	-5	p422	p544	p544
+d/f+2, 3	1, 2, -, 3	missing from DR																1255	low	10	25	25	69	58	0	-17	-3	-3	2739	2352	2352	800564a4	low	10	25	25	69	58	0	-17	-3	-3	p431	p555	p555
+d/f+2, 4	1, 2, -, 4	missing from DR																1261	high	20	24	24	58	47	0	-7	-7	(2564)	2707	2302	2564	800565dc	high	20	24	24	58	47	0	-7	-7	(p602)	p420	p537	p602
+d/f+4, 2		missing from DR																														800569ec	mid	15	19	19	63	53	0	-9	-2	-2	p436	p647	p646
+u, d/f+3	u/b, d/f+3 / u/f, d/f+3 / u, d/f+3+4	missing from DR																336	low	12	16	16	60	49	0	-17	-3	-3	2739	2352	2352	80045780	low	12	16	16	60	49	0	-17	-3	-3	p431	p555	p555
+u, d/f+4	u/b, d/f+4 / u/f, d/f+4 / d, u, d/f+4	missing from DR																337	low	10	12	12	46	39	0	-8	+3	+3	2734	2355	2352	80045954	low	10	12	12	46	39	0	-8	+3	+3	p428	p561	p555
+b+3+4, 1	f+3+4, 1	new in DR		Ta_houko	mid	20	20	20	40	40	0	-1	+10	+10	sGrd_Tohtai19	sDm_toht_27G	sDm_toht_27G																												
+b+3+4, 2	f+3+4, 2	new in DR		Ta_uraken	high	18	14	15	55	45	0	-12	(sDm_nkdow2C)	(sDm_nkdow2C)	sGrd_hM00	sDm_nkdow2C	sDm_nkdow2C																												
+b+3+4, 3	f+3+4, 3	new in DR		Ta_sasori	high	18	21	22	65	52	0	-2	+9	+19	sGrd_KAKLg29C	RP_crstY40	RP_crstY																												
+b+3+4, 4	f+3+4, 4	new in DR		Ta_rigoutai	high	15	19	20	60	50	0	-12	(sDw_UP_01_)	(sDw_UP_01_)	sGrd_hM00	sDw_UP_01_	sDw_UP_01_																												
+d+4, 1+2		new in DR		Ta_rakuyou_P	mid	22	26	26	68	60	0	-10	(sDm_PNG00_)	(sDm_PNG00_)	sGrd_ToroB3	sDm_PNG00_	sDm_PNG00_																												
+d+4, d+4	d+4, d/b+4 / d+4, d/f+4 / 4, 4, d+4	missing from DR																1259	low	10	23	24	67	61	0	-19	-8	-8	2742	2379	2379	80056574	low	10	23	24	67	61	0	-19	-8	-8	p432	p564	p564
+d/b+1+2, 2		new in DR		Ta_hebi2	low	18	29	30	64	59	0	-11	+0	(sDm_Fjn00C)	cGrd_lL00	sDm_ASI00L	sDm_Fjn00C																												
+u/f+3+4, -		new in DR		Ta_step_rk02	high	21	31	33	97	90	0	-40	(sDw_KAO00_)	(sDw_KAO00_)	sGrd_hM00	sDw_KAO00_	sDw_KAO00_																												
+f,f, 1		replaced: level, damage, first, block, hit, ch		Ta_lp00FF	high	6	10	10	39	26	0	+3	+9	+9	sGrd_hM00	sDm_KAO0025G24	sDm_KAO0025G24	1235	mid	10	11	11	47	38	0	-8	(2556)	(2573)	2711	2556	2573	80055ff8	mid	10	11	11	47	32	0	-2	(p597)	(p618)	p422	p597	p618
+f,f, 2		new in DR	T3 = 2; TTT1 = 2	Ta_sousui	mid	25	18	19	62	47	0	-10	(sDm_PNG00_)	(dm_kaityuu)	sGrd_Tohtai19	sDm_PNG00_	dm_kaityuu	296	high	8	10	10	39	31	0	-2	+6	+7	2693	2309	2285	80041340	high	8	10	10	39	31	0	-2	+6	+7	p416	p541	p531
+f,f, 3		new in DR	T3 = 3; TTT1 = 3	Ta_66lk	mid	25	32	33	65	54	0	+3	+21	(sDm_KAKCca)	sGrd_KAKLg25C	sDm_KAKLcrG2	sDm_KAKCca	300	high	25	14	14	58	49	0	-16	(2556)	(2556)	2693	2556	2556	80041c30	high	25	14	14	58	49	0	-16	(p597)	(p597)	p416	p597	p597
+f,f, 4		new in DR	T3 = 4; TTT1 = 4	Ta_renkantai	mid	18	19	20	63	48	0	-10	(sDw_UP_01_)	(sDw_UP_01_)	sGrd_hM00	sDw_UP_01_	sDw_UP_01_	301	high	20	10	10	44	33	0	-7	-7	(2564)	2707	2302	2564	800420a8	high	20	10	10	44	33	0	-7	-7	(p602)	p420	p537	p602
+1, 1, -		missing from DR																1226	mid	5	22	23	67	56	0	-15	-4	-4	2711	2341	2333	80055c50	mid	5	22	23	67	56	0	-15	-4	-4	p422	p547	p544
+1, 2, -		missing from DR																1242	mid	8	16	16	52	41	0	-6	+5	+5	2711	2341	2333	80056234	mid	8	16	16	52	41	0	-6	+5	+5	p422	p547	p544
+1, 2, 2		new in DR		Ta_lprprp	high	10	17	17	56	50	0	-14	-3	-3	sGrd_hM00	sDm_KAO00L	sDm_KAO00L																												
+2, 1, 1		modified: damage, first, block, hit, ch		Ta_t_srpFup	mid	12	24	25	65	53	0	-10	(c_y00)	(c_y00)	sGrd_hM00	c_y00	c_y00	1268	mid	6	23	24	67	67	0	-25	-14	-14	2693	2262	2232	80056b24	mid	6	23	24	67	67	0	-25	-14	-14	p416	p521	p518
+3, 4, 3		new in DR		Ta_kousoutai2	low	21	18	20	58	50	0	-13	(sDm_ASI10LD)	(sDm_ASI10LD)	cGrd_lR00	sDm_ASI10LD	sDm_ASI10LD																												
+d, f, 1		new in DR		Ta_step_lp00	low	21	22	23	55	54	0	-16	+0	(sDm_Haz00_)	cGrd_step_lp00	sDm_ShiranB	sDm_Haz00_																												
+d, f, 2		new in DR		Ta_step_rp00	mid	30	16	17	53	48	0	-13	+10	(dm_kaityuu)	sGrd_mM00	sDm_tokusyu2	dm_kaityuu																												
+d, f, 3	d, f, b+3 / d, f, f+3	new in DR		Jl_s_tlk	mid	16	15	16	60	46	0	-12	(sDw_UP_01_)	(sDw_UP_01_)	sGrd_hM00	sDw_UP_01_	sDw_UP_01_																												
+d, f, 4	d, f, b+4 / d, f, f+4	new in DR		Ta_s_trk	mid	13	11	12	46	33	0	-3	+8	+8	sGrd_mM00	sDm_KAO30M	sDm_KAO30M																												
+f, 1, -		missing from DR																1238	mid	15	19	20	63	53	0	-15	(2538)	(2538)	2711	2538	2538	80056094	mid	15	19	20	63	53	0	-15	(p595)	(p595)	p422	p595	p595
+f, 1, 2		missing from DR	TTT1 = f+1+2															1248	mid	21	19	20	62	51	0	-13	(2556)	(2629)	2711	2556	2629	800568b4	mid	28	19	21	60	50	0	-3	-1	(p625)	p437	p639	p625
+u/b, 2, -		missing from DR																3355	mid	18	11	13	53	53	0	-23	-12	-12	2693	2385	2385	8003e6f8	mid	18	11	13	53	53	0	-23	-12	-12	p416	p612	p612
+u/f, 2, -	u/f, 2, N / u/f, 2, b / u/f, 2, d	missing from DR																3354	mid	18	11	13	53	53	0	-23	-12	-12	2693	2385	2385	8003e6c4	mid	18	11	13	53	53	0	-23	-12	-12	p416	p612	p612
+u/f, N, 1		missing from DR																3401	mid	12	20	20	52	44	0	-5	(2556)	(2556)	2693	2556	2556	8003fe20	mid	12	20	20	52	44	0	-5	+6	+6	p416	p639	p639
+u/f, N, 2		missing from DR																3404	mid	12	39	39	79	73	0	-15	-4	-4	2693	2385	2385	8003ff58	mid	12	39	39	79	73	0	-15	-4	-4	p416	p612	p612
+u/f, N, 3		missing from DR																3407	mid	20	23	24	72	71	0	-29	(2556)	(2556)	2693	2556	2556	800404a0	mid	20	23	24	72	71	0	-29	(p597)	(p597)	p416	p597	p597
+u/f, N, 4		missing from DR																3411	mid	25	23	24	72	71	0	-29	(2543)	(2543)	2693	2543	2543	8004087c	mid	25	23	24	72	71	0	-29	(p596)	(p596)	p416	p596	p596
+1+4, -, 3		missing from DR																1254	mid	15	30	30	67	61	0	-12	(2556)	(2556)	2693	2556	2556	80056470	mid	15	30	30	67	61	0	-12	(p597)	(p597)	p416	p597	p597
+2+3, -, 1		missing from DR																1234	mid	25	52	53	90	79	0	-8	(2538)	(2538)	2711	2538	2538	80055f5c	mid	25	52	53	90	79	0	-8	(p595)	(p595)	p422	p595	p595
+b+2, 3, 4		new in DR		Ta_combo3	mid	12	24	25	71	55	0	-10	(c_y00)	(c_y00)	sGrd_hM0021	c_y00	c_y00																												
+b+3, -, 1	b+3, 1, -	new in DR		Ta_lk00B_lp	mid	21	31	31	75	53	0	+3	+8	(dm_hara_07)	sGrd_Tohtai25	sDm_toht_27G	dm_hara_07																												
+d, f, 1+2	d, f, b+1+2 / d, f, f+1+2	command changed: block, hit, ch	T3 / TTT1: u, u+1	Co_s_tlp00	mid	12	10	11	42	34	0	-5	+6	+6	sGrd_mL00	sDm_KAO00L	sDm_KAO00L	372	mid	12	10	11	42	33	0	-4	+7	+7	2725	2318	2318	800483c8	mid	12	10	11	42	33	0	-4	+7	+7	p424	p538	p538
+d, f, b+1	d, f, f+1	new in DR		Ta_renda	mid	10	15	15	45	35	0	-1	+5	+5	sGrd_hM00	sDm_KAO0025	sDm_KAO0025																												
+d, f, b+2	d, f, f+2	new in DR		Ta_s_trp00	mid	21	15	16	55	46	0	-12	(sDw_UP_R00)	(sDw_UP_R00)	sGrd_hM00	sDw_UP_R00	sDw_UP_R00																												
+d, f, d+4	d, f, d/b+4 / d, f, d/f+4	command changed: block, hit, ch	T3 / TTT1: u, d+4	Co_syark00	low	10	12	12	46	46	0	-15	-4	-4	cGrd_lR00	sDm_ASI00RG	sDm_ASI00R	333	low	10	12	12	46	39	0	-8	+3	+3	2734	2355	2352	80044fc8	low	10	12	12	46	39	0	-8	+3	+3	p428	p561	p555
+f+1, 1, 2		new in DR		Ta_10comb3	mid	5	16	17	49	49	0	-14	-3	-3	sGrd_mM00	sDm_Lbody_F30	sDm_Lbody_F30																												
+f+2, 1, -		new in DR		Ta_keiipon	mid	13	18	19	51	40	0	-3	+10	+15	sGrd_mM00	sDm_toht_25G	sDm_tohtai																												
+f+3, 2, 1		missing from DR																1220	mid	18	18	19	65	65	0	-28	-17	-17	2711	2262	2232	80055ae4	mid	18	18	19	65	65	0	-28	-17	-17	p422	p521	p518
+f+3, 2, 2		missing from DR																1246	mid	22	28	28	78	67	0	-20	(2556)	(2573)	2711	2556	2573	80056304	mid	22	28	28	78	67	0	-20	(p597)	(p618)	p422	p597	p618
+f+3, 2, 4		missing from DR																1263	low	12	25	25	65	54	0	-10	+1	+1	2734	2352	2352	80056678	low	12	25	25	65	54	0	-10	+1	+1	p428	p555	p555
+d/b+2, 2, 2		new in DR		Ta_senkai3	mid	21	28	29	61	52	0	-5	(sY00_TAItataki)	(sY00_TAItataki)	sGrd_hM00	sY00_TAItataki	sY00_TAItataki																												
+d/f+4, 2, b		missing from DR																														80056a20	mid	15	19	19	63	50	0	-6	+1	+1	p436	p647	p646
+u/f, N, d+3	u/f, N, d/b+3 / u/f, N, d/f+3	missing from DR																3410	low	15	43	43	92	80	0	-18	+3	+3	2734	2466	2466	80040160	low	15	43	43	92	80	0	-18	+3	+3	p428	p630	p630
+u/f, N, d+4	u/f, N, d/b+4 / u/f, N, d/f+4	missing from DR																3413	mid	25	36	36	84	78	0	-23	(2543)	(2543)	2693	2543	2543	800408e4	mid	25	36	36	84	78	0	-23	(p596)	(p596)	p416	p596	p596
+d, d/f, d/f+1		missing from DR (DR: = d/f+1)	DR = d/f+1	Ta_t_slpF	mid	12	14	14	46	32	0	+1	+7	+7	sGrd_mL00	sDm_KAO25L	sDm_KAO25L	1239	mid	14	11	11	46	46	0	-16	-10	-5	2711	2365	2333	80056130	mid	14	11	11	75	72	0	-42	-36	-31	p422	p550	p544
+f,f, f+1+2		new in DR	T3 = 1+2; TTT1 = f+1+2	Ta_ryoute	mid	25	23	24	57	57	0	-10	(sDm_PNG00_)	(sDm_PNG00_)	sGrd_ToroB3	sDm_PNG00_	sDm_PNG00_	311	mid	25	21	21	75	64	0	+3	(2573)	(2579)	2764	2573	2579	800568b4	mid	28	19	21	60	50	0	-3	-1	(p625)	p437	p639	p625
+N,d,d/b+1+3	b, N,d,d/b+1+3 / d, N,d,d/b+1+3 / d/b, N,d,d/b+1+3	missing from DR																2831	high	throw	11	11	42	39	0							8006df10	high	throw	11	11	42	39	0						
+u/f+3+4, -, -		new in DR		Ta_step_rk03	high	10	37	38	97	90	0	-34	(sDw_UP_01_)	(sDw_UP_01_)	sGrd_hM00	sDw_UP_01_	sDw_UP_01_																												
+f,f, 1, 4		missing from DR																1262	mid	15	24	25	66	54	0	-11	(2565)	(2565)	2693	2565	2565	80056644	mid	15	24	25	66	54	0	-11	(p605)	(p605)	p416	p605	p605
+f,f, 4, 3		new in DR		Ta_renkantai2	mid	21	20	21	71	50	0	-11	(sDw_UP_01_)	(sDw_UP_01_)	sGrd_hM00	sDw_UP_01_	sDw_UP_01_																												
+f,f, f, 2		missing from DR (DR: = 2)	DR = 2	Ta_rp00	high	10	10	10	40	32	0	-3	+5	+6	sGrd_hM00	sDm_KAOR27G	sDm_KAO00R	1245	mid	20	12	12	62	51	0	-20	(2556)	(2627)	2711	2556	2627	800562d0	mid	20	12	12	62	51	0	-20	(p597)	(p609)	p422	p597	p609
+f,f, f, 3	f,f, f, b+3 / f,f, f, f+3	replaced: damage, first, block		d_runki00	mid	30	20	29	73	63	0	+6	(sDw_katay)	(sDw_katay)	sGrd_YB03G	sDw_katay	sDw_katay	390	mid	20	23	30	245	245	0	-203	(2556)	(2556)	2693	2556	2556	800493a0	mid	20	23	30	245	245	0	-203	(p597)	(p597)	p416	p597	p597
+2, 1, 1, 2		missing from DR																1269	mid	6	20	20	49	49	0	-15	+1	+1	2700	2232	2232	80056b58	high	6	20	20	49	49	0	-15	+1	+1	p418	p518	p518
+b+2, 3, 4, 2		new in DR		Ta_combo4	mid	21	24	25	78	60	0	-3	+4	+4	sGrd_KAKLg	sDm_KAKLcr40	sDm_KAKLcr40																												
+d, f, b+1, 2		new in DR		Ta_renda2	mid	10	9	9	45	38	0	-10	+1	+1	sGrd_mM00	sDm_Lbody_F17G	sDm_Lbody_F17G																												
+f+1, 1, 2, 1		new in DR		Ta_10comb4	mid	5	18	19	51	51	0	-14	-1	-1	sGrd_mM00	sDm_toht_23G	sDm_toht_23G																												
+f+2, 1, -, 2		new in DR		Ta_keiiponH	mid	13	18	19	51	40	0	-3	+10	+15	sGrd_mM00	sDm_toht_25G	sDm_tohtai																												
+f+3, 2, 1, -		missing from DR																1231	mid	5	26	28	70	59	0	-14	-3	-3	2693	2262	2232	80055e24	mid	5	26	28	70	59	0	-14	-3	-3	p416	p521	p518
+d, d/f, d/f+1, 2		missing from DR																1247	mid	21	22	22	67	48	0	-7	(2556)	(2627)	2711	2556	2627	800561cc	mid	21	22	22	67	48	0	-7	(p597)	(p609)	p422	p597	p609
+d/f+4, 2, b, f+1		missing from DR																														80056a88	mid	25	21	21	60	55	0	-15	(p618)	(p622)	p422	p618	p622
+u/f+3+4, -, -, -		new in DR		Ta_step_rk04	high	10	56	57	97	91	0	-16	(sDm_2K3_Fy)	(sDm_2K3_Fy)	sGrd_hL00	sDm_2K3_Fy	sDm_2K3_Fy																												
+2, 1, 1, 2, 3		missing from DR																1270	low	6	18	18	62	62	0	-25	-14	-14	2734	2352	2352	80056b8c	low	6	18	18	62	62	0	-25	-14	-14	p428	p555	p555
+d,d/b,b,N,f+2	f, d,d/b,b,N,f+2	missing from DR																2824	high	throw	10	10	40	39	0							8006dea8	high	throw	10	10	40	39	0						
+d, f, b+1, 2, 1		new in DR		Ta_renda3	mid	11	17	18	50	50	0	-12	-3	+17	sGrd_ToroB21	sDm_Sty00_	sDm_shiri2																												
+f+1, 1, 2, 1, 3		new in DR		Ta_10comb5	low	8	18	20	68	68	0	-31	-12	-12	cGrd_lR00	sDm_Fjn00_	sDm_Fjn00_																												
+f+2, 1, -, 2, -		new in DR		Ta_tetuzan3	mid	25	13	14	68	58	0	-25	(sDw_katay)	(sDw_katay)	sGrd_Tohtai20	sDw_katay	sDw_katay																												
+f+3, 2, 1, -, 1		missing from DR																1229	mid	21	23	24	67	56	0	-14	(2538)	(2538)	2711	2538	2538	80055d54	mid	21	23	24	67	56	0	-14	+17	+17	p422	p628	p628
+2,N,N+2,N,N+1	f, 2,N,N+2,N,N+1 / b, N, 2,N,N+2,N,N+1 / f, N, 2,N,N+2,N,N+1	new in DR		Ta_tanbenn	mid	25	25	26	67	60	0	-16	(sDm_PNG00_)	(sDm_tanbenn)	sGrd_mM00	sDm_PNG00_	sDm_tanbenn																												
+2, 1, 1, 2, 3, 3		missing from DR																1271	high	6	21	21	65	65	0	-25	-14	-14	2693	2262	2232	80056bc0	high	6	21	21	65	65	0	-25	-14	-14	p416	p521	p518
+f+1, 1, 2, 1, 3, 4		new in DR		Ta_10comb6	mid	8	15	16	51	51	0	-17	-6	-6	sGrd_mM00	sDm_KAO30M	sDm_KAO30M																												

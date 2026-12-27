@@ -131,14 +131,15 @@ def pack_rows(faces, rows, cap):
     return [sorted(fs, key=lambda f: place[id(f)]) for fs in out]
 
 
-def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses=None):
+def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses=None, colours=None, packed=False):
     """Writes the model.
       scale   header percentage ; bones {row: dict(offset, parent_part)} for the 18 animated rows ; an accessory row
               (24 to 29: a bone the game swings, with no animation channel) also gives rotation, the three angles of
               its rest rotation in its parent's frame (16 bits a turn), and is named in `draw` after the others ;
       pieces  {name: dict(rows=[TTT1 rows], R (3 x 3), origin (3,))} : a vertex p of the rest pose is R^T (p - origin)
               in the piece's rows ; draw : the TTT1 rows in the engine's drawing order ;
-      verts   [dict(p (3,), pieces (one or two names), n (3,) normal in the rest pose)] ;
+      verts   [dict(p (3,), pieces (one or two names), n (3,) normal in the rest pose)] ; `lit` {name: normal} gives the
+              normal a piece lights the vertex with in place of n (tools/psp/dr_body/lit.py) ;
       faces   [dict(v (3 or 4 vertex numbers, counter-clockwise seen from outside), colour (1..15), flat, two, bias)] ;
               a painted face also has mat (its material word: page and palette) and uv ((u, v) per vertex of v) ;
               a shaded face may have n (a normal per vertex of v, rest pose) in place of its vertices' normals: the two
@@ -150,6 +151,7 @@ def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses
               more than one list of positions, as Namco's wings do (a list per pose, no bone). The first list is the
               rest pose of `verts` ; each further list gives other positions to the row's own vertices it names ;
               the table (may be empty) is what the engine steps through.
+      colours the most lit colours a row may have (default: MAX_COLOURS).
     Returns a dict of what was written (per row: slots, own, borrowed, welded, polygons, colours, cache entries)."""
     piece_of_row = {r: p for p, d in pieces.items() for r in d['rows']}
     rank = {p: min(draw.index(r) for r in d['rows']) for p, d in pieces.items()}
@@ -162,7 +164,7 @@ def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses
     row_faces = {}
     for p, fs in by_piece.items():
         fs = sorted(fs, key=lambda f: -f.get('bias', 0))                 # layers first: at equal depth the first emitted is on top
-        for r, part in zip(pieces[p]['rows'], split_rows(fs, pieces[p]['rows'], MAX_LIST)):
+        for r, part in zip(pieces[p]['rows'], (pack_rows if packed and len(pieces[p]['rows']) > 1 else split_rows)(fs, pieces[p]['rows'], MAX_LIST)):
             if part: row_faces[r] = part
     # 2. what each vertex is to each row ; what the earlier pieces must deposit
     need_full, need_half, need_redep, roles = defaultdict(set), defaultdict(set), set(), {}
@@ -236,6 +238,8 @@ def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses
                 grp[4 if dep else 0].append(i)
         own = grp[1] + grp[2] + grp[4] + grp[0]
         slots = {i: k for k, i in enumerate(g2 + own)}
+        if len(slots) > MAX_LIST and not packed:                        # what a piece must deposit for the others did not fit: its parts laid whole take fewer slots
+            return write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands, poses, colours, packed=True)
         if len(slots) > MAX_LIST: raise SystemExit(f'row {r} ({p}): {len(slots)} slots, more than {MAX_LIST}')
         g2b = [entry[('half', i)] if (ro[i][1], i) in need_redep else entry[('full', i)] for i in g2]
         t1 = [(8 << 8) | entry[('half', i)] for i in grp[1]]
@@ -263,7 +267,7 @@ def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses
             l = np.linalg.norm(n); return n / l if l > 1e-9 else np.array([0.0, 1.0, 0.0])
         normals, vcol, fcol, ccol = [], {}, {}, {}
         for i in sorted({i for f in fs if not f.get('flat') and 'n' not in f for i in f['v']}):
-            vcol[i] = len(normals); normals.append(unit(R.T @ np.asarray(verts[i]['n'], float)))
+            vcol[i] = len(normals); normals.append(unit(R.T @ np.asarray(verts[i].get('lit', {}).get(p, verts[i]['n']), float)))
         for k, f in enumerate(fs):
             if not f.get('flat') and 'n' in f:                           # a normal per corner, given with the face
                 for i, n in zip(f['v'], f['n']): ccol[(k, i)] = len(normals); normals.append(unit(R.T @ np.asarray(n, float)))
@@ -271,7 +275,7 @@ def write_3dmk(path, scale, bones, pieces, draw, verts, faces, hands=None, poses
                 P = [np.asarray(verts[i]['p'], float) for i in f['v']]
                 n = np.cross(P[1] - P[0], P[2] - P[0]) if len(P) == 3 else np.cross(P[2] - P[0], P[3] - P[1])
                 fcol[k] = len(normals); normals.append(unit(R.T @ n))
-        lab, cent = cluster(np.array(normals).reshape(-1, 3), MAX_COLOURS) if normals else (np.zeros(0, int), np.zeros((0, 3)))
+        lab, cent = cluster(np.array(normals).reshape(-1, 3), colours or MAX_COLOURS) if normals else (np.zeros(0, int), np.zeros((0, 3)))
         nb = struct.pack('<4I', 4, 0, 0, len(cent))
         for n in cent: nb += struct.pack('<4h', *(int(round(c * 4096)) for c in n), 0)
         nb += struct.pack('<2I', 0, 0)
@@ -387,14 +391,16 @@ def write_semi(path, tim):
     return out
 
 
-def to_engine(ttt1, tex, out, faces=()):
+def to_engine(ttt1, tex, out, faces=(), swing=()):
     """tools/ttt1/model/convert.py: the 30-row file and its textures -> <out>.3dm, .relocs, .tim (27 rows).
     faces: the images of the face (x, y, w, h in words and lines), the one shown first: each stays a whole image, and
-    the log's line `face:` says where each one ends up. Returns the conversion's log."""
+    the log's line `face:` says where each one ends up. swing: the accessory rows the game swings, when there are more than
+    the four parts the engine draws: the others keep a bone of their own. Returns the conversion's log."""
     out = Path(out)
     cmd = [sys.executable, str(ROOT / 'tools/ttt1/model/convert.py'), str(ttt1), str(out.with_suffix('.3dm')),
            str(out.with_suffix('.relocs')), str(tex), str(out.with_suffix('.tim'))]
-    if faces: cmd.append(';'.join(','.join(str(int(v)) for v in f) for f in faces))
+    if faces or swing: cmd.append(';'.join(','.join(str(int(v)) for v in f) for f in faces))
+    if swing: cmd.append(','.join(str(int(r)) for r in swing))
     log = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
     if log.returncode: raise SystemExit(log.stdout + log.stderr)
     return log.stdout

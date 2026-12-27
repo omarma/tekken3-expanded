@@ -48,7 +48,7 @@ def load_recipe(costume):
 
 def build(costume, only=None, recipe=None):
     recipe = load_recipe(costume) if recipe is None else recipe
-    src = SP.Source(costume, accessory_images=recipe.get('accessory_images', True))
+    src = SP.Source(costume, accessory_images=recipe.get('accessory_images', True), leave=recipe.get('leave', ()))
     B = BO.Body(src, recipe)
     if only == 'limbs':
         for side in 'DG':
@@ -62,8 +62,8 @@ def export(B, name, out=None):
     """Writes the body's files into its folder ; returns body.json's content."""
     src = B.src; out = Path(out) if out else OUT / name; out.mkdir(parents=True, exist_ok=True)
     rank = {p: RU.DRAW.index(RU.PIECES[p][0][0]) for p in RU.PIECES}
-    N = B.normals()
-    verts = [dict(p=v['p'], pieces=v['pieces'], n=N[i]) for i, v in enumerate(B.V)]
+    N = B.normals(); at = B.laid()
+    verts = [dict(p=at[i], pieces=v['pieces'], n=N[i]) for i, v in enumerate(B.V)]
     faces = []
     for f in B.F:
         d = B.drawer(f, rank)

@@ -1448,6 +1448,33 @@ static void clamp_window_aspect(int* w, int* h, int num, int den) {
     *h = width * den / num;
 }
 
+/* clamp_window_aspect sizes the picture alone, and SDL centers it: a window as
+ * tall as the desktop has its title bar above the screen, out of the mouse's
+ * reach. Once the window has its frame, shrink the picture by that much and
+ * place the whole window inside the usable area. One that fits is untouched. */
+static void fit_window_frame(SDL_Window* window, int num, int den) {
+#if !defined(__ANDROID__)
+    SDL_Rect bounds;
+    int top = 0, left = 0, bottom = 0, right = 0;
+    if (SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right) != 0 || top <= 0 ||
+        SDL_GetDisplayUsableBounds(0, &bounds) != 0)
+        return;
+    int w = 0, h = 0, x = 0, y = 0;
+    SDL_GetWindowSize(window, &w, &h);
+    SDL_GetWindowPosition(window, &x, &y);
+    const int room_w = bounds.w - left - right, room_h = bounds.h - top - bottom;
+    if (room_w <= 0 || room_h <= 0) return;
+    if (w <= room_w && h <= room_h && y - top >= bounds.y) return;
+    if (w > room_w) { w = room_w; h = w * den / num; }
+    if (h > room_h) { h = room_h; w = h * num / den; }
+    SDL_SetWindowSize(window, w, h);
+    SDL_SetWindowPosition(window, bounds.x + left + (room_w - w) / 2,
+                          bounds.y + top + (room_h - h) / 2);
+#else
+    (void)window; (void)num; (void)den;
+#endif
+}
+
 static int aspect_gcd(int a, int b) {
     while (b) { int t = a % b; a = b; b = t; }
     return a > 0 ? a : 1;
@@ -3185,6 +3212,23 @@ static void runtime_perf_frame_end() {
     }
     g_runtime_perf.last_frame_exit_counter = now;
 }
+
+/* The guest's work of the last frame (from the vblank handler's exit to the
+ * next one's entry: the game, its mods, no pacer wait, no present), always
+ * measured: a mod adapts its own load to it (the cinematic engine's
+ * figurants, src/tekken3_cine.c). 0 until two frames ran. */
+static uint64_t s_guest_exit_counter = 0;
+static uint32_t s_guest_work_us = 0;
+extern "C" uint32_t psx_runtime_guest_work_us(void) { return s_guest_work_us; }
+static void runtime_guest_work_begin() {
+    uint64_t now = SDL_GetPerformanceCounter(), freq = SDL_GetPerformanceFrequency();
+    if (s_guest_exit_counter && now >= s_guest_exit_counter && freq)
+        s_guest_work_us = (uint32_t)((now - s_guest_exit_counter) * 1000000u / freq);
+}
+class RuntimeGuestWorkScope {
+public:
+    ~RuntimeGuestWorkScope() { s_guest_exit_counter = SDL_GetPerformanceCounter(); }
+};
 
 class RuntimePerfFrameScope {
 public:
@@ -5611,6 +5655,8 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
 #endif
 #endif
 
+    runtime_guest_work_begin();
+    RuntimeGuestWorkScope runtime_guest_work_scope;
     runtime_perf_frame_begin();
     RuntimePerfFrameScope runtime_perf_frame_scope;
     runtime_perf_diag_tick();
@@ -12554,6 +12600,8 @@ session_reboot:
 #endif
         return 1;
     }
+
+    if (!g_fullscreen) fit_window_frame(sdl_window, g_video_aspect_num, g_video_aspect_den);
 
     /* Sync-to-host-refresh: with SDL PRESENTVSYNC on, a fixed 59.94 Hz wall-clock
      * pacer fights a 60.00 Hz panel — rendered frames slip onto an uneven vblank

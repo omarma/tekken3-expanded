@@ -18,7 +18,7 @@ The other tools of this folder import this module:
 from __future__ import annotations
 
 import numpy as np
-import argparse, csv, functools, hashlib, json, os, struct, sys
+import argparse, csv, functools, hashlib, json, os, shutil, struct, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -56,10 +56,12 @@ for _n in ('GUN JACK', 'JACK-2', 'P-JACK', 'MOKUJIN', 'TETSUJIN'): KIND[_n] = 'r
 
 def build(zip_path: Path) -> None:
     import extract as E, arcade_model_probe as P
-    if not ROM.exists():
+    # Whole when its last file is there (tools/ttt1/extract.py): a folder cut short, the setup closed meanwhile, is made again.
+    if not (ROM / 'stages.csv').exists():
+        if ROM.exists(): shutil.rmtree(ROM)
         DATA.mkdir(parents=True, exist_ok=True)
         E.main(['--ttt1', str(zip_path), '--output', str(ROM)])
-    if not (REGIONS / 'bankedroms.bin').exists():
+    if not all((REGIONS / n).exists() for n in ('bankedroms.bin', 'maincpu_rom.bin')):
         sets = json.loads(P.MANIFEST.read_text(encoding='utf-8'))['sets']
         wanted = [r for r in sets[P.ttt_set(zip_path)]['regions'] if r['name'] in ('maincpu:rom', 'bankedroms')]
         regions, _ = P.reconstruct(zip_path, {'regions': wanted})

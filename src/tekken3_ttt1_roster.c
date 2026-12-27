@@ -27,6 +27,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_cine.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -180,6 +181,40 @@ static uint32_t guest_ui_word(const Tekken3Guest *g) {
 /* Roster entry k's descriptor: 12 bytes copied from Jin's, then its label.
  * The Devil Jin easter egg's follows the last (DEVIL_DESC). */
 enum { DESC_STRIDE=80, DEVIL_DESC=ROSTER_MAX };
+/* After body_profiles' 64 words: eight half-words per roster entry with radii of its own. */
+enum { BODY_SPHERES=0x100 };
+/* After those: eight half-words per player, the radii of a fight where a fighter's engine data say "bodies". */
+enum { BODY_IDS=64, BODY_WIDE=BODY_SPHERES+ROSTER_MAX*16 };
+static uint32_t body_stock[BODY_IDS];      /* each character's own radii, what body_profiles holds otherwise */
+/* Dark Resurrection keeps the bodies apart with spheres 1.2 times Tekken 3's. On the stock ones a DR attack
+ * carries the attacker as far, the opponent is pushed back half as much, and the limb goes through the body:
+ * the hit's spark, lit at the end of the limb, came out behind it. In the fights of a character whose data
+ * say "bodies", both fighters' radii are that percentage of their own; elbows with a radius of their own
+ * ("push") keep it. Stateless: a loaded save state is put right on the next frame. */
+static void body_radii_tick(void) {
+    unsigned percent=0,id[2];
+    if(!body_profiles || !body_stock[0])return;
+    for(unsigned p=0;p<2;p++) {
+        id[p]=psx_mod_read_half(tekken3_actor(p)+TEKKEN3_ACTOR_ID);
+        int k=tekken3_guest_character(id[p]);
+        if(k>=0 && (unsigned)tekken3_roster[k].bodies>percent)percent=(unsigned)tekken3_roster[k].bodies;
+    }
+    for(unsigned i=0;i<BODY_IDS;i++) {
+        uint32_t radii=body_stock[i];
+        for(unsigned p=0;percent && radii && p<2;p++) if(id[p]==i) {
+            int k=tekken3_guest_character(i);
+            uint32_t wide=body_profiles+BODY_WIDE+p*16;
+            for(unsigned s=0;s<8;s++) {
+                unsigned r=psx_mod_read_half(radii+s*2);
+                if(!((s==1 || s==2) && k>=0 && tekken3_roster[k].push))r=r*percent/100;
+                psx_mod_write_byte(wide+s*2,(unsigned char)r);psx_mod_write_byte(wide+s*2+1,(unsigned char)(r>>8));
+            }
+            radii=wide;
+            break;
+        }
+        if(psx_mod_read_word(body_profiles+i*4)!=radii)psx_mod_write_word(body_profiles+i*4,radii);
+    }
+}
 static uint32_t guest_desc(unsigned k){return desc+k*DESC_STRIDE;}
 /* The guests' extended descriptor table, and a guest's descriptor for a
  * character ID (0 for a stock fighter). */
@@ -237,7 +272,20 @@ static void initialize(void) {
         if(!entry_used(k))continue;
         uint32_t d=guest_desc(k);
         unsigned id=entry_id(k);
-        psx_mod_write_word(body_profiles+id*4,psx_mod_read_word(0x80096f60+TEKKEN3_T3_JIN*4));
+        uint32_t spheres=psx_mod_read_word(0x80096f60+TEKKEN3_T3_JIN*4);
+        if(tekken3_roster[k].push) {
+            /* A guard longer than any stock one: Jin's eight radii, the elbows' (spheres 1 and 2)
+             * its own. The game zeroes those two while a move of the fighter is active
+             * (0x8003D6B0): the bodies stand further apart, the reach of the moves stays. */
+            uint32_t own=body_profiles+BODY_SPHERES+k*16;
+            copy_guest(own,spheres,16);
+            for(unsigned s=1;s<3;s++) {
+                psx_mod_write_byte(own+s*2,(unsigned char)tekken3_roster[k].push);
+                psx_mod_write_byte(own+s*2+1,(unsigned char)(tekken3_roster[k].push>>8));
+            }
+            spheres=own;
+        }
+        psx_mod_write_word(body_profiles+id*4,spheres);
         copy_guest(d,0x80022274,12);
         /* Word 0 of the descriptor is a POINTER to a zero-terminated string,
          * not a fixed-size field: that is how YOSHIMITSU fits on the
@@ -260,6 +308,7 @@ static void initialize(void) {
         }
         psx_mod_write_word(ui_color+k*4,guest_ui_word(&tekken3_roster[k]));
     }
+    for(unsigned i=0;i<BODY_IDS;i++)body_stock[i]=psx_mod_read_word(body_profiles+i*4);
     for(unsigned i=0;i<STOCK_GRID_CELLS;i++)team_order[i]=psx_mod_read_byte(TEKKEN3_GRID_CELLS+i*6+4);
     write_grid_page();
     tekken3_roster_alt_faces_load();
@@ -712,6 +761,7 @@ static void show_page(int target) {
 }
 uint16_t tekken3_guest_selector_input(int player,uint16_t buttons) {
     static uint16_t previous[2]={0xffff,0xffff};
+    TEKKEN3_KEEP_HERE("roster.confirm.previous",previous);
     if(player<0 || player>1 || !tekken3_ttt1_roster_enabled())return buttons;
     uint16_t edges=previous[player]&(uint16_t)~buttons;previous[player]=buttons;
     if(tekken3_screen()==TEKKEN3_SCREEN_FIGHT && tekken3_guest_switches_on_button((unsigned)player)) {
@@ -846,6 +896,7 @@ void tekken3_ttt1_roster_tick(void) {
     if(!enabled)return;
     if(!tekken3_roster_initialized)initialize();if(!tekken3_roster_initialized)return;
     patch_tables();
+    body_radii_tick();
     unsigned state=tekken3_screen();
     tekken3_roster_arena_tick(state);
     if(state!=TEKKEN3_SCREEN_FIGHT && state!=TEKKEN3_SCREEN_LOADING && state!=1)tekken3_roster_demo_taken=0;
@@ -858,10 +909,14 @@ void tekken3_ttt1_roster_tick(void) {
     int cabinet=state==TEKKEN3_SCREEN_SELECTOR && psx_mod_read_word(TEKKEN3_SELECTOR_OVERLAY)==TEKKEN3_SELECTOR_OVERLAY_CODE;
     tekken3_ranking_tick();
     static int was_cabinet;
+    TEKKEN3_KEEP_HERE("roster.tick.was_cabinet",was_cabinet);
     /* A fight since the modes menu (Practice's PLAYER SELECT goes 8, 1, 9;
      * a new mode 4, 9): the selector did not reload its palettes. */
     static unsigned cabinet_frames;
+    TEKKEN3_KEEP_HERE("roster.tick.cabinet_frames",cabinet_frames);
     static int fought,from_fight;
+    TEKKEN3_KEEP_HERE("roster.tick.fought",fought);
+    TEKKEN3_KEEP_HERE("roster.tick.from_fight",from_fight);
     if(state==TEKKEN3_SCREEN_FIGHT)fought=1;
     if(state==TEKKEN3_SCREEN_MENU)fought=0;
     if(!was_cabinet && cabinet){from_fight=fought;cabinet_frames=0;}
@@ -879,6 +934,7 @@ void tekken3_ttt1_roster_tick(void) {
      * and all that while the 16:9 view keeps showing the selector's
      * composition: its tiles must still be there. */
     static unsigned away;
+    TEKKEN3_KEEP_HERE("roster.tick.away",away);
     away=(cabinet || state==TEKKEN3_SCREEN_VS_GRID || state==TEKKEN3_SCREEN_LOADING || team_screen(state) ||
           (state==TEKKEN3_SCREEN_RESULTS && tekken3_mode()==TEKKEN3_MODE_TEAM_BATTLE) || time_attack_end(state) ||
           (survival_end(state) && tekken3_roster_tiles_active))?0:away+1;
@@ -917,6 +973,7 @@ void tekken3_ttt1_roster_tick(void) {
         /* Reopen the Tag page once the selector has settled: choosing
          * phase, player 1's cursor on a real character, for 15 frames. */
         static unsigned settled;
+        TEKKEN3_KEEP_HERE("roster.tick.settled",settled);
         if(!stock_saved || reopened || tekken3_phase()!=1 ||
            cursor_character(0)>=select_bound() || cursor_character(0)==ABSENT)settled=0;
         else if(++settled>=15) {
@@ -982,6 +1039,7 @@ void tekken3_ttt1_roster_tick(void) {
     /* Selection identity: the actor carries its guest's own ID. */
     if(state==TEKKEN3_SCREEN_FIGHT) {
         static int selected=-1;int wanted=0;
+        TEKKEN3_KEEP_HERE("roster.tick.selected",selected);
         for(unsigned p=0;p<2;p++) {
             unsigned id=tekken3_actor_half(p,TEKKEN3_ACTOR_ID);
             if(id==tekken3_roster_native_id[p]){wanted=1;continue;}
@@ -1129,4 +1187,21 @@ void __wrap_func_8003F044(CPUState *cpu) {
         cpu->pc=cpu->gpr[31];return;
     }
     __real_func_8003F044(cpu);
+}
+/* What this module keeps in save states (tekken3_state.h): the tables it lent the game, the selector's pages, the words of the game it replaced. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(roster,metadata); TEKKEN3_KEEP(roster,model_map); TEKKEN3_KEEP(roster,model_sizes);
+    TEKKEN3_KEEP(roster,ui_color); TEKKEN3_KEEP(roster,body_profiles); TEKKEN3_KEEP(roster,body_stock);
+    TEKKEN3_KEEP(roster,desc);
+    TEKKEN3_KEEP(roster,name_table); TEKKEN3_KEEP(roster,third_costume_table);
+    TEKKEN3_KEEP(roster,tekken3_roster_team_table); TEKKEN3_KEEP(roster,tekken3_roster_loading_palette);
+    TEKKEN3_KEEP(roster,tekken3_roster_loading_card_drawn); TEKKEN3_KEEP(roster,tekken3_roster_stock_icon_uv);
+    TEKKEN3_KEEP(roster,tekken3_roster_stock_icon_page); TEKKEN3_KEEP(roster,page);
+    TEKKEN3_KEEP(roster,tekken3_roster_grid_page); TEKKEN3_KEEP(roster,grid_confirmed_page);
+    TEKKEN3_KEEP(roster,grid_confirmed_x); TEKKEN3_KEEP(roster,grid_confirmed_y);
+    TEKKEN3_KEEP(roster,stock_saved); TEKKEN3_KEEP(roster,closed_page); TEKKEN3_KEEP(roster,reopened);
+    TEKKEN3_KEEP(roster,stock_grid); TEKKEN3_KEEP(roster,stock_ids); TEKKEN3_KEEP(roster,stock_available);
+    TEKKEN3_KEEP(roster,stock_count); TEKKEN3_KEEP(roster,stock_two_rows);
+    TEKKEN3_KEEP(roster,confirmed_page); TEKKEN3_KEEP(roster,confirmed_cell); TEKKEN3_KEEP(roster,devil_desc);
+    TEKKEN3_KEEP(roster,jin_desc_stock); TEKKEN3_KEEP(roster,alt_face_shown);
 }

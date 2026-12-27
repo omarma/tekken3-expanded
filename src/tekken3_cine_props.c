@@ -37,6 +37,7 @@
 #include "tekken3_ttt1_wolf.h"
 #include "tekken3_ttt1_ps2_weapons.h"
 #include "tekken3_arcade_hud.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -478,4 +479,8 @@ static void props_activate(void) {
 
 PSX_MOD_CONSTRUCTOR(register_cine_props) {
     (void)psx_mod_register_activation_plugin("tekken3.cine-props", props_activate);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(cine_props,backdrop_tiles); TEKKEN3_KEEP_BLOCK(cine_props,pack.packets);
 }

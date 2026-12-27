@@ -10,6 +10,7 @@
 void tekken3_ttt1_combat_tick(void);
 void tekken3_ttt1_ball_sword_tick(void);
 const uint16_t *tekken3_ttt1_decoded_pose(uint32_t input);
+int tekken3_ttt1_pose_height(uint32_t clip,int frame);
 int tekken3_ttt1_record_index(unsigned p,uint32_t record);
 uint32_t tekken3_ttt1_pack_move_record(unsigned id);
 int tekken3_ttt1_pack_record(uint32_t record);
@@ -19,6 +20,7 @@ void tekken3_ttt1_timer_step(unsigned state);
 
 /* What a pack made from Dark Resurrection's moves adds. */
 int tekken3_ttt1_air_card(unsigned p,int *reaction,int *speed,int *curve);
+int tekken3_ttt1_air_hit_ends_push(unsigned p);
 int tekken3_ttt1_attribute_change(unsigned p,uint32_t *attributes,unsigned *from);
 
 /* Lasers. */

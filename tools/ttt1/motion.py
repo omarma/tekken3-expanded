@@ -18,18 +18,21 @@ ALIASES, IDLE_ALIAS = 0x2A7350, 56
 KEYS = 0x29EF00                # highlighted character: moveset, body, sound, asset
 
 
-def decode(bank: bytes, base: int, frame: int, channels: int = CHANNELS) -> list[int]:
+def decode(bank: bytes, base: int, frame: int, channels: int = CHANNELS, count: int | None = None) -> list[int]:
     """Return original unsigned 16-bit channel values for one animation frame.
 
 The first three channels are polar root motion (heading, height, distance),
 followed by 18 XYZ joint rotations. Values deliberately retain their original
 integer precision and wraparound. Conversion to a target skeleton is separate.
+`count`: the frame count when the header's first byte does not hold it (the
+TTT PS2 cutscenes' figurant pose blocks keep it in 16 bits, same layout).
 """
     if frame < 0 or not 1 <= channels <= CHANNELS:
         raise ValueError("Invalid frame or channel count")
     if base < 0 or base + 0x130 > len(bank):
         raise ValueError("Truncated animation header")
-    count = bank[base]
+    if count is None:
+        count = bank[base]
     if not count:
         raise ValueError("Animation has no frames")
     if frame + 1 >= count:

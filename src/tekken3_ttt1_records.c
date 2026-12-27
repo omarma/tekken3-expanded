@@ -32,6 +32,7 @@
 #include "tekken3_ttt1_records.h"
 #include "tekken3_ttt1_roster.h"
 #include "tekken3_cine.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -746,4 +747,14 @@ void __wrap_func_8004C240(CPUState *cpu) {
     tekken3_embu_rotation_load();
     if(tekken3_ttt1_roster_enabled())guests_back();
     else guests_pending=1;
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(records,guests_pending); TEKKEN3_KEEP(records,ranking_map);
+    TEKKEN3_KEEP(records,ranking_count); TEKKEN3_KEEP(records,ranking_live);
+    TEKKEN3_KEEP(records,lent_descriptors); TEKKEN3_KEEP(records,lent); TEKKEN3_KEEP(records,guest_slot);
+    TEKKEN3_KEEP(records,guest_slots_set); TEKKEN3_KEEP(records,ta_lent); TEKKEN3_KEEP(records,ta_backup);
+    TEKKEN3_KEEP(records,ta_shown); TEKKEN3_KEEP(records,ta_ticks); TEKKEN3_KEEP(records,ta_lent_tick);
+    TEKKEN3_KEEP(records,ne_row); TEKKEN3_KEEP(records,ne_backup); TEKKEN3_KEEP(records,write_back);
+    TEKKEN3_KEEP(records,load_back); TEKKEN3_KEEP_BLOCK(records,ta_row);
 }

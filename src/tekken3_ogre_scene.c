@@ -19,6 +19,7 @@
 #include "mod_plugins.h"
 #include "tekken3_game.h"
 #include "tekken3_t3_roster.h"
+#include "tekken3_state.h"
 #include <stdint.h>
 #include <stdio.h>
 #define LOG_MODULE "Ogre's cutscene"
@@ -53,6 +54,8 @@ static void hands_request(uint32_t actor, unsigned pose, int frames) {
 extern void __real_func_800347B4(CPUState *cpu);
 void __wrap_func_800347B4(CPUState *cpu) {
     static uint32_t actor, back;
+    TEKKEN3_KEEP_HERE("ogre_scene.reset.actor",actor);
+    TEKKEN3_KEEP_HERE("ogre_scene.reset.back",back);
     if (cpu->pc == 0 || cpu->pc == 0x800347b4u) { actor = cpu->gpr[4]; back = cpu->gpr[31]; }
     __real_func_800347B4(cpu);
     if (!actor || cpu->pc != back) return;

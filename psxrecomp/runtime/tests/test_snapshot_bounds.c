@@ -238,6 +238,35 @@ static void test_gpu(void) {
 #define CD_OFF_LAST_SIZE      4761u
 #define CD_SECTOR_BUFFER_SIZE 2340
 
+/* The CD-audio volume matrix ends the wire (4 bytes pending, 4 applied): a load
+ * brings back the state's, and a state from before it was there, 8 bytes
+ * shorter, still loads and leaves the running game's. */
+static void cd_volume(uint8_t v) {
+    cdrom_write(0x1F801800u, 2); cdrom_write(0x1F801802u, v); cdrom_write(0x1F801803u, 0);
+    cdrom_write(0x1F801800u, 3); cdrom_write(0x1F801801u, v); cdrom_write(0x1F801802u, 0);
+    cdrom_write(0x1F801803u, 0x20); cdrom_write(0x1F801800u, 0);
+}
+static void test_cdrom_volume(Snap *s) {
+    static const uint8_t want[8] = { 0x5F, 0, 0, 0x5F, 0x5F, 0, 0, 0x5F };
+    static const uint8_t zero[8] = { 0 };
+    uint8_t *now;
+    cd_volume(0x5F);
+    snap_take(s);
+    EXPECT("cdrom.volume.wire", 0, memcmp(s->base + s->len - 8, want, 8));
+    now = (uint8_t *)calloc(1, s->len);
+    if (!now) exit(1);
+    cd_volume(0);
+    EXPECT("cdrom.volume.read", 1, s->read(s->base, s->len));
+    s->write(now);
+    EXPECT("cdrom.volume.back", 0, memcmp(now + s->len - 8, want, 8));
+    cd_volume(0);
+    EXPECT("cdrom.volume.older_state", 1, s->read(s->base, s->len - 8));
+    s->write(now);
+    EXPECT("cdrom.volume.older_state.kept", 0, memcmp(now + s->len - 8, zero, 8));
+    EXPECT("cdrom.volume.cut_state", 0, s->read(s->base, s->len - 4));
+    free(now);
+}
+
 static void test_cdrom(void) {
     Snap s = { "cdrom", cdrom_snapshot_bytes, cdrom_snapshot_write, cdrom_snapshot_read, NULL, 0 };
     cdrom_init(NULL);
@@ -262,6 +291,7 @@ static void test_cdrom(void) {
     TRY1(&s, "sector_size.huge", CD_OFF_SECTOR_SIZE, 0x7FFFFFFF, 0);
     TRY1(&s, "sector_pos.neg", CD_OFF_SECTOR_POS, -4, 0);
     TRY1(&s, "last_sector_size.over", CD_OFF_LAST_SIZE, 1 << 20, 0);
+    test_cdrom_volume(&s);
     free(s.base);
 }
 

@@ -1898,10 +1898,13 @@ if __name__ == '__main__':
     if len(sys.argv) > 5:                                    # textures: packing before the UVs
         tex = open(sys.argv[4], 'rb').read()
         # face images (x,y,w,h;...) the game copies onto the first: each one stays a whole image
-        faces = [tuple(int(v) for v in f.split(',')) for f in sys.argv[6].split(';')] if len(sys.argv) > 6 else []
+        faces = [tuple(int(v) for v in f.split(',')) for f in sys.argv[6].split(';')] if len(sys.argv) > 6 and sys.argv[6] else []
         print('textures:', texpack.plan(tex, src, faces))
         if faces: print('face:', ';'.join('%d,%d' % p if p else 'removed' for p in (texpack.face_at(*f) for f in faces)))
-    out, rel = convert(src)
+    # accessory rows (24,25,...) the game swings: one put on row 25 / 26 keeps its own bone (B199), and the line `own:` names
+    # the bone it hangs from (22<18: what the .acc file needs)
+    out, rel = convert(src, swing=[int(r) for r in sys.argv[7].split(',')] if len(sys.argv) > 7 else ())
+    if OWN: print('own:', ' '.join(f'{b}<{p}' for b, p in sorted(OWN_PARENT.items())))
     open(sys.argv[2], 'wb').write(out)
     if len(sys.argv) > 3: open(sys.argv[3], 'wb').write(struct.pack(f'<{len(rel)}I', *rel))
     if len(sys.argv) > 5:

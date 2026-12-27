@@ -28,7 +28,7 @@ OK,FAILED,USAGE,WRONG_INPUT,NOT_SET_UP,CANCELLED=0,1,2,3,4,130
 
 # The files, as (option, last-inputs.json key). The option is also the name a
 # wrong-input line gives (setup_backend.WrongInput).
-FILES=(('disc','disc'),('ttt-rom','ttt1'),('t3-rom','tekken3'),('ttt-ps2','ttt_disc'),('dr-psp','dr_iso'),('ppsspp','ppsspp'))
+FILES=(('disc','disc'),('ttt-rom','ttt1'),('t3-rom','tekken3'),('ttt-ps2','ttt_disc'),('dr-psp','dr_iso'))
 # Read only with the Tekken Tag Tournament content, as the setup window greys them without it.
 WITH_TTT=('t3-rom','ttt-ps2','dr-psp')
 
@@ -54,8 +54,7 @@ def parser():
         help="your Tekken Tag Tournament USA PS2 disc (SLUS-20001): .cue, .bin or .iso, the PS2 music and effects, the endings' extras (with --ttt-rom)")
     files.add_argument('--dr-psp','--dr-iso',dest='dr_psp',type=path_option,metavar='ISO',
         help='your Tekken: Dark Resurrection USA PSP disc (ULUS-10139): the Tekken 5 DR content, experimental (with --ttt-rom)')
-    files.add_argument('--ppsspp',type=path_option,metavar='PATH',
-        help="PPSSPP's folder or program, only if the setup does not find it (with --dr-psp)")
+    files.add_argument('--ppsspp',help=argparse.SUPPRESS)   # not needed since B258; still accepted, without effect
     extras=p.add_argument_group('content and build')
     extras.add_argument('--ttt-cinematics',action='store_true',help='the Tekken Tag Tournament endings (with --ttt-rom)')
     extras.add_argument('--skip-addon',action='append',default=[],metavar='ID',
@@ -82,9 +81,10 @@ class Progress:
            ('Preparing the TTT stages',.45),('Skipping the TTT stages',.45),('Preparing the TTT PS2 effects',.50),
            ('Skipping the TTT PS2 effects',.50),('Preparing the add-on',.55),('Preparing the game to build',.58),
            ('Building your game',.62),('Preparing the TTT cinematics',.96))
-    BUILD=('Building your game',.62,.96)
+    # What counts its work, and its share: the DR import's is the wider one when the build runs beside it.
+    COUNTED=(('Building your game',.62,.96),('Adding the TTT1 characters',.20,.36),('Adding the Dark Resurrection',.36,.42))
     def __init__(self,out=None):
-        self.out=out or sys.stdout;self.fraction=0.0;self.message='';self.last=0.0
+        self.out=out or sys.stdout;self.fraction=0.0;self.message='';self.last=0.0;self.beside=False;self.second=''
     def line(self,text):
         """A line on the output, if it is still there: a console or a pipe that
         went away (B237) leaves the setup going on, its log keeps every step."""
@@ -101,8 +101,15 @@ class Progress:
         if event=='complete':
             if detail:self.line('  '+detail)   # what was left out, if anything
             self.fraction=1.0;self.progress(message or 'Ready to play');return
+        if data.get('beside'):   # the shorter of two parts that run at the same time: said, the fraction follows the other
+            self.beside=True
+            if message:self.second=message
+            if message or detail and time.monotonic()-self.last>=5:
+                self.progress(message or (f'{self.second}: {detail}' if self.second else detail));self.last=time.monotonic()
+                if message and detail:self.line('  '+detail)
+            return
         if message:
-            self.message=message
+            self.message=message;self.beside=False
             for start,fraction in self.STEPS:
                 if message.startswith(start):self.fraction=max(self.fraction,fraction);break
             self.progress(message)
@@ -110,10 +117,12 @@ class Progress:
             self.last=time.monotonic()
             return
         if detail and time.monotonic()-self.last>=5:   # the counters: a line every few seconds is enough
-            start,low,high=self.BUILD
             counter=detail.rpartition(': ')[2].split(' / ')
-            if self.message.startswith(start) and len(counter)==2 and all(x.strip().isdigit() for x in counter) and int(counter[1]):
-                self.fraction=max(self.fraction,low+(high-low)*int(counter[0])/int(counter[1]))
+            if len(counter)==2 and all(x.strip().isdigit() for x in counter) and int(counter[1]):
+                for start,low,high in self.COUNTED:
+                    if not self.message.startswith(start):continue
+                    if self.beside and start=='Adding the Dark Resurrection':high=.96
+                    self.fraction=max(self.fraction,low+(high-low)*int(counter[0])/int(counter[1]))
             self.progress(f'{self.message}: {detail}' if self.message else detail)
             self.last=time.monotonic()
 
@@ -125,7 +134,6 @@ def wanted(args):
         for option in WITH_TTT:
             if getattr(args,option.replace('-','_')):
                 return f'--{option} needs --ttt-rom: its content comes with the Tekken Tag Tournament content.'
-    if args.ppsspp and not args.dr_psp:return '--ppsspp needs --dr-psp.'
     disc=args.disc
     if not disc:
         saved=backend.load_json(backend.STATE/'last-inputs.json').get('disc')
@@ -135,14 +143,13 @@ def wanted(args):
     resolve=lambda p:str(p.resolve()) if p else ''
     return {'disc':resolve(disc),'ttt1':resolve(args.ttt_rom),'include_ttt1':bool(args.ttt_rom),'tekken3':resolve(args.t3_rom),
             'ttt_cinematics':bool(args.ttt_cinematics and args.ttt_rom),'ttt_disc':resolve(args.ttt_ps2),'dr_iso':resolve(args.dr_psp),
-            'dr_content':bool(args.dr_psp),'ppsspp':resolve(args.ppsspp),'android':False,'skip_addons':sorted(set(args.skip_addon))}
+            'dr_content':bool(args.dr_psp),'android':False,'skip_addons':sorted(set(args.skip_addon))}
 
 def missing_file(args):
     """The first file given that is not there: (option, reason), or None."""
     for option,_ in FILES:
         path=getattr(args,option.replace('-','_'))
         if path is None:continue
-        if option=='ppsspp' and path.exists():continue
         if not path.is_file():
             return option,('It is not there (moved, renamed or deleted). Choose it again.' if not path.exists()
                            else 'This is a folder: choose the file itself.')
@@ -156,7 +163,7 @@ def built(inputs):
 def build(inputs):
     path=lambda key:Path(inputs[key]) if inputs[key] else None
     backend.prepare(Path(inputs['disc']),path('ttt1') or Path(),inputs['include_ttt1'],path('tekken3'),inputs['ttt_cinematics'],
-                    path('ttt_disc'),dr_iso=path('dr_iso'),dr_content=inputs['dr_content'],ppsspp=inputs['ppsspp'] or None)
+                    path('ttt_disc'),dr_iso=path('dr_iso'),dr_content=inputs['dr_content'])
 
 def update(args):
     """No file given and the game not ready (a new version unpacked over it, a

@@ -45,6 +45,7 @@ unsigned tekken3_ttt1_hilt_costume(unsigned player);
  * hook of 0x80036CAC. */
 struct CPUState;
 void tekken3_ttt1_own_bone_mesh(struct CPUState *cpu);
+void tekken3_ttt1_joints_before_part(struct CPUState *cpu);
 
 /* The point of a costume's head its beam starts from (tekken3_ttt1_accessories.c). */
 int tekken3_ttt1_beam_start(unsigned player,uint32_t actor,int32_t out[3]);

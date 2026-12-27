@@ -123,7 +123,7 @@ def build(key, out, base_sfx, iso=None, lines=None):
     """<Radical>-DR-voices.juv and <Radical>-DR-sfx.jus (the TTT1 .jus with the DR sounds) into out.
     lines: {n: level}, the character's voice lines a pack plays (file +10 of its group, decoded by
     dr_sounds.lines), each at .jus index dr_sounds.LINE + n, brought to that loudness (dBFS of its
-    active part, dr_sounds.loudness; the peaks kept under full scale)."""
+    active part, dr_sounds.loudness; the peaks kept under dr_sounds.CEILING, full scale once in the game)."""
     t = table(key)
     disc = D.Disc(iso or D.ISO)
     radical = t['radical']
@@ -135,7 +135,7 @@ def build(key, out, base_sfx, iso=None, lines=None):
             if n >= len(said): raise SystemExit(f'{key}: no voice line {n} ({len(said)} in the container)')
             x = np.frombuffer(said[n], '<i2').astype(np.float64) / 32768
             now = SND.loudness(x)
-            gain = 0.0 if now is None else min(10 ** ((wanted - now) / 20), 0.98 / max(np.abs(x).max(), 1e-9))
+            gain = 0.0 if now is None else min(10 ** ((wanted - now) / 20), SND.CEILING / max(np.abs(x).max(), 1e-9))
             extra[SND.LINE + n] = np.clip(np.round(x * gain * 32767), -32768, 32767).astype('<i2').tobytes()
     files = {f'{radical}-DR-voices.juv': voices_juv(disc, t),
              f'{radical}-DR-sfx.jus': jus(Path(base_sfx).read_bytes(), extra)}

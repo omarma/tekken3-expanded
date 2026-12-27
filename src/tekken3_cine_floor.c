@@ -30,6 +30,7 @@
 #include "psx_runtime.h"
 #include "tekken3_cine.h"
 #include "tekken3_gte_soft.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -315,4 +316,8 @@ void tekken3_cine_floor_after(CPUState *cpu, uint32_t p1, uint32_t p2) {
             LOG_TRACE(TEKKEN3_TRACE_CINE_FLOOR, "kind %d, origin %d %d, %u dropped or bent (%u) tiles drawn again in %u pieces (%u off the screen, %u too near, %u past the buffer); corners %u/%u as the game's",
                     f.kind,f.x0,f.z0,f.tiles,f.bent,f.prims,f.off,f.deep,f.full,checked-mismatch,checked);
     }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP_BLOCK(cine_floor,memory);
 }

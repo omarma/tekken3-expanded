@@ -55,6 +55,8 @@ typedef struct {
     char force[4][32];
     int fist_reach;               /* the Supercharge glows' offset on the hand bone; 0: 80 */
     int ttt_stage;                /* the TTT stage it fights on whatever its arena; -1: its arena's */
+    int push;                     /* radius of its elbows' body separation spheres; 0: the stock 96 */
+    int bodies;                   /* percent of the body separation spheres in its fights, both fighters'; 0: the stock */
 } Tekken3Guest;
 /* The Tag page holds 18 cells: 8 x 2, then a ninth column of two (see
  * tag_place), so 18 guests: IDs 23..40. The DR characters have IDs of their

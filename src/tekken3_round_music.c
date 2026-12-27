@@ -71,6 +71,7 @@
 #include "mod_plugins.h"
 #include "tekken3_game.h"
 #include "tekken3_round_music.h"
+#include "tekken3_state.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -265,4 +266,13 @@ void tekken3_round_music_tick(void) {
     armed.on = 1; armed.at_lba = at_lba; armed.at_frame = at_frame; armed.delta = delta; armed.to_frame = to_frame;
     armed.at = at; armed.to = to; armed.from_level = level; armed.to_level = want; armed.restart = again;
     armed.fired = cdrom_xa_splice_count(); armed.piece = p;
+}
+/* The splice armed is the drive's for the fight this launch was in: none after a load, the next
+ * frame arms the loaded fight's. */
+static void after_state_load(Tekken3StateLoad load) { (void)load; disarm(); }
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    tekken3_state_after(after_state_load);
+    TEKKEN3_KEEP(round_music,first_round); TEKKEN3_KEEP(round_music,last_round);
+    TEKKEN3_KEEP(round_music,restart); TEKKEN3_KEEP(round_music,entering);
 }

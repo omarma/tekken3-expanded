@@ -19,6 +19,8 @@
 #include "tekken3_arcade_stages.h"
 #include "tekken3_ttt1_ps2_laser.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -120,6 +122,7 @@ void tekken3_hit_effect_place(unsigned player) {
      * there too); placed again after. An upload of black, not a fill: OpenGL
      * shows a 24-bit display from the CPU copy of VRAM, which a fill misses. */
     static int in_video[2];
+    TEKKEN3_KEEP_HERE("hit_effects.place.in_video",in_video);
     static const uint16_t black[16*32*16];
     if(gpu_display_is_depth24()) {
         if(!in_video[player]) { gr_vram_transfer_in((int)x,0,16,32*(int)((frames+1)/2),black); in_video[player]=1; hit_effect_in_fight[player]=0; }
@@ -227,7 +230,7 @@ static int read_hfx(const char *root,const char *prefix,const char *who,Hfx *out
         LOG_WARNING("%s is not a 64 x 64 effect pack, that of %s stays 32 x 32",path,who);
         free(p); return 0;
     }
-    out->data=p;out->images=images;out->palettes=palettes;out->flags=p[12]|p[13]<<8;
+    out->data=p;out->images=images;out->palettes=palettes;out->flags=p[12]|p[13]<<8;out->bytes=(unsigned)n;
     LOG_INFO("%s, %u images, %u palette(s)",who,images,palettes);
     return 1;
 }
@@ -304,7 +307,7 @@ static Hfx ps2_hfx[PS2_HFX];static int ps2_hfx_tried[PS2_HFX];
  * beside the pack (tools/ps2/ttt_hitspark_ps2.py composed_files; the pack's
  * flag HFX_LAYERS): 'HFL1', u16 version 1, layers, frames of the longest, 0;
  * a layer: u16 frames, u16 its turn, then 10 bytes a frame: s16 x, y, z from
- * the hit (y up, z ahead of the attacker, the game's units), u16 the square's
+ * the hit (y up, z the way the blow goes, the game's units), u16 the square's
  * side, u8 its light (128: the image as it is, 255 twice as bright), u8 its
  * image in the pack (HFL_NO_IMAGE: nothing that frame). Every layer starts
  * with the effect. The turn (0 in the PS2 files: the square upright) is the
@@ -345,6 +348,34 @@ static int read_hfl(const char *root,const char *name,const char *suffix,unsigne
     out->data=p;out->layers=layers;out->length=length;
     LOG_AS(INFO, "PS2 effects", "%s, %u layers over %u frames",name,layers,length);
     return 1;
+}
+/* The PS2 effects play without their points (GH#299, a design choice, 2026-12-25): on the PS2 most of them scatter
+ * where the blow lands or fly back from it, which reads as a fault beside Tekken 3's own sparks. A point is a layer
+ * of one image all along, less than half as wide as the effect's widest animation. An effect made of flying pieces
+ * only keeps them all: Xiaoyu's and Eddy's have no animation, Alex's and Roger's nothing else, and Jun's one image
+ * is her wide flash. The effect lasts as long as what stays. */
+static void drop_points(Hfl *h) {
+    unsigned wide[LAYER_MOST],images[LAYER_MOST],widest=0,kept=0,length=0;
+    for(unsigned l=0;l<h->layers;l++) {
+        unsigned first=HFL_NO_IMAGE;
+        wide[l]=images[l]=0;
+        for(unsigned t=0;t<h->layer[l].frames;t++) {
+            const unsigned char *key=h->layer[l].keys+t*HFL_KEY;
+            unsigned side=key[6]|key[7]<<8;
+            if(key[9]==HFL_NO_IMAGE || !side || !key[8])continue;
+            if(side>wide[l])wide[l]=side;
+            if(first==HFL_NO_IMAGE) { first=key[9];images[l]=1; }
+            else if(key[9]!=first)images[l]=2;
+        }
+        if(images[l]>1 && wide[l]>widest)widest=wide[l];
+    }
+    if(!widest)return;
+    for(unsigned l=0;l<h->layers;l++) {
+        if(images[l]<2 && 2*wide[l]<widest)continue;
+        if(h->layer[l].frames>length)length=h->layer[l].frames;
+        h->layer[kept++]=h->layer[l];
+    }
+    h->layers=kept;h->length=length;
 }
 /* A guest's own pack of several layers (a DR character's, <prefix>-hitlayers.hfl beside its pack): read with the
  * pack; without them the pack is not played. */
@@ -423,8 +454,14 @@ static const Hfx *ps2_hfx_for(unsigned p) {
                     h->images,PS2_HFX_MOST);
             free(h->data);memset(h,0,sizeof *h);
         }
-        if(h->data && (h->flags&HFX_LAYERS) && !read_hfl(tekken3_ps2_effects_dir(),ps2_hfx_names[which],"-PS2-hitlayers.hfl",h->images,&ps2_hfl[which])) {
-            free(h->data);memset(h,0,sizeof *h);
+        if(h->data && (h->flags&HFX_LAYERS)) {
+            if(read_hfl(tekken3_ps2_effects_dir(),ps2_hfx_names[which],"-PS2-hitlayers.hfl",h->images,&ps2_hfl[which])) {
+                unsigned all=ps2_hfl[which].layers;
+                drop_points(&ps2_hfl[which]);
+                LOG_AS(INFO, "PS2 effects", "%s, %u points left out, %u frames",ps2_hfx_names[which],
+                       all-ps2_hfl[which].layers,ps2_hfl[which].length);
+            }
+            else { free(h->data);memset(h,0,sizeof *h); }
         }
         if(h->data)ps2_hfx_light((unsigned)which);
     }
@@ -769,10 +806,12 @@ enum { SCATTER=0x8009e850u };
 enum { SCATTER_SLOT=0x370, SCATTER_PUFFS=18, MIST_MOST=16, BALL_MOST=2,
        HFX_SWAPS=3+SCATTER_PUFFS+MIST_MOST+BALL_MOST, HFX_QUADS=HFX_SWAPS+3*LAYER_MOST };
 static int hit_effect_64_packets(void) {
-    if(hfx.tried)return hfx.packets!=0;
-    hfx.tried=1;
+    /* The block is the state's after a load (tekken3_state.h): asked for when there is none, once if refused. */
+    if(hfx.packets)return 1;
+    if(hfx.tried)return 0;
     uint32_t a=psx_mod_alloc_gpu_dma_memory(2*HFX_QUADS*FX_PRIM,16);
     if(!a || !psx_mod_gpu_high_vram_source(a,2*HFX_QUADS*FX_PRIM)) {
+        hfx.tried=1;
         LOG_WARNING("no packet memory, the strong-hit effects stay 32 x 32");
         return 0;
     }
@@ -784,12 +823,13 @@ static int hit_effect_64_packets(void) {
  * palettes; it is blended). */
 typedef struct { uint32_t prim; const HfxCell *cell; unsigned pal_x,pal_y,slot,flags;
                  const Hfl *layers; unsigned age,player; /* an effect of several layers: its frame, its fighter */
-                 uint32_t seed; /* and the draw its turned layers take their turns from */ } HfxSwap;
+                 uint32_t seed; /* and the draw its turned layers take their turns from */
+                 const int16_t *blow; /* the blow it was drawn for, on the ground (hfx_blows) */ } HfxSwap;
 /* A layered effect's squares for one frame, written in our packets from `o`
  * and linked one to the next, the last one keeping the game's link; their
  * count (one at least: with nothing to show, a point). The PS2 program draws
  * each layer as a square facing the camera, at the hit plus the layer's
- * offset turned to the attacker's side, its light added to the scene (128:
+ * offset turned to the blow (blow_axes), its light added to the scene (128:
  * the image as it is, up to twice as bright); the file gives the square's
  * side and the offset in the fighters' units. Here the hit is where the game put its own sprite: that
  * quad's centre, and its size gives the scale of that depth (the game's
@@ -812,6 +852,25 @@ static unsigned layer_turn(uint32_t seed,unsigned l) {
     h^=h>>13;h*=0xc2b2ae35u;h^=h>>16;
     return h&0xffff;
 }
+/* The ground axes of a layer's offset: z ahead, x to its side. The PS2 program (0x3A2B38, then 0x345978) turns the
+ * offsets by the yaw of the hit record's vector, which the game computes too: the way the striking limb went, kept
+ * from the spawn (hfx_blows) - not the line between the fighters, 40 to 90 degrees off it for a rising or a round
+ * blow. Its x is ahead's quarter turn (-z, x). The line stands in for a blow without a ground direction. The squares
+ * of a Dark Resurrection pack keep the line and the other side. */
+static void blow_axes(const HfxSwap *s,double ahead[2],double side[2]) {
+    unsigned p=s->player;
+    int own=s->layers==&moves_hfl[p];
+    double x=own?0:s->blow[0],z=own?0:s->blow[1];
+    if(x==0 && z==0) {
+        uint32_t mine=tekken3_actor(p)+TEKKEN3_ACTOR_BONES+0x14,other=tekken3_actor(!p)+TEKKEN3_ACTOR_BONES+0x14;
+        x=(double)(int32_t)psx_mod_read_word(other)-(double)(int32_t)psx_mod_read_word(mine);
+        z=(double)(int32_t)psx_mod_read_word(other+8)-(double)(int32_t)psx_mod_read_word(mine+8);
+    }
+    double far=sqrt(x*x+z*z);
+    if(far<1) { x=1;z=0; } else { x/=far;z/=far; }
+    ahead[0]=x;ahead[1]=z;
+    side[0]=own?z:-z;side[1]=own?-x:x;
+}
 static unsigned layer_quads(const HfxSwap *s,uint32_t o) {
     uint32_t prim=s->prim;
     unsigned p=s->player,count=0;
@@ -824,11 +883,8 @@ static unsigned layer_quads(const HfxSwap *s,uint32_t o) {
         norm[i]=sqrt(r[i][0]*r[i][0]+r[i][1]*r[i][1]+r[i][2]*r[i][2]);
         if(norm[i]>0)for(unsigned k=0;k<3;k++)r[i][k]/=norm[i];
     }
-    /* Ahead of the attacker: towards the other fighter, on the ground. */
-    uint32_t mine=tekken3_actor(p)+TEKKEN3_ACTOR_BONES+0x14,other=tekken3_actor(!p)+TEKKEN3_ACTOR_BONES+0x14;
-    double ax=(double)(int32_t)psx_mod_read_word(other)-(double)(int32_t)psx_mod_read_word(mine);
-    double az=(double)(int32_t)psx_mod_read_word(other+8)-(double)(int32_t)psx_mod_read_word(mine+8),far=sqrt(ax*ax+az*az);
-    if(far<1) { ax=1;az=0; } else { ax/=far;az/=far; }
+    double ahead[2],right[2];
+    blow_axes(s,ahead,right);
     unsigned tpage=psx_mod_read_half(prim+22),flip=psx_mod_read_byte(prim+12)>psx_mod_read_byte(prim+20);
     uint32_t code=psx_mod_read_word(prim+4)&0xff000000u,next=psx_mod_read_word(prim)&0xffffff;
     const HfxCell *cells=player_cells(p);
@@ -839,7 +895,7 @@ static unsigned layer_quads(const HfxSwap *s,uint32_t o) {
         unsigned side=key[6]|key[7]<<8,light=key[8],image=key[9];
         if(image==HFL_NO_IMAGE || !side || !light)continue;
         double lx=(int16_t)(key[0]|key[1]<<8),ly=(int16_t)(key[2]|key[3]<<8),lz=(int16_t)(key[4]|key[5]<<8);
-        double wx=ax*lz+az*lx,wy=-ly,wz=az*lz-ax*lx;
+        double wx=ahead[0]*lz+right[0]*lx,wy=-ly,wz=ahead[1]*lz+right[1]*lx;
         double x=cx+kx*(r[0][0]*wx+r[0][1]*wy+r[0][2]*wz),y=cy+ky*(r[1][0]*wx+r[1][1]*wy+r[1][2]*wz);
         double half_w=fabs(kx)*side*layer_scale()/2,half_h=fabs(ky)*side*layer_scale()/2;
         if(half_w>511)half_w=511;
@@ -882,8 +938,8 @@ static unsigned layer_quads(const HfxSwap *s,uint32_t o) {
     }
     for(unsigned k=0;k<count;k++)
         psx_mod_write_word(o+k*FX_PRIM,9u<<24|(k+1<count?(o+(k+1)*FX_PRIM)&0xffffff:next));
-    if(hfx_trace())LOG_TRACE(TEKKEN3_TRACE_HITSPARK, "layers of P%u frame %u: %u squares at (%.1f, %.1f), %.4f x %.4f pixels a unit, the view's rows %.3f %.3f %.3f long",
-                           p+1,s->age,count,cx,cy,kx,ky,norm[0],norm[1],norm[2]);
+    if(hfx_trace())LOG_TRACE(TEKKEN3_TRACE_HITSPARK, "layers of P%u frame %u: %u squares at (%.1f, %.1f), %.4f x %.4f pixels a unit, the view's rows %.3f %.3f %.3f long, blow (%d, %d), ahead (%.3f, %.3f), side (%.3f, %.3f)",
+                           p+1,s->age,count,cx,cy,kx,ky,norm[0],norm[1],norm[2],s->blow[0],s->blow[1],ahead[0],ahead[1],right[0],right[1]);
     return count;
 }
 /* Each quad's place in the ordering table (one walk from its last tag), then
@@ -941,6 +997,9 @@ static void hfx_swap(const HfxSwap *s,unsigned n,unsigned buffer,int trace) {
 static int16_t hfx_lives[3];
 /* Each sprite's draw: a new one each time its life starts again (the turns of a turned layer). */
 static uint32_t hfx_seeds[3],hfx_draws;
+/* The blow each sprite was spawned for: the x and z of its hit record's vector (dir_x, dir_z), the way the striking
+ * limb went. Kept from the spawn, a later contact of the same move writes the record again. */
+static int16_t hfx_blows[3][2];
 static void hit_effect_64_lives(void) {
     if(!hfx.on)return;
     for(unsigned i=0;i<3;i++) {
@@ -1053,7 +1112,7 @@ static void hit_effect_64(void) {
             pal_x=sparks.pal.x;pal_y=sparks.pal.y+b;
         }
         s[n++]=(HfxSwap){prim,cell,pal_x,pal_y,i,h->flags,base==368 || base==496?hfx_layers(h):NULL,
-                         (unsigned)hfx_lives[i]-1,base==496,hfx_seeds[i]};
+                         (unsigned)hfx_lives[i]-1,base==496,hfx_seeds[i],hfx_blows[i]};
     }
     unsigned m=mists_64(s+n,buffer);
     if(m)sparks_place();
@@ -1084,32 +1143,58 @@ void __wrap_func_80077524(CPUState *cpu) {
  * Jack's Piston Gun Assault: nine, the third six frames after the hit) lands
  * on a strong-hit effect still playing and ends it, in the arcade too. While
  * TTT Hitspark is on, a sprite spawn (a1 without 0x80) skips the slots of the
- * fighters' effects still alive (base 368 / 496, palette row 503) while
- * another slot is free of them. TEKKEN3_FULL_STRONG_HITS=0|1 overrides it
- * (benches). */
+ * fighters' effects still alive (base 368 / 496, palette row 503) and the
+ * sprites spawned this frame (life 1: not stepped yet) while another slot is
+ * free of them. A strong hit spawns two in a row (hit_impact 0x80076C28:
+ * the common spark, then the attacker's effect): with two of the fighter's
+ * timed effects still alive (property 6, DR's 0x8019 on a bone: King's 1+4,
+ * the effects of frames 28 and 38 at the hit of 52), the attacker's took the
+ * slot of the spark just spawned, and the hit lost its spark. With every
+ * slot so kept, the spawn takes the effect nearest its end (life_max at
+ * +4), never a sprite of this frame. TEKKEN3_FULL_STRONG_HITS=0|1 overrides
+ * it (benches). */
 PSX_MOD_CONSTRUCTOR(register_full_strong_hits) {
     const char *e=getenv("TEKKEN3_FULL_STRONG_HITS");
     if(e && *e)full_strong_hits=*e!='0';
 }
-enum { HIT_FX_NEXT=0x800a35b8 };
+enum { HIT_FX_NEXT=0x800a35b8, HIT_DIR_X=0x10 /* a hit record's vector: s16 x, y, z */ };
 static int strong_effect_alive(unsigned i) {
     uint32_t fx=TEKKEN3_FX_SPRITES+i*FX_SPRITE;
     unsigned base=psx_mod_read_half(fx+0x14);
     return (int16_t)psx_mod_read_half(fx+2)>0 && (base==368 || base==496) && psx_mod_read_half(fx+0x22)==503;
 }
+static int spawned_this_frame(unsigned i) {
+    return (int16_t)psx_mod_read_half(TEKKEN3_FX_SPRITES+i*FX_SPRITE+2)==1;
+}
+static int slot_kept(unsigned i) { return strong_effect_alive(i) || spawned_this_frame(i); }
 extern void __real_func_80076884(CPUState *cpu);
 void __wrap_func_80076884(CPUState *cpu) {
     uint32_t at=cpu->pc;
     if(full_strong_hits>0 && (!at || at==0x80076884u) && !(cpu->gpr[5]&0x80)) {
-        unsigned k=psx_mod_read_half(HIT_FX_NEXT)%3;
-        if(strong_effect_alive(k))
-            for(unsigned d=1;d<3;d++)
-                if(!strong_effect_alive((k+d)%3)) {
-                    LOG_INFO("slot %u keeps its strong-hit effect, slot %u taken",
-                            k,(k+d)%3);
-                    psx_mod_write_half(HIT_FX_NEXT,(uint16_t)((k+d)%3));
-                    break;
+        unsigned k=psx_mod_read_half(HIT_FX_NEXT)%3,take=k;
+        if(slot_kept(k)) {
+            for(unsigned d=1;d<3 && take==k;d++)
+                if(!slot_kept((k+d)%3))take=(k+d)%3;
+            if(take==k) {
+                /* Every slot kept: the strong effect nearest its end, never a sprite of this frame. */
+                int best=INT_MAX;
+                for(unsigned d=0;d<3;d++) {
+                    unsigned i=(k+d)%3;
+                    uint32_t fx=TEKKEN3_FX_SPRITES+i*FX_SPRITE;
+                    int rest=(int16_t)psx_mod_read_half(fx+4)-(int16_t)psx_mod_read_half(fx+2);
+                    if(!spawned_this_frame(i) && rest<best){best=rest;take=i;}
                 }
+            }
+            if(take!=k) {
+                LOG_INFO("slot %u keeps its %s, slot %u taken",k,
+                         spawned_this_frame(k)?"sprite of this frame":"strong-hit effect",take);
+                psx_mod_write_half(HIT_FX_NEXT,(uint16_t)take);
+            }
+        }
+    }
+    if((!at || at==0x80076884u) && !(cpu->gpr[5]&0x80)) {
+        unsigned k=psx_mod_read_half(HIT_FX_NEXT)%3;
+        for(unsigned i=0;i<2;i++)hfx_blows[k][i]=(int16_t)psx_mod_read_half(cpu->gpr[6]+HIT_DIR_X+4*i);
     }
     __real_func_80076884(cpu);
 }
@@ -1206,6 +1291,8 @@ void tekken3_ttt1_embu_effects(void) {
 void tekken3_ttt1_embu_light(int embu) {
     enum { HEADER=6, IDS=22 };
     static unsigned char saved[IDS][3];static int lit;
+    TEKKEN3_KEEP_HERE("hit_effects.embu_light.lit",lit);
+    TEKKEN3_KEEP_HERE("hit_effects.embu_light.saved",saved);
     int want=tekken3_cine_light();                              /* -2: none */
     if(want<0)embu=0;
     if(embu && !lit) {
@@ -1223,4 +1310,22 @@ void tekken3_ttt1_embu_light(int embu) {
  * (tekken3_ttt1_roster.c, embu_effect_headers). */
 void tekken3_ttt1_embu_hit_effect(unsigned player) {
     if(player<2)tekken3_hit_effect_place(player);
+}
+/* A pack of several layers comes back with its fighter's moves; its layers are read again from their file. */
+static void after_state_load(Tekken3StateLoad load) {
+    const char *root=tekken3_ttt1_asset_root();
+    if(load==TEKKEN3_STATE_NO_VARIABLES || !root)return;
+    for(unsigned s=0;s<2;s++) {
+        char prefix[256];
+        if(snprintf(prefix,sizeof prefix,"%s",tekken3_guest_data_prefix_for(s))<(int)sizeof prefix)guest_layers(s,root,prefix);
+    }
+}
+/* What this module keeps in save states (tekken3_state.h): what it wrote in the game's effect entries and headers, and the lives and draws of the effects in flight. Not the packs, which it reads from their files. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(hit_effects,hit_effect_in_fight); TEKKEN3_KEEP(hit_effects,ps2_hfx_replaced);
+    TEKKEN3_KEEP(hit_effects,hfx_player_cells); TEKKEN3_KEEP(hit_effects,hfx_lives);
+    TEKKEN3_KEEP(hit_effects,hfx_seeds); TEKKEN3_KEEP(hit_effects,hfx_draws); TEKKEN3_KEEP(hit_effects,hfx_blows);
+    TEKKEN3_KEEP(hit_effects,scatter_lives); TEKKEN3_KEEP_BLOCK(hit_effects,ps2_hfx_ours[0]);
+    TEKKEN3_KEEP_BLOCK(hit_effects,ps2_hfx_ours[1]); TEKKEN3_KEEP_BLOCK(hit_effects,hfx.packets);
+    tekken3_state_after(after_state_load);
 }

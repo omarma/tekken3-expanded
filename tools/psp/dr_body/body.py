@@ -37,6 +37,7 @@ class Body:
         s.rim = None             # height of the pelvis garment's edge, when the trunk has its step
         s.rim_edge = None        # that height in the direction of each vertex of the ring, when the rim follows the edge
         s.loops = {}             # piece -> the band built for a layer worn round it (mask of DR's triangles, faces)
+        s.worn = {}              # piece -> the bracelets it wears (mask of DR's triangles, the ring they start on)
         s.belt = None            # what the garment of the pelvis carries at its waist (garment_detail, belt_relief)
         tg = (src.sheet.get('build_target') or {}).get('girths') or {}
         s.factor = {g: tg[g]['target'] / tg[g]['dr'] for g in tg}       # girth wanted / DR's girth ; empty: DR's bulk
@@ -56,6 +57,14 @@ class Body:
         P = np.array([s.V[i]['p'] for i in v]); c = P.mean(0)
         n = np.cross(P[1] - P[0], P[2] - P[0]) if len(v) == 3 else np.cross(P[2] - P[0], P[3] - P[1])
         if n @ (c - inside) < 0: v = list(v)[::-1]
+        if len(v) == 4 and s.recipe.get('hollow_quads'):
+            # The engine keeps or drops a whole quad on its corners 0, 2, 3, and draws it as the triangles 0 1 3 and 1 2 3.
+            # On a quad with a hollow corner one of the three can face the other way than the quad does: it was dropped
+            # whole (a hole under a nostril). Such a quad starts at the first corner where the three agree.
+            Q = [np.asarray(s.V[i]['p'], float) for i in v]; out = np.cross(Q[2] - Q[0], Q[3] - Q[1])
+            tri = lambda r, a, b, c: np.cross(Q[(b + r) % 4] - Q[(a + r) % 4], Q[(c + r) % 4] - Q[(a + r) % 4]) @ out
+            good = [r for r in range(4) if min(tri(r, 0, 2, 3), tri(r, 0, 1, 3), tri(r, 1, 2, 3)) > 0]
+            if good and good[0]: v = list(v)[good[0]:] + list(v)[:good[0]]
         s.F.append(dict(v=list(v), flat=flat, two=two, bias=bias, free=False))
 
     def band(s, a, b, inside, flat=False, skip=()):
@@ -193,8 +202,8 @@ class Body:
         # comes down under the belt)
         own = src.mask(('pelvis',)); objs, cnt = np.unique(src.tobj[own], return_counts=True)
         low = np.isin(src.tpart, ('pelvis', 'thighs', 'tibias', 'feet'))
-        objs = [o for o, c in zip(objs, cnt) if c >= 0.2 * cnt.max() and low[src.tobj == o].mean() >= 0.5]
-        garment = np.isin(src.tobj, objs)
+        objs = [o for o, c in zip(objs, cnt) if c >= 0.2 * cnt.max() and low[src.tobj == o].mean() >= 0.5 and int(o) not in P['skin']]
+        garment = np.isin(src.tobj, objs); s.pelvis_garment = garment
         only = {}
         if P['rim'] and garment.any():
             trunk = src.mask(RU.TRUNK_PARTS['belt'])
@@ -212,14 +221,19 @@ class Body:
             only['belt'] = det['base']
             for k_ in det['loops']: only[k_] = det['plain']
         s.belt = det
+        worn = np.isin(src.tobj, P['worn']); only_worn = {k_: ~worn for k_ in ('crotch', 'hips', 'belt')} if len(P['worn']) else {}
+        W = s.wrapped(objs) if P['wrap'] else None
+        if W:                                     # the garment of the legs alone, under the cloths
+            only['crotch'] = ~np.isin(src.tobj, W['objs'])
         levels = [('crotch', y_leg + P['crotch_above'], ('pelvis',)),
-                  ('hips', y_hip, ('pelvis',))][:2 if P['hips_ring'] else 1]
+                  ('hips', y_hip + P['hips_up'], ('pelvis',))][:2 if P['hips_ring'] else 1]
         if det: levels += [(k_, float(np.mean([y_ for _, y_ in det['loops'][k_]])), ('pelvis',)) for k_ in ('seat', 'beltlow') if k_ in det['loops']]
         levels += [('belt', y_belt, ('pelvis',)),
                   ('waist', y_waist, ('pelvis',) if P['weld'] in ('belly', 'navel') else ('chest', 'pelvis'))]
         if P['weld'] == 'navel':        # a ring of its own for the weld, just over the garment's edge: where DR's skin leaves the pelvis for the chest
             levels.append(('navel', y_waist + P['navel_over'] - P['rim_over'], ('chest', 'pelvis')))
         levels += [('belly', y_belly, ('chest', 'pelvis') if P['weld'] == 'belly' else ('chest',)),
+                  *([('under', hips[1] + P['under'] * sh, ('chest',))] if P['under'] else []),
                   ('chest', hips[1] + P['chest'] * sh, ('chest',)),
                   ('armpit', y_sh - P['armpit'] * arm_d, ('chest',))]
         if P['pec']:               # a ring between the armpit and the shoulder top: the chest stands forward up to the collarbone
@@ -266,16 +280,26 @@ class Body:
             for k_, loop in det['loops'].items():
                 la = np.array([a_ for a_, _ in loop]); ly = np.array([y_ for _, y_ in loop]); o_ = np.argsort(la); la, ly = la[o_], ly[o_]
                 follow[k_] = [float(np.interp(a_, np.r_[la[-1] - 2 * math.pi, la, la[0] + 2 * math.pi], np.r_[ly[-1], ly, ly[0]])) for a_ in ang_p]
+        behind = None
+        if only_worn and edge is not None:
+            # the garment's own edge, without the belt (nor what closes it on top) ; over it the ring keeps the garment's outline at its edge
+            bare_ = (det['base'] if det else garment) & ~worn & src.mask(RU.TRUNK_PARTS['belt'])
+            top_ = [max(s.edge_height(bare_, hips, a_ + q_, y_hip, y_belly, P['reach'] * s.scale) or y_hip for q_ in (-1e-3, 1e-3)) for a_ in ang_p]      # (to each side: a corner of DR's may stand in that very direction)
+            behind = [round(t_ - 2.0, 1) for t_ in top_]
+            follow['belt'] = [max(e_ - P['worn_under'], min(t_, w_ - 10.0)) for e_, t_, w_ in zip(edge, behind, follow['waist'])]
         if P['crotch_rise']:
             # the loop the thighs hang from is not level: low between the legs, high on the hips (the line of the groin).
             # Level, the pelvis went on under the hip joint as a stiff skirt all round, and a thigh that turned came out
             # from under it with a step (Devil Jin's guard, seen in game on 2026-11-24)
             y_c = y_leg + P['crotch_above']
             follow['crotch'] = [y_c + P['crotch_rise'] * abs(math.sin(a_)) ** P['crotch_rise_power'] for a_ in ang_p]
+        if P['belly_back'] is not None:
+            y_b = hips[1] + P['belly_back'] * sh; follow['belly'] = [y_belly + (y_b - y_belly) * max(0.0, -math.cos(a_)) ** P['belly_back_power'] for a_ in ang]
         rings = []
         for name, y, pieces in levels:
             parts = RU.TRUNK_PARTS[name]; mask = src.mask(parts)
             if name in only: mask &= only[name]
+            if name in only_worn: mask &= only_worn[name]
             radius = P['neck_reach'] * wall if name == 'neck' else P['reach'] * s.scale
             ang = ang_p if name in ('crotch', 'hips', 'seat', 'beltlow', 'belt') else ang0
             if name in follow:
@@ -288,13 +312,18 @@ class Body:
                 if not whole.ok: raise SystemExit(f'{src.key}: no cut of the trunk at {name}')
                 grow = whole.girth / max(SP.perimeter(SP.on_hull(whole.H, whole.c, ang) - whole.c), 1e-9)
                 pts, theirs, cuts = [], [], {}
-                for a, h in zip(ang, hs):
-                    h = round(h, 1)
+                for k_, (a, h) in enumerate(zip(ang, hs)):
+                    h = laid = round(h, 1)
+                    if name == 'belt' and behind: h = min(h, behind[k_])
                     if h not in cuts: cuts[h] = src.cut(mask, np.array([hips[0], h, hips[2]]), up, fwd, left, radius=radius)
                     c = cuts[h]
                     if not c.ok: raise SystemExit(f'{src.key}: no cut of the trunk at {name}, {h}')
                     r = (SP.on_hull(c.H, whole.c, [a])[0] - whole.c) * grow
-                    theirs.append(c.world(whole.c + r)); pts.append(c.world(whole.c + r * float(np.interp(h, fy, ff))))
+                    theirs.append(c.world(whole.c + r)); pts.append(c.world(whole.c + r * float(np.interp(h, fy, ff))) + up * (laid - h))
+                if name == 'crotch' and P['cleft']:            # as on a level ring, below
+                    kb = min(range(len(ang)), key=lambda i: abs(ang[i] - math.pi)); c0 = np.array([hips[0], hs[kb], whole.world(whole.c)[2]])
+                    d = s.skin_out(mask & (src.tblend == 0), c0, -fwd)
+                    if d is not None and d < np.linalg.norm(pts[kb] - c0): pts[kb] = c0 - fwd * d
                 around = lambda X: float(sum(np.linalg.norm(X[i] - X[(i + 1) % len(X)]) for i in range(len(X))))
                 ids = s.ring(f'trunk.{name}', pts, pieces, kind=name, y=round(float(y), 1), ys=[round(h, 1) for h in hs],
                              dr_girth=round(around(theirs), 1), girth=round(around(pts), 1), centre=whole.world(whole.c).tolist())
@@ -310,6 +339,7 @@ class Body:
                              keep=lambda X: np.abs(X[:, 0] - hips[0]) <= wall)
                 if c2.ok: c = SP.Cut(c.o, c.u, c.v, np.concatenate([c.H, c2.H]))
             f = float(np.interp(y, fy, ff)) if name != 'neck' else 1.0
+            if name in P['bust']: ang = s.bust_angles(c, src.mask(parts) & (src.tblend == 0), P['sternum_off'], fwd, left)
             pts = c.ring(ang, c.girth * f)
             if name == 'armpit' and P['armpit_floor']:
                 # the floor of the socket: under the arm the trunk goes on out to the arm's underside (the fold of
@@ -327,9 +357,17 @@ class Body:
             if name in P['sternum']:
                 # the outline of a chest bridges the hollow between the pectorals: the front vertex goes back onto
                 # DR's skin on the middle line
-                c0 = c.world(c.c); body = src.mask(parts + ('shoulders',)) & (src.tblend == 0)
-                d = s.skin_out(body, c0, fwd)
+                c0 = c.world(c.c); body = src.mask(parts + ('shoulders',)) & (src.tblend == 0) & ~worn
+                ds = [s.skin_out(body, c0 + left * x, fwd) for x in ((-P['sternum_off'], P['sternum_off']) if P['sternum_off'] else (0.0,))]
+                d = None if None in ds else float(np.mean(ds))
                 if d is not None and d < np.linalg.norm(pts[0] - c0): pts[0] = c0 + fwd * d * f
+            if name in P['throat']:
+                # the same outline bridges the hollow between the collarbones: the front vertex and the two beside it go back onto DR's skin
+                body = src.mask(parts) & (src.tblend == 0) & ~worn; z0 = c.world(c.c)[2]
+                for ks in ((0,), (1, n - 1)):
+                    ds = [s.skin_out(body, np.array([pts[k_][0], pts[k_][1], z0]), fwd) for k_ in ks]
+                    if None in ds or z0 + float(np.mean(ds)) >= np.mean([pts[k_][2] for k_ in ks]): continue
+                    for k_ in ks: pts[k_] = np.array([pts[k_][0], pts[k_][1], z0 + float(np.mean(ds))])
             if name == 'crotch' and P['cleft']:
                 # an outline bridges the hollow between the buttocks as it does the one between the pectorals: the
                 # back vertex goes onto DR's surface on the middle line (25 mm in front of the outline on Devil Jin)
@@ -350,6 +388,7 @@ class Body:
                 studs.setdefault(k_, st)
         for (na, a, ca), (nb, b, cb) in zip(rings, rings[1:]):
             n0 = len(s.F)
+            if W and nb == 'belt': s.wrap(W, a, b, hips, P); continue
             s.band(a, b, (ca + cb) / 2, skip=skip if na in ('armpit', 'pec') else tuple(studs) if na == 'beltlow' else ())
             if na == 'beltlow' and studs:
                 b2, _, j0 = s.facing(a, b); b2 = b2[j0:] + b2[:j0]
@@ -357,10 +396,15 @@ class Body:
                     top = s.ring(f'relief.pelvis.stud{k_}', [st['p']], ('pelvis',), kind='relief', girth=0.0, centre=((ca + cb) / 2).tolist())[0]
                     loop4 = [a[k_], a[(k_ + 1) % len(a)], b2[(k_ + 1) % len(a)], b2[k_]]
                     for i_ in range(4): s.face([loop4[i_], loop4[(i_ + 1) % 4], top], (ca + cb) / 2)
+            if P['weld_two'] and ('chest', 'pelvis') in (tuple(s.rings[f'trunk.{na}']['pieces']), tuple(s.rings[f'trunk.{nb}']['pieces'])):
+                for f_ in s.F[n0:]: f_['two'] = True
             if det and na == 'belt': det['lid_faces'] = list(range(n0, len(s.F)))
+            if W and na == 'belt' and 'step' in P['wrap_two']:
+                for f_ in s.F[n0:]: f_['two'] = True
             if det and na == 'beltlow':
                 for f_ in s.F[n0:]: f_['bias'] = int(P['belt_bias'])
         if det and det['loops']: s.belt_relief(det, hips, int(P['belt_bias']))
+        if P['cups']: s.cups(P['cups'], src.mask(RU.TRUNK_PARTS['chest']) & (src.tblend == 0), fwd, left)
         k = dict((name, ids) for name, ids, _ in rings)
         sockets = {}
         for side, ks in sock.items():
@@ -374,6 +418,253 @@ class Body:
         cr = k['crotch']; b = min(range(len(ang_p)), key=lambda i: abs(ang_p[i] - math.pi)); n = len(cr)
         crotch = {'G': [cr[i] for i in range(0, b + 1)], 'D': [cr[i % n] for i in range(b, n + 1)]}
         return dict(sockets=sockets, crotch=crotch, neck=k['neck'], centre=rings[0][2])
+
+    def cups(s, names, mask, fwd, left):
+        """One more vertex on each side of the front one on the rings `names` (rules.py, trunk.cups). The polygons that
+        had the edge between the two old vertices share the new one: a band between two such rings has one more quad on
+        each side, a band to a ring without them one more triangle."""
+        s.cup_places = {}; new = {}
+        for name in names:
+            r = s.rings[f'trunk.{name}']; ids = r['v']; o = np.asarray(r['centre'], float); mid = s.V[ids[0]]['p']
+            of = lambda p: (float((p - o) @ left), float((p - o) @ fwd))
+            x1, z1 = of((s.V[ids[1]]['p'] + s.V[ids[-1]]['p'] * np.array([-1.0, 1.0, 1.0])) / 2); xs = np.arange(4.0, x1, 2.0); front = []
+            for x in xs:
+                d = [s.skin_out(mask, o + left * x * k, fwd) for k in (-1.0, 1.0)]
+                front.append(np.nan if None in d else float(np.mean(d)))
+            front = np.array(front); ok = ~np.isnan(front); best = None
+            for i in np.where(ok & (xs >= 0.12 * x1) & (xs <= 0.80 * x1))[0]:
+                e = float(((np.interp(xs[ok], [0.0, xs[i], x1], [of(mid)[1], front[i], z1]) - front[ok]) ** 2).mean())
+                if best is None or e < best[0] - 1e-9: best = (e, float(xs[i]), float(front[i]))
+            if best is None: raise SystemExit(f'{s.src.key}: no front of the trunk at the ring {name}')
+            s.cup_places[name] = tuple(round(v, 1) for v in (best[1], best[2], math.sqrt(best[0])))
+            for side, other in ((1.0, ids[1]), (-1.0, ids[-1])):
+                new[frozenset((ids[0], other))] = len(s.V); s.V.append(dict(s.V[ids[0]], p=o + left * side * best[1] + fwd * best[2]))
+        front_ids = {s.rings[f'trunk.{n}']['v'][0] for n in names}
+        for k in range(len(s.F)):
+            v = s.F[k]['v']; n = len(v); cut = [i for i in range(n) if frozenset((v[i], v[(i + 1) % n])) in new]
+            if not cut: continue
+            if n != 4 or len(cut) > 2 or (len(cut) == 2 and cut[1] - cut[0] != 2): raise SystemExit(f'{s.src.key}: cups: a polygon that is not a quad of the trunk')
+            v = v[cut[0]:] + v[:cut[0]]; a, b, c, d = v; m = new[frozenset((a, b))]
+            if len(cut) == 2: q = new[frozenset((c, d))]; one, two = [a, m, q, d], [m, b, c, q]
+            elif a in front_ids: one, two = [a, m, d], [m, b, c, d]                # the triangle by the middle line
+            else: one, two = [m, b, c], [a, m, c, d]
+            s.F.append(dict(s.F[k], v=two)); s.F[k]['v'] = one
+
+    def edge_of(s, objects, o, angle):
+        """The upper edge of a garment (DR's objects) in one direction round the trunk: the highest point of it in the half plane
+        that leaves the vertical through o at that angle, or None."""
+        T = s.src.P[np.isin(s.src.tobj, objects)] - np.asarray(o, float); u = np.array([math.sin(angle), 0.0, math.cos(angle)]); n = np.array([math.cos(angle), 0.0, -math.sin(angle)]); best = None
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            p, q = T[:, a], T[:, b]; d0, d1 = p @ n, q @ n; k = (d0 * d1 <= 0) & (d0 != d1); t = d0[k] / (d0[k] - d1[k]); X = p[k] + t[:, None] * (q[k] - p[k]); X = X[X @ u > 0]
+            if len(X) and (best is None or X[:, 1].max() > best[1]): best = X[X[:, 1].argmax()]
+        return None if best is None else best + np.asarray(o, float)
+
+    def follow(s, F):
+        """The faces of the trunk cut along the upper edge of a garment (rules.py, trunk.follow), from `from` degrees off the
+        front to the back, the two sides alike: a vertex where the edge crosses a side of a face. No vertex moves and
+        the new ones lie on the sides, so the shape stays what it was. A part keeps the corners of its face (`of`) and
+        which part it is (`half`), for the charts."""
+        c = np.asarray(s.rings['trunk.belly']['centre'], float); s.edge_at = c; flip = np.array([-1.0, 1.0, 1.0]); new = {}
+        way = lambda p: abs(math.degrees(math.atan2(p[0] - c[0], p[2] - c[2]))); s.edge = lambda p: s.edge_of(F['objects'], c, math.atan2(p[0] - c[0], p[2] - c[2]))
+        def over(p):
+            e = [s.edge(q) for q in (p, p * flip)]
+            if any(x is None for x in e): raise SystemExit(f'trunk.follow: no garment {way(p):.0f} degrees from the front')
+            return float(p[1] - (e[0][1] + e[1][1]) / 2)
+        P = lambda i: np.asarray(s.V[i]['p'], float)
+        mine = [k for k, f in enumerate(s.F) if not f['free'] and all(s.V[i]['ring'].startswith('trunk.') for i in f['v'])]
+        cut = [k for k in mine if all(way(P(i)) >= F['from'] for i in s.F[k]['v'])]; d = {i: over(P(i)) for k in cut for i in s.F[k]['v']}
+        for k in cut:
+            for a, b in zip(s.F[k]['v'], s.F[k]['v'][1:] + s.F[k]['v'][:1]):
+                if (d[a] > 0) == (d[b] > 0) or frozenset((a, b)) in new: continue
+                lo, hi = (a, b) if d[a] <= 0 else (b, a); u, w = 0.0, 1.0
+                for _ in range(20):
+                    t = (u + w) / 2; u, w = (t, w) if over(P(lo) + t * (P(hi) - P(lo))) <= 0 else (u, t)
+                new[frozenset((a, b))] = len(s.V); s.V.append(dict(s.V[lo if t < 0.5 else hi], p=P(lo) + t * (P(hi) - P(lo)), ring='trunk.edge'))
+        s.rings['trunk.edge'] = dict(s.rings['trunk.belly'], v=sorted(new.values()), y=float(np.mean([P(i)[1] for i in new.values()])))
+        for k in mine:
+            v = s.F[k]['v']; ring = []
+            for a, b in zip(v, v[1:] + v[:1]): ring += [a] + ([new[frozenset((a, b))]] if frozenset((a, b)) in new else [])
+            if len(ring) == len(v): continue
+            parts = [(h, [i for i in ring if i not in d or (d[i] > 0) == (h == 'up')]) for h in ('low', 'up')] if k in cut else [(None, ring)]
+            parts = [(h, q) for h, p in parts for q in s.at_most_four(p)]
+            for n, (h, q) in enumerate(parts):
+                f = dict(s.F[k], v=q, of=list(v), half=h)
+                if n: s.F.append(f)
+                else: first = f
+            s.F[k] = first
+
+    def at_most_four(s, v):
+        """A polygon of five corners is a triangle, over its shortest diagonal (three corners in line make none), and a quad."""
+        if len(v) < 5: return [v]
+        P = lambda i: np.asarray(s.V[i]['p'], float)
+        wide = lambda i: np.linalg.norm(np.cross(P(v[(i + 1) % 5]) - P(v[i]), P(v[(i + 2) % 5]) - P(v[i]))) > 0.05 * np.linalg.norm(P(v[(i + 2) % 5]) - P(v[i])) ** 2
+        i = min(filter(wide, range(5)), key=lambda i: float(np.linalg.norm(P(v[i]) - P(v[(i + 2) % 5])))); v = v[i:] + v[:i]; return [v[:3], [v[0], v[2], v[3], v[4]]]
+
+    def notch(s, F):
+        """The faces of the trunk cut along the sides of an opening in its garment, on both flanks (rules.py, trunk.notch): a
+        vertex where a side of a face goes from the opening to the garment. No vertex moves and the new ones lie on the
+        sides (`mix`: the two ends, and how far from the first). The faces of the opening are marked `notch`."""
+        c = np.asarray(s.rings['trunk.belly']['centre'], float); P = lambda i: np.asarray(s.V[i]['p'], float); L = [np.array(q, float) for q in F['path']]
+        flat = lambda p: np.array([abs(math.degrees(math.atan2(p[0] - c[0], p[2] - c[2]))), p[1]]); mm = np.array([2.0, 1.0])      # (a degree is about 2 mm of a waist)
+        def inside(q):
+            n = 0
+            for a, b in zip(L, L[1:] + L[:1]): n += (a[1] > q[1]) != (b[1] > q[1]) and q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            return bool(n % 2)
+        def off(q): return min(float(np.linalg.norm((q - a - np.clip(((q - a) * mm) @ ((b - a) * mm) / max(((b - a) * mm) @ ((b - a) * mm), 1e-9), 0, 1) * (b - a)) * mm)) for a, b in zip(L, L[1:] + L[:1]))
+        low = {f'trunk.{k}' for k in ('crotch', 'hips', 'seat', 'beltlow')}; new = {}                                              # (the garment of the legs is not cut)
+        mine = [k for k, f in enumerate(s.F) if not f['free'] and all(s.V[i]['ring'].startswith('trunk.') and s.V[i]['ring'] not in low for i in f['v'])]
+        at = {i: 0 if off(flat(P(i))) <= F.get('snap', 0.0) else 1 if inside(flat(P(i))) else -1 for k in mine for i in s.F[k]['v']}
+        for k in mine:
+            for a, b in zip(s.F[k]['v'], s.F[k]['v'][1:] + s.F[k]['v'][:1]):
+                if at[a] * at[b] >= 0 or frozenset((a, b)) in new: continue
+                a, b = (a, b) if at[a] > 0 else (b, a); u, w = 0.0, 1.0
+                for _ in range(20):
+                    t = (u + w) / 2; u, w = (t, w) if inside(flat(P(a) + t * (P(b) - P(a)))) else (u, t)
+                new[frozenset((a, b))] = len(s.V); at[len(s.V)] = 0; s.V.append(dict(s.V[a if t < 0.5 else b], p=P(a) + t * (P(b) - P(a)), ring='trunk.notch', mix=(a, b, t)))
+        s.rings['trunk.notch'] = dict(s.rings['trunk.belly'], v=sorted(new.values()), y=float(np.mean([P(i)[1] for i in new.values()])))
+        for k in mine:
+            f = s.F[k]; v = f['v']; ring = []
+            for a, b in zip(v, v[1:] + v[:1]): ring += [a] + ([new[frozenset((a, b))]] if frozenset((a, b)) in new else [])
+            if not any(at[i] > 0 for i in ring): continue
+            parts = [(h, q) for h in (1, -1) if any(at[i] == h for i in ring) for q in s.at_most_four([i for i in ring if at[i] in (0, h)])]
+            for n, (h, q) in enumerate(parts):
+                g = dict(f, v=q, of=list(f.get('of', v)), notch=h > 0)
+                if not n: s.F[k] = g; continue
+                if k in ((getattr(s, 'belt', None) or {}).get('lid_faces') or ()): s.belt['lid_faces'].append(len(s.F))
+                s.F.append(g)
+
+    def turn_quads(s):
+        """The quads of the trunk start where the diagonal the engine draws lies nearest DR's skin (rules.py, trunk.turn_quads)."""
+        src = s.src; mask = src.mask(RU.TRUNK_PARTS['chest'] + RU.TRUNK_PARTS['hips'] + ('shoulders',)) & (src.tblend == 0)
+        P = lambda i: np.asarray(s.V[i]['p'], float); flip = np.array([-1.0, 1.0, 1.0]); Q = {}
+        for k, f in enumerate(s.F):
+            v = f['v']; rs = {s.V[i]['ring'] for i in v}
+            if len(v) != 4 or not all(r.startswith('trunk.') and 'centre' in s.rings[r] for r in rs): continue
+            o = np.mean([s.rings[r]['centre'] for r in rs], axis=0); gap = []
+            for a, b in ((1, 3), (0, 2)):
+                m = (P(v[a]) + P(v[b])) / 2; r = float(np.linalg.norm(m - o)); t = s.skin_out(mask, o, (m - o) / max(r, 1e-9))
+                gap.append(abs(t - r) if t is not None else 0.0)
+            Q[k] = (np.mean([P(i) for i in v], axis=0), P(v[1]), P(v[3]), gap)
+        s.quads_turned = 0; swap = []
+        for k, (c, p1, p3, gap) in Q.items():
+            j = min(Q, key=lambda j: float(np.linalg.norm(Q[j][0] * flip - c))); _, q1, q3, other = Q[j]
+            same = min(np.linalg.norm(q1 * flip - p1) + np.linalg.norm(q3 * flip - p3), np.linalg.norm(q1 * flip - p3) + np.linalg.norm(q3 * flip - p1)) < 4.0
+            both = np.array(gap) + np.array(other if same else other[::-1])
+            if both[1] < both[0] - 1e-6: swap.append(k)
+        for k in swap: s.F[k]['v'] = s.F[k]['v'][1:] + s.F[k]['v'][:1]
+        s.quads_turned = len(swap)
+
+    def bust_angles(s, c, mask, off, fwd, left):
+        """The directions of a ring of twelve whose vertices 1, 2 (and their mirrors) follow DR's front best at the height of
+        the cut c (rules.py, trunk.bust): whole degrees, the first between 20 and 50, the second 10 to 80."""
+        o = c.world(c.c); xs = np.arange(max(off, 3.0), np.ptp(c.H[:, 1]) / 2, 3.0); front = []
+        for x in xs:
+            d = [s.skin_out(mask, o + left * x * k, fwd) for k in (-1.0, 1.0)]
+            front.append(np.nan if None in d else float(np.mean(d)))
+        front = np.array(front); ok = ~np.isnan(front); mid = front[ok][0]; best = None
+        at = dict(zip(range(20, 91), SP.on_hull(c.H, c.c, [math.radians(a) for a in range(20, 91)]) - c.c))
+        for a in range(20, 51):
+            for b in range(a + 10, 81):
+                L = np.array([[0.0, mid], at[a][::-1], at[b][::-1], at[90][::-1]])
+                if (np.diff(L[:, 0]) <= 0).any(): continue
+                gap = np.interp(xs[ok], L[:, 0], L[:, 1]) - front[ok]; e = float((gap * gap).mean())
+                if best is None or e < best[0] - 1e-9: best = (e, a, b)
+        _, a, b = best; s.busts = getattr(s, 'busts', {}); s.busts[round(float(o[1]), 1)] = (a, b, round(math.sqrt(best[0]), 1))
+        return [math.radians(x) for x in (0, a, b, 90, 120, 150, 180, 210, 240, 270, 360 - b, 360 - a)]
+
+    def wrapped(s, objs):
+        """The cloths wound round the waist (rules.py, trunk.wrap): dict(objs, upper: the object that holds the highest
+        edge, lower: the others, T: every live triangle of theirs as numbers of the mesh's vertices, those DR weighs on
+        the bones of what hangs from them included, P: their points, obj: the object of each), or None."""
+        src = s.src; m = src.m
+        mine = [int(o) for o in objs if not np.isin(src.tpart[src.tobj == o], ('thighs', 'tibias', 'feet')).any()]
+        if not mine: return None
+        k = np.isin(m.tobj, mine) & m.live; T = m.T[k]; Pw = m.V[T]; ob = m.tobj[k]
+        upper = max(mine, key=lambda o: float(Pw[ob == o][..., 1].max()))
+        return dict(objs=mine, upper=upper, lower=[o for o in mine if o != upper], T=T, P=Pw, obj=ob)
+
+    @staticmethod
+    def half_plane(Tr, o, a, step=4.0):
+        """Points (n, 2) (distance from the vertical through o, height), every `step` mm, of what the vertical half plane
+        in the direction a cuts in the triangles Tr."""
+        d = np.array([math.sin(a), 0.0, math.cos(a)]); n = np.array([math.cos(a), 0.0, -math.sin(a)]); q = (Tr - o) @ n; out = []
+        for t, w in zip(Tr, q):
+            e = [t[i] + w[i] / (w[i] - w[j]) * (t[j] - t[i]) for i, j in ((0, 1), (1, 2), (2, 0)) if w[i] * w[j] < 0]
+            if len(e) != 2: continue
+            k = max(2, int(np.linalg.norm(e[1] - e[0]) / step) + 1); X = e[0] + np.linspace(0.0, 1.0, k)[:, None] * (e[1] - e[0])
+            out.append(np.stack([(X - o) @ d, X[:, 1]], 1))
+        X = np.concatenate(out) if out else np.zeros((0, 2)); return X[X[:, 0] > 0]
+
+    def wrap(s, W, crotch, belt, o, P):
+        """The pelvis between the loop the thighs hang from and the edge of the cloths wound round it (rules.py,
+        trunk.wrap), profile by profile. Fills W: rings (names, from the edge down), faces {ring pair: face numbers}."""
+        src = s.src; n = len(belt); a0 = [math.atan2(*(s.V[i]['p'] - o)[[0, 2]]) for i in belt]; up_, dn_ = (math.radians(P[k]) for k in ('wrap_up', 'wrap_down'))
+        far = lambda X, t: X[int((X @ np.array([math.cos(t), math.sin(t)])).argmax())]
+        up3, fw3, lf3 = np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0])
+        legs = np.isin(src.tobj, [q for q in np.unique(src.tobj[src.mask(('thighs',))])]) & ~np.isin(src.tobj, W['objs']) & src.mask(RU._LOW)
+        up_tri = W['P'][W['obj'] == W['upper']]; low_tri = W['P'][W['obj'] != W['upper']]
+        r_of = lambda p: float(np.hypot(p[0] - o[0], p[2] - o[2])); prof = {k: [] for k in ('full', 'join', 'rim', 'low', 'foot', 'top')}
+        def off(X, *line):
+            """Sum of the squared distances of the points X to the broken line."""
+            best = np.full(len(X), np.inf)
+            for A_, B_ in zip(line, line[1:]):
+                e_ = B_ - A_; t_ = np.clip((X - A_) @ e_ / max(float(e_ @ e_), 1e-9), 0, 1); best = np.minimum(best, ((X - A_ - t_[:, None] * e_) ** 2).sum(1))
+            return float(best.sum())
+        tops = []; fan = [math.radians(x) for x in (-P['wrap_fan'], 0.6, P['wrap_fan'])]; grow = (math.pi / n) / math.sin(math.pi / n)
+        for i, c, a in zip(belt, crotch, a0):
+            lip = np.array([r_of(s.V[i]['p']), s.V[i]['p'][1]])
+            # off the middle plane by a hair: a plane through a row of vertices cuts nothing there
+            # a corner of DR between two directions counts for the nearest: a fan of planes
+            U = s.half_plane(up_tri, o, a + 0.01); L = s.half_plane(low_tri, o, a + 0.01); Lf = np.concatenate([s.half_plane(low_tri, o, a + x) for x in fan])
+            U = U[U[:, 0] >= lip[0] - 15.0 * s.scale]
+            join = U[int(U[:, 1].argmin())] if len(U) else lip
+            out = Lf[Lf[:, 0] >= join[0] - 5.0 * s.scale]; rim = far(out, up_); low = far(out, dn_)
+            # the upper cloth goes down behind the rim of the lower one: it stops level with it. Taken to the bottom of that
+            # hollow, its polygons were drawn over the rim (the engine orders whole polygons): a jagged edge all round
+            if len(U) and join[1] < rim[1]:
+                U = U[U[:, 1] >= rim[1]]; join = U[int(U[:, 1].argmin())] if len(U) else lip
+            U = U[(U[:, 1] <= lip[1]) & (U[:, 1] >= join[1])]
+            tops.append((U, lip, join)); full = join
+            # where the underside meets the garment of the legs: the garment's own outline at that height
+            y = low[1]
+            for _ in range(4):
+                g = src.cut(legs, np.array([o[0], y, o[2]]), up3, fw3, lf3, radius=P['reach'] * s.scale); r = float(np.linalg.norm(SP.on_hull(g.H, np.zeros(2), [a])[0]))
+                near = L[np.abs(L[:, 0] - r) < 12.0 * s.scale]; near = near[near[:, 1] <= low[1] + 60.0 * s.scale] if len(near) else near
+                if not len(near): break
+                y = float(near[:, 1].min()) - 2.0
+            # what hangs lower still, nearer the legs (the bag of a coat behind)
+            bag = L[(L[:, 0] >= r + 8.0 * s.scale) & (L[:, 0] <= low[0])]; foot = bag[int(bag[:, 1].argmin())] if len(bag) else low
+            if low[1] - foot[1] < 2 * P['wrap_merge'] * s.scale: foot = low
+            for k, p in zip(('full', 'join', 'rim', 'low', 'foot', 'top'), (full, join, rim, low, foot, (r, y))): prof[k].append(np.array(p) * ((grow, 1.0) if k != 'top' else 1.0))
+        # the fullest line of the upper cloth: at one share of its height all round, the one that leaves the profiles closest to
+        # DR's. Chosen direction by direction, it jumped by 100 mm between two neighbours, and a face between them turned inside out
+        def at(U, lip, join, q):
+            y = lip[1] + q * (join[1] - lip[1]); k = np.abs(U[:, 1] - y) < 6.0 * s.scale
+            return np.array([float(U[k][:, 0].max()), y]) if len(U) and k.any() else lip + q * (join - lip)
+        q = min(np.arange(0.2, 0.85, 0.05), key=lambda q_: sum(off(U, l_, at(U, l_, j_, q_), j_) for U, l_, j_ in tops if len(U)))
+        prof['full'] = [at(U, l_, j_, q) * (grow, 1.0) for U, l_, j_ in tops]; W['fullest'] = round(float(q), 2)
+        d3 = lambda a, p: np.array([o[0] + p[0] * math.sin(a), p[1], o[2] + p[0] * math.cos(a)])
+        prev = list(belt); W['rings'] = ['trunk.belt']; W['faces'] = {}; merge = P['wrap_merge'] * s.scale; name0 = 'belt'
+        for name in ('full', 'join', 'rim', 'low', 'foot', 'top', 'crotch'):
+            if name == 'crotch': cur = list(crotch)
+            else:
+                cur = []; new = []
+                for j, (a, p) in enumerate(zip(a0, prof[name])):
+                    q = d3(a, p); at = s.V[prev[j]]['p']
+                    if name == 'top' and p[1] < s.V[crotch[j]]['p'][1] + 2 * merge: cur.append(crotch[j]); continue
+                    if np.linalg.norm(q - at) < merge: cur.append(prev[j]); continue
+                    cur.append(None); new.append((j, q))
+                ids = s.ring(f'trunk.{name}', [q for _, q in new], ('pelvis',), kind=name, dr_girth=0.0, girth=0.0, centre=[float(o[0]), float(np.mean([q[1] for _, q in new])) if new else float(o[1]), float(o[2])])
+                for (j, _), i in zip(new, ids): cur[j] = i
+            n0 = len(s.F)
+            for j in range(n):
+                v = [prev[j], prev[(j + 1) % n], cur[(j + 1) % n], cur[j]]; v = [x for x, y_ in zip(v, v[-1:] + v[:-1]) if x != y_]
+                if len(set(v)) >= 3: s.face(v, np.array([o[0], np.mean([s.V[x]['p'][1] for x in v]), o[2]]))
+            W['faces'][(name0, name)] = list(range(n0, len(s.F))); W['rings'].append(f'trunk.{name}'); prev = cur; name0 = name
+        for (_, low_), ks in W['faces'].items():
+            if low_ in P['wrap_two']:
+                for k in ks: s.F[k]['two'] = True
+        s.wraps = W
 
     def garment_detail(s, garment, objs, o, y_low, P):
         """What the garment of the pelvis carries at its waist, read from DR's mesh and from the rows of the
@@ -466,17 +757,19 @@ class Body:
         return float(X[:, 1].max()) if len(X) else None
 
     # ---- feet
-    def foot(s, side, top=None):
+    def foot(s, side, top=None, above=None):
         """The foot: a block of rings across the foot, from the heel to the toes, closed at both ends ; flat
         polygons (TTT1: the toes are painted, the foot is a hard block). It stays apart from the shin when a
         trouser leg falls over it (TTT1: the foot piece carries the ankle and the hem in that case). top: the
         height of the trouser's hem ; what DR draws of the foot above it, inside the trouser leg, is left out:
-        two surfaces one inside the other are what a sort without depth gets wrong."""
+        two surfaces one inside the other are what a sort without depth gets wrong. above: the last ring of the shin."""
         P = dict(RU.FOOT_DEFAULTS); P.update(s.recipe.get('foot', {}))
         src = s.src; sx = RU.SIDE_SUFFIX[side]; piece = 'foot' + sx
         a, t = (17, 21) if side == 'D' else (20, 22)
         d = src.joint(t) - src.joint(a); d[1] = 0; d = unit(d); up = np.array([0.0, 1.0, 0.0])
         v = np.cross(d, up) * (1.0 if side == 'D' else -1.0)
+        if P['loops']: return s.boot(side, P, piece, sx, above)
+        if P['own']: return s.own_shoe(side, P, piece, sx)
         if P['shoe']: return s.shoe(side, P, piece, sx, src.joint(a), d, up, v)
         mask = src.mask(RU.FOOT_PARTS, side) & (src.tside == side)
         X = src.P[mask].reshape(-1, 3)
@@ -498,6 +791,104 @@ class Body:
         mid = np.mean([c for _, c in rings], 0)
         s.cap(rings[0][0], mid); s.cap(rings[-1][0], mid)
 
+    def sew(s, a, b, inside):
+        """The strip of flat triangles between two closed loops of vertices whose cross edges are the shortest in all (`band`
+        advances on the nearest vertex: between an ankle and a sole three times as long, it cut across the instep)."""
+        best = None
+        for rev in (False, True):
+            q = list(b[::-1]) if rev else list(b)
+            for j0 in range(len(q)):
+                r = q[j0:] + q[:j0]; na, nb = len(a), len(r)
+                D = np.linalg.norm(np.array([[s.V[i]['p'] - s.V[j]['p'] for j in r + r[:1]] for i in list(a) + [a[0]]]), axis=2)
+                C = np.full((na + 1, nb + 1), np.inf); C[0, 0] = D[0, 0]
+                for i in range(na + 1):
+                    for j in range(nb + 1):
+                        if i: C[i, j] = min(C[i, j], C[i - 1, j] + D[i, j])
+                        if j: C[i, j] = min(C[i, j], C[i, j - 1] + D[i, j])
+                if best is None or C[na, nb] < best[0]: best = (C[na, nb], r, C, D)
+        _, r, C, D = best; i, j = len(a), len(r); tri = []
+        while i or j:
+            if i and (not j or C[i - 1, j] <= C[i, j - 1]): tri.append([a[i - 1], a[i % len(a)], r[j % len(r)]]); i -= 1
+            else: tri.append([a[i % len(a)], r[j - 1], r[j % len(r)]]); j -= 1
+        for t in tri[::-1]: s.face(t, inside, flat=True)
+
+    def shoe_mask(s, side):
+        """The triangles of DR's own shoe: the objects that hold the foot's part and are not the garment of the pelvis."""
+        src = s.src; sgn = -1.0 if side == 'D' else 1.0
+        mask = src.mask(RU.FOOT_PARTS, side) & (src.tside == side) & (src.tblend == 0)
+        if s.belt: mask &= ~np.isin(src.tobj, s.belt['objs'])
+        mask = np.isin(src.tobj, np.unique(src.tobj[mask])) & ((src.P.mean(1)[:, 0] - src.joint(1)[0]) * sgn > 0) & (src.tblend == 0)
+        s.shoes = getattr(s, 'shoes', {}); s.shoes[side] = mask
+        return mask
+
+    def own_shoe(s, side, P, piece, sx):
+        """DR's own shoe, polygon by polygon (rules.py, foot.own). It is rigid on the foot ; its open top stands inside the
+        trouser leg, which the hem's lid closes. A corner DR shares between the two bones is welded half to each."""
+        src = s.src; sgn = -1.0 if side == 'D' else 1.0; shin_ = 16 if side == 'D' else 19
+        mask = np.isin(src.tobj, P['own']) & ((src.P.mean(1)[:, 0] - src.joint(1)[0]) * sgn > 0)
+        if not mask.any(): raise SystemExit(f'{src.key}: no triangle of the objects {P["own"]} on the side {side}')
+        s.shoes = getattr(s, 'shoes', {}); s.shoes[side] = mask; at = {}; pts = []; weigh = []; tris = []
+        for t in np.nonzero(mask)[0]:
+            v = []
+            for c in range(3):
+                q = tuple(np.round(src.P[t, c], 1))
+                if q not in at:
+                    n = src.T[t, c]; at[q] = len(pts); pts.append(src.P[t, c]); weigh.append(float(src.m.W[n][src.m.J[n] == shin_].sum()))
+                v.append(at[q])
+            if len(set(v)) == 3: tris.append((t, v))
+        first = np.array(pts); mid = src.joint(1)[0]
+        for a, b in P['tucked']:
+            d_ = np.linalg.norm(first - [mid + sgn * a[0], *a[1:]], axis=1)
+            if d_.min() > 15.0 * s.scale: raise SystemExit(f'{src.key}: no vertex of the shoe {side} near {a}')
+            pts[int(d_.argmin())] = np.array([mid + sgn * b[0], *b[1:]], float)
+        if P['tucked']:
+            # two corners brought to the same place are one, and the polygon between them goes
+            one = {}; new = [one.setdefault(tuple(np.round(q, 1)), len(one)) for q in pts]; kept = [new.index(i) for i in range(len(one))]
+            pts = [pts[i] for i in kept]; weigh = [weigh[i] for i in kept]
+            tris = [(t, w) for t, w in ((t, [new[i] for i in v]) for t, v in tris) if len(set(w)) == 3]
+        ids = s.ring(f'foot{sx}.own', pts, (piece,), kind='foot', t=0.0, dr_girth=0.0, girth=0.0, centre=np.mean(pts, 0).tolist())
+        for i, w_ in zip(ids, weigh):
+            if 0.25 <= w_ <= 0.75: s.V[i]['pieces'] = (piece.replace('foot', 'shin'), piece)
+        for t, v in tris: s.face([ids[i] for i in v], src.P[t].mean(0) - 10.0 * s.scale * src.normal[t], flat=True)
+
+    def boot(s, side, P, piece, sx, above):
+        """A boot sewn to its shaft (rules.py, foot.loops): closed loops of DR's own vertices, from the ankle down to the
+        sole ; the first is joined to the shin's last ring, the last is closed by the sole. One closed surface: bent, the
+        ankle stretches the collar as DR's skin does, and nothing opens between the shaft and the foot. A vertex DR shares
+        between the two bones (a quarter to three quarters) is welded half to each."""
+        src = s.src; sgn = -1.0 if side == 'D' else 1.0; num = np.unique(src.T[s.shoe_mask(side)]); X = src.m.V[num]; shin_ = 16 if side == 'D' else 19; up = np.array([0.0, 1.0, 0.0])
+        def corner(q):
+            d_ = np.linalg.norm(X - np.array([sgn * q[0], q[1], q[2]], float), axis=1)
+            if d_.min() > 15.0 * s.scale: raise SystemExit(f'{src.key}: no vertex of the shoe {side} near {q}')
+            return int(d_.argmin())
+        prev = (s.rings[above]['v'], np.mean([s.V[i]['p'] for i in s.rings[above]['v']], 0))
+        for k, loop in enumerate(P['loops']):
+            at = [corner(q) for q in loop]; pts = [X[i] for i in at]
+            around = float(sum(np.linalg.norm(pts[i] - pts[i - 1]) for i in range(len(pts)))); centre = np.mean(pts, 0)
+            ids = s.ring(f'foot{sx}.{k}', pts, (piece,), kind='foot', t=float(k), dr_girth=round(around, 1), girth=round(around, 1), centre=centre.tolist())
+            for i, v_ in zip(at, ids):
+                w_ = float(src.m.W[num[i]][src.m.J[num[i]] == shin_].sum())
+                if 0.25 <= w_ <= 0.75: s.V[v_]['pieces'] = (piece.replace('foot', 'shin'), piece)
+            n0 = len(s.F); s.sew(prev[0], ids, (prev[1] + centre) / 2); prev = (ids, centre)
+            for q in P['ridge']:
+                # a corner of DR between two loops: it goes on the cross edge it lies nearest to, which it bends
+                p = X[corner(q)]; best = None
+                for f_ in s.F[n0:]:
+                    for i in range(3):
+                        a, b = f_['v'][i], f_['v'][(i + 1) % 3]; A, B = s.V[a]['p'], s.V[b]['p']
+                        if s.V[a]['ring'] == s.V[b]['ring']: continue
+                        t_ = float(np.clip((p - A) @ (B - A) / max(float((B - A) @ (B - A)), 1e-9), 0, 1)); d_ = float(np.linalg.norm(p - A - t_ * (B - A)))
+                        if 0.1 < t_ < 0.9 and (best is None or d_ < best[0]): best = (d_, a, b)
+                if best is None or best[0] > 40.0 * s.scale: continue
+                _, a, b = best; new = s.ring(f'foot{sx}.ridge', [p], (piece,), kind='foot', t=float(k), dr_girth=0.0, girth=0.0, centre=p.tolist())[0]
+                for f_ in [f_ for f_ in s.F[n0:] if a in f_['v'] and b in f_['v']]:
+                    v_ = f_['v']; s.F.append(dict(f_, v=[new if i == a else i for i in v_])); f_['v'] = [new if i == b else i for i in v_]
+        # the sole: a strip from one end to the other, on the shorter diagonal
+        ids, centre = prev; a, b = 0, len(ids) - 1; dist = lambda i, j: float(np.linalg.norm(s.V[ids[i]]['p'] - s.V[ids[j]]['p']))
+        while b - a > 1:
+            if dist(a + 1, b) <= dist(a, b - 1): s.face([ids[a], ids[a + 1], ids[b]], centre + 40.0 * s.scale * up, flat=True); a += 1
+            else: s.face([ids[a], ids[b - 1], ids[b]], centre + 40.0 * s.scale * up, flat=True); b -= 1
+
     def shoe(s, side, P, piece, sx, o, d, up, v):
         """A shoe, as Namco builds one in TTT1 (measured on Jin's boots and loafers, Paul and three other fighters): a box of
         flat polygons whose rings across the foot are "houses" of five vertices: two corners of a flat sole, the two
@@ -507,11 +898,7 @@ class Body:
         Each ring is read on the outline of DR's cut at its place: the lowest corners, the highest point, and on each
         side the corner of the outline farthest from the line between them. Rings go where DR's shoe changes shape
         (recipe, foot.stations: fractions of its length from the back of the heel)."""
-        src = s.src; sgn = -1.0 if side == 'D' else 1.0
-        mask = src.mask(RU.FOOT_PARTS, side) & (src.tside == side) & (src.tblend == 0)
-        if s.belt: mask &= ~np.isin(src.tobj, s.belt['objs'])
-        mask = np.isin(src.tobj, np.unique(src.tobj[mask])) & ((src.P.mean(1)[:, 0] - src.joint(1)[0]) * sgn > 0) & (src.tblend == 0)
-        s.shoes = getattr(s, 'shoes', {}); s.shoes[side] = mask
+        src = s.src; mask = s.shoe_mask(side)
         X = src.P[mask].reshape(-1, 3); along = (X - o) @ d; lo, hi = float(along.min()), float(along.max())
         rings = []; prev = None
         for k, f in enumerate(P['stations']):
@@ -567,7 +954,7 @@ class Body:
             # the foot stops under the last ring of the shin, hem or not (a bare ankle welded to the foot, as TTT1
             # does for some fighters, is not written yet: the shin's end stays open over the foot)
             hem = s.rings[names[-1]]['v']
-            s.foot(side, top=float(np.mean([s.V[i]['p'][1] for i in hem])))
+            s.foot(side, top=float(np.mean([s.V[i]['p'][1] for i in hem])), above=names[-1])
         s.open_ends = dict(neck=T['neck'])
         if s.recipe.get('head'): s.head(T)
         # an edge three polygons share is a band laid twice or twisted: the surface has no inside any more, and
@@ -577,23 +964,41 @@ class Body:
         bad = [e for e, c in edges.items() if c > 2]
         if bad: raise SystemExit(f"{s.src.key}: {len(bad)} edges shared by more than two polygons, first between " + ' and '.join(s.V[i]['ring'] for i in bad[0]))
         s.turned = s.orient()
+        if (s.recipe.get('trunk') or {}).get('turn_quads'): s.turn_quads()
         if s.recipe.get('weld_fit'): s.weld_fit(s.recipe['weld_fit'])
+        if (s.recipe.get('trunk') or {}).get('follow'): s.follow(s.recipe['trunk']['follow'])
+        if (s.recipe.get('trunk') or {}).get('notch'): s.notch(s.recipe['trunk']['notch'])
         if s.recipe.get('inflate'): s.inflate(s.recipe['inflate'])
         if s.recipe.get('shoulder_weights'): s.shoulder_weights(s.recipe['shoulder_weights'])
         s.order(s.recipe.get('order', ()))
         return T
 
     def order(s, spec):
-        """Steps of the drawing order given polygon by polygon (recipe key order): [piece of the head, x, y, z of the
-        polygon's middle in the finished model, bias]. The engine orders a whole polygon by the depth of two of its
+        """Steps of the drawing order given polygon by polygon (recipe key order): [piece of the head, or of the body
+        (rules.py PIECES), x, y, z of the polygon's middle in the finished model, bias]. The engine orders a whole polygon by the depth of two of its
         corners: where two strips that share an edge fold over each other (the collar and the neck in the guard), no
         bias of a whole piece puts them right, and the few polygons that are drawn over their neighbours are moved
         one by one (found by trial: study tri_faces.py). A polygon is named by its middle, to the millimetre."""
+        rank = {p: RU.DRAW.index(RU.PIECES[p][0][0]) for p in RU.PIECES}; body = {}
+        for piece, *_ in spec:
+            if piece not in s.head_pieces: body[piece] = [k for k, f in enumerate(s.F) if s.drawer(f, rank) == piece]
         for piece, x, y, z, bias in spec:
-            best = min(s.head_pieces[piece], key=lambda k: float(np.linalg.norm(np.mean([s.V[i]['p'] for i in s.F[k]['v']], axis=0) - np.array([x, y, z]))))
+            best = min(body.get(piece) or s.head_pieces[piece], key=lambda k: float(np.linalg.norm(np.mean([s.V[i]['p'] for i in s.F[k]['v']], axis=0) - np.array([x, y, z]))))
             off = float(np.linalg.norm(np.mean([s.V[i]['p'] for i in s.F[best]['v']], axis=0) - np.array([x, y, z])))
             if off > 1.0: raise SystemExit(f'order: no polygon of the {piece} has its middle at ({x}, {y}, {z}) (the nearest is {off:.1f} mm away): the model changed, search the order again')
             s.F[best]['bias'] = int(bias)
+
+    def laid(s):
+        """The vertices' positions as the files are written: the built ones, or those moved by recipe key set_back
+        (rules.py). Only here, after everything is measured and painted: the paint reads DR where the skin rests."""
+        P = [np.asarray(v['p'], float) for v in s.V]; spec = s.recipe.get('set_back')
+        if spec:
+            move = np.asarray(spec['move'], float)
+            for ring, share in spec['rings'].items():
+                if ring not in s.rings: raise SystemExit(f'set_back: no ring {ring}')
+                by = np.asarray(share, float) if isinstance(share, (list, tuple)) else float(share) * move
+                for i in s.rings[ring]['v']: P[i] = P[i] + by * s.scale
+        return P
 
     def shoulder_weights(s, spec):
         """The vertices of the top of the trunk follow the shoulder when DR's skin does. DR weighs the top of its trunk
@@ -602,7 +1007,8 @@ class Body:
         raised the shoulders: the model came out a band of 2 to 3 cm smaller than DR carried by the same 18 bones,
         all round the top (Devil Jin's guard). Namco welds the collar of its heads to the shoulders for the same reason.
         spec: rings (names) ; full, half: the share of DR's weights on a shoulder's bones from which a vertex is the
-        shoulder piece's own, or welded half chest and half shoulder. Read on DR's skin vertices near the built one."""
+        shoulder piece's own, or welded half chest and half shoulder. Read on DR's skin vertices near the built one.
+        two: the polygons of the trunk from the chest ring up are drawn from both sides."""
         import corpus as C
         src = s.src; m = src.m; par = src.sk.par; full, half = float(spec.get('full', 0.75)), float(spec.get('half', 0.3))
         used = np.unique(src.T[np.isin(src.tpart, ('torso', 'shoulders', 'arm', 'head')) & (src.tblend == 0)]); Pd = m.V[used]
@@ -622,6 +1028,11 @@ class Body:
                 if (p[0] > 0) != bool(side) or abs(p[0]) < 1.5: x = 0.0
                 s.V[i]['pieces'] = (piece,) if x >= full else ('chest', piece) if x >= half else ('chest',)
                 out.setdefault(ring, []).append(round(x, 2))
+        if spec.get('two'):
+            # their polygons fold over when a shoulder turns far from the chest (a twisted hold): drawn from both sides, no slit
+            up = {f'trunk.{k}' for k in ('chest', 'armpit', 'pec', 'shoulder', 'neck')}
+            for f in s.F:
+                if not f['free'] and any(s.V[i]['ring'] in up for i in f['v']): f['two'] = True
         s.shoulder_shares = out
         return out
 
@@ -788,6 +1199,7 @@ class Body:
         for o in np.unique(src.tobj[hair]):
             g = src.M.gidx(src.m.objects[int(o)]['tag'], 0)
             if g is not None and (src.M.image(g)[..., 3] < 96).mean() < 0.01: shell |= src.tobj == o
+        s.head_painted = np.isin(src.tobj, P['painted'])
         s.head_locks = hair & ~shell
         skin = np.isin(src.tpart, ('head', 'torso', 'shoulders')) & (src.tblend == 0) & ~s.head_leave & ~hair
         # the skin of the trunk alone: not the head's own objects (seen from above, a jaw hangs over the throat)
@@ -807,6 +1219,7 @@ class Body:
         n0 = len(s.F); s.head_pieces = {}
         if P.get('neck'): s.neck(T, P)
         if P.get('mask'): s.mask(P)
+        if P.get('split'): s.split_bent(float(P['split']))
         if P.get('hair'): s.hair(P)
         if P.get('fringe') is not None: s.fringe(P)
         if P.get('horns') is not None: s.horns(P)
@@ -825,6 +1238,7 @@ class Body:
         H = dict(RU.HAIR_DEFAULTS); H.update(P['hair']); src = s.src; C = np.array(H['centre'], float); lift = float(H['lift']) * s.scale
         shell = s.head_shell & (src.tpart == 'head'); Tr = src.P[shell]
         if not len(Tr): raise SystemExit(f'{src.key}: no cap of hair (dr_body recipe, head.shell)')
+        if H['thin']: return s.thin_hair(H, C)
         def caster(Tq):
             """Rays from the centre against triangles: direction -> (distance, weights u and v, crossed) per triangle."""
             e1 = Tq[:, 1] - Tq[:, 0]; e2 = Tq[:, 2] - Tq[:, 0]
@@ -1122,6 +1536,128 @@ class Body:
         s.hair_info = dict(centre=C.tolist(), edge=[[az, round(lo, 1)] for az, lo in zip(rim_az, low)], cap=len(cap), spikes=len(spikes), fins=len(fins), tips=s.hair_tips,
                            wedges=[dict(kind=x['kind'], az=x['az'], el=x['el'], r=round(x['r'], 1), stands_out=x.get('stands_out')) for x in special])
 
+    def split_bent(s, angle):
+        """The quads of the face that are bent by more than `angle` degrees, made the two triangles the engine draws
+        (recipe key head.split): it keeps or drops a whole quad on three of its corners, so a bent one leaves with the
+        half that still faces the camera, and the face is open there when it is seen edge on (between the nose and the
+        cheek). Same triangles, each kept or dropped on its own."""
+        P_ = lambda i: np.asarray(s.V[i]['p'], float)
+        def way(a, b, c): n = np.cross(P_(b) - P_(a), P_(c) - P_(a)); return n / max(float(np.linalg.norm(n)), 1e-9)
+        s.split_faces = []
+        for piece in ('mask', 'front', 'side', 'joint'):
+            faces = s.head_pieces.get(piece)
+            for k in list(faces or ()):
+                v = s.F[k]['v']
+                if len(v) != 4 or way(v[0], v[1], v[3]) @ way(v[1], v[2], v[3]) >= math.cos(math.radians(angle)): continue
+                uv = getattr(s, 'mask_uv', {}).get(k)
+                if uv: s.mask_uv[len(s.F)] = [uv[1], uv[2], uv[3]]; s.mask_uv[k] = [uv[0], uv[1], uv[3]]
+                s.F.append(dict(s.F[k], v=[v[1], v[2], v[3]])); s.F[k]['v'] = [v[0], v[1], v[3]]; s.split_faces.append(k)
+                for other in ('mask', 'front', 'side', 'joint'):
+                    if k in s.head_pieces.get(other, ()): s.head_pieces[other] = list(s.head_pieces[other]) + [len(s.F) - 1]
+
+    def thin_hair(s, H, C):
+        """The hair on DR's own cap, thinned (recipe key head.hair.thin): a cap that lies flat, its locks drawn along the
+        way it is combed. DR's cap loses its edges one at a time, the one that moves its surface, its outline and the
+        limit between its images the least first, until so many triangles are left: every corner left is one of DR's
+        and still reads DR's image where DR reads it. One half, laid again as its mirror image."""
+        src = s.src; T_ = H['thin']; sc = s.scale; tob = np.asarray(src.tobj); size = {}; V = []; F = []
+        def vid(p):
+            for k, w in enumerate(V):
+                if np.linalg.norm(w - p) < 1.0: return k
+            V.append(np.array(p, float)); return len(V) - 1
+        out_ = np.array(H['without'], float).reshape(-1, 3)
+        for k in np.nonzero(s.head_shell & (src.tpart == 'head') & (src.P[..., 0].max(1) < 1.0))[0]:
+            o = int(tob[k])
+            if len(out_) and (np.linalg.norm(src.P[k][:, None] * np.array([-1.0, 1.0, 1.0]) - out_[None], axis=2) < 4.0).any(): continue
+            if o not in size: size[o] = src.M.image(src.M.gidx(src.m.objects[o]['tag'], 0)).shape[1::-1]
+            ids = [vid(p) for p in src.P[k]]
+            if len(set(ids)) == 3: F.append((o, ids, [(src.m.UV[i] * np.array(size[o], float)) for i in src.T[k]]))
+        V = np.array(V); normal = lambda I: np.cross(V[I[1]] - V[I[0]], V[I[2]] - V[I[0]]); mid = lambda i: abs(V[i][0]) < 1.0
+        def edges(F):
+            E = {}
+            for f, (o, I, U) in enumerate(F):
+                for a in range(3): E.setdefault(tuple(sorted((I[a], I[(a + 1) % 3]))), []).append(f)
+            return E
+        Q = np.zeros((len(V), 4, 4)); E = edges(F); rim = lambda e, f: len(f) == 1 and not (mid(e[0]) and mid(e[1]))
+        for o, I, U in F:
+            n = normal(I); a = np.linalg.norm(n); n = n / max(a, 1e-9); q = np.append(n, -n @ V[I[0]])
+            for i in I: Q[i] += np.outer(q, q) * a / 2
+        for e, f in E.items():
+            if rim(e, f) or len({F[k][0] for k in f}) == 2:
+                d = V[e[1]] - V[e[0]]; m = np.cross(d, normal(F[f[0]][1])); m /= max(np.linalg.norm(m), 1e-9); q = np.append(m, -m @ V[e[0]])
+                for i in e: Q[i] += np.outer(q, q) * (d @ d) * (1.0 if len(f) == 1 else 0.25)
+        edge = {i for e, f in E.items() if rim(e, f) for i in e}
+        def drop(F, u, v, both):
+            """The cap once its vertex u has gone to v, or None when that would open it, fold it or mix two images."""
+            if (mid(u) and not mid(v)) or (u in edge and not (v in edge and len(both) == 1)): return None
+            read = {}; G = []
+            for f in both: o, I, U = F[f]; read.setdefault(o, []).append((U[I.index(u)], U[I.index(v)]))
+            for o, I, U in F:
+                if u in I and v in I: continue
+                if u not in I: G.append((o, I, U)); continue
+                a = I.index(u); at = [w for z, w in read.get(o, ()) if np.abs(z - U[a]).sum() < 1.5]
+                if not at: return None
+                J = list(I); J[a] = v; W = list(U); W[a] = at[0]; n0, n1 = normal(I), normal(J)
+                if n0 @ n1 < 0.3 * np.linalg.norm(n0) * np.linalg.norm(n1) or np.linalg.norm(n1) < 40.0 * sc * sc: return None
+                G.append((o, J, W))
+            return G
+        while len(F) * 2 > T_:
+            E = edges(F); cost = sorted((float(np.append(V[v], 1) @ Q[u] @ np.append(V[v], 1)), u, v, tuple(f)) for e, f in E.items() for u, v in (e, e[::-1]))
+            for _, u, v, both in cost:
+                G = drop(F, u, v, both)
+                if G is not None: break
+            else: raise SystemExit(f'hair: DR\'s cap cannot be thinned under {len(F) * 2} triangles')
+            Q[v] += Q[u]; F = G
+        # the edge over the head built so far goes down onto it: a built forehead is flatter than DR's, an edge left on
+        # DR's skin stood out from it like a visor
+        built = []
+        for name in ('mask', 'front', 'side'):
+            for k in s.head_pieces.get(name, ()):
+                q = [np.array(s.V[i]['p'], float) for i in s.F[k]['v']]
+                if max(abs(p[0]) for p in q) <= H['ear_from'] * sc: built += [(q[0], q[1], q[2])] + ([(q[0], q[2], q[3])] if len(q) == 4 else [])
+        built = np.array(built).reshape(-1, 3, 3); e1, e2 = built[:, 1] - built[:, 0], built[:, 2] - built[:, 0]
+        def seat(p):
+            d = p * np.array([-1.0, 1.0, 1.0]) - C; r = float(np.linalg.norm(d)); d = d / r; h = np.cross(d, e2); a = (e1 * h).sum(1); ok = np.abs(a) > 1e-9; f = 1.0 / np.where(ok, a, 1.0)
+            sv = C - built[:, 0]; u = f * (sv * h).sum(1); q = np.cross(sv, e1); v = f * (q @ d); t = f * (e2 * q).sum(1); ok &= (u >= -0.02) & (v >= -0.02) & (u + v <= 1.02) & (t > 0)
+            r = float(t[ok].max()) + H['over_built'] * sc if ok.any() else r + H['lift'] * sc
+            return (C + d * r) * np.array([-1.0, 1.0, 1.0])
+        edge = {i for e, f in edges(F).items() if rim(e, f) for i in e}; used = sorted({i for _, I, _ in F for i in I}); at = {}; X = []
+        for i in used:
+            near = [np.array(b_, float) for a_, b_ in H['at'] if np.linalg.norm(np.array(a_, float) * np.array([-1.0, 1.0, 1.0]) - V[i]) < 4.0]
+            p = near[0] * np.array([-1.0, 1.0, 1.0]) if near else seat(V[i]) if i in edge and V[i][2] > H['seat_from'] * sc else C + (V[i] - C) * (1.0 + H['lift'] * sc / max(np.linalg.norm(V[i] - C), 1e-9))
+            if mid(i): p[0] = 0.0
+            for side in ((1,) if mid(i) else (1, -1)): at[(i, side)] = len(X); X.append(p * np.array([side, 1.0, 1.0]))
+        ids = s.ring('head.hair.cap', np.array(X), ('head',), kind='hair', girth=0.0, dr_girth=0.0, centre=C.tolist(), y=round(float(np.mean([p[1] for p in X])), 1))
+        num = lambda i, side: ids[at[(i, 1 if mid(i) else side)]]; cap = []; s.hair_read = {}
+        for o, I, U in F:
+            for side in (1, -1):
+                v = [num(i, side) for i in I]; n0 = len(s.F); s.face(v, C, flat=True, bias=H['bias']); s.F[n0]['free'] = True; cap.append(n0)
+                here = dict(zip(v, U)); s.hair_read[n0] = (int(src.M.gidx(src.m.objects[o]['tag'], 0)), [tuple(float(x) for x in here[i]) for i in s.F[n0]['v']])
+        # the notches of the hairline (key notch: three or four points of DR's edge each, x to the left): where DR's cap leaves the
+        # temple bare farther back than the built forehead goes, a polygon of skin between the corners of the cap, baked
+        # from all DR shows there
+        notch = []
+        for tri in H['notch']:
+            I = [min(used, key=lambda i: np.linalg.norm(V[i] - np.array(p, float) * np.array([-1.0, 1.0, 1.0]))) for p in tri]
+            for side in (1, -1): n0 = len(s.F); s.face([num(i, side) for i in I], C, flat=True, bias=H['bias']); s.F[n0]['free'] = True; notch.append(n0)
+        plain = []
+        for o in H['plain']:
+            # locks DR lays over its cap, taken as they are, its own triangles drawn from both sides
+            tris = np.nonzero(tob == o)[0]; key = {}; g = int(src.M.gidx(src.m.objects[o]['tag'], 0)); size[o] = src.M.image(g).shape[1::-1]; X = []
+            for k in tris:
+                for p in src.P[k]:
+                    q = tuple(np.round(p * 2).astype(int))
+                    if q not in key: key[q] = len(X); X.append(C + (p - C) * (1.0 + H['lift'] * sc / max(np.linalg.norm(p - C), 1e-9)))
+            pid = s.ring(f'head.hair.plain{o}', np.array(X), ('head',), kind='hair', girth=0.0, dr_girth=0.0, centre=C.tolist(), y=round(float(np.mean([p[1] for p in X])), 1))
+            for k in tris:
+                v = [pid[key[tuple(np.round(p * 2).astype(int))]] for p in src.P[k]]
+                if len(set(v)) < 3: continue
+                n0 = len(s.F); s.face(v, C, flat=True, two=True, bias=H['plain_bias']); s.F[n0]['free'] = True; plain.append(n0)
+                here = dict(zip(v, [src.m.UV[i] * np.array(size[o], float) for i in src.T[k]])); s.hair_read[n0] = (g, [tuple(float(x) for x in here[i]) for i in s.F[n0]['v']])
+        s.hair_cut = bool(H['cutout'])
+        s.head_pieces['hair'] = cap + plain + notch; s.hair_notch = notch; s.hair_cap = cap; s.hair_fins = []; s.hair_spikes = []; s.hair_strands = None; s.hair_patch = [tuple(int(x) for x in q) for q in H['patch']]; s.hair_uv = {}; s.hair_fin_uv = {}; s.hair_fin_image = {}
+        s.hair_info = dict(centre=C.tolist(), edge=[], cap=len(cap), spikes=0, fins=0, tips=[], wedges=[], corners=len(used))
+
     def fringe(s, P):
         """The fringe, as Namco builds Jin's in TTT1 (rules F1 to F4 of the head study): ribbons of flat
         quads that hang in front of the forehead, their thin locks painted (clear texels), welded to nothing, the root
@@ -1134,7 +1670,8 @@ class Body:
           - each quad reads DR's image where DR reads it (charts.fringe), and is drawn from both sides as DR draws its
             ribbons (an upper and an under object of the same triangles)."""
         F = dict(RU.FRINGE_DEFAULTS); F.update(P['fringe']); src = s.src; tol = float(F['tolerance']) * s.scale
-        idx = np.nonzero(np.array([F['object'] in g for g in s.head_gname]) & (src.tpart == 'head'))[0]
+        named = np.isin(np.asarray(src.tobj), list(F['objects'])) if F['objects'] else np.array([F['object'] in g for g in s.head_gname])
+        idx = np.nonzero(named & (src.tpart == 'head'))[0]
         if not len(idx): raise SystemExit(f"fringe: DR has no object named {F['object']}")
         g = int(src.M.gidx(src.m.objects[int(src.tobj[idx[0]])]['tag'], 0)); im = src.M.image(g); Hh, Ww = im.shape[:2]
         last = float(np.nonzero((im[..., 3] >= F['fade']).any(1))[0].max())
@@ -1153,6 +1690,15 @@ class Body:
                 nxt = [(j, a, b) for j, a, b in nb[chain[-1]] if j not in seen]
                 if not nxt: break
                 j, a, b = nxt[0]; i = chain[-1]; rungs.append((Pq[i][a], Pq[i][b], UV[i][a], UV[i][b])); chain.append(j); seen.add(j)
+            if F['whole']:
+                rows_ = {}; chain = [start]
+                for i in chain: chain += [j for j, _, _ in nb[i] if j not in chain]
+                seen.update(chain)
+                for i in chain:
+                    for a, b in ((0, 1), (1, 2), (0, 2)):
+                        if abs(UV[i][a][1] - UV[i][b][1]) < 0.6: rows_.setdefault(int(round((UV[i][a][1] + UV[i][b][1]) / 2)), []).extend([(Pq[i][a], UV[i][a]), (Pq[i][b], UV[i][b])])
+                ends = [(min(q, key=lambda e: e[1][0]), max(q, key=lambda e: e[1][0])) for _, q in sorted(rows_.items())]
+                rungs = [(l_[0], r_[0], l_[1], r_[1]) for l_, r_ in ends]
             if len(rungs) >= 2: ribbons.append(rungs)
         def path(rungs):
             """The ribbon by the row of the image: row -> (middle, vector across from the low columns to the high ones,
@@ -1283,6 +1829,23 @@ class Body:
         for k in range(1, (n + 1) // 2): lift[k] = lift[n - k] = (lift[k] + lift[n - k]) / 2
         for i, h in zip(ids, lift): s.V[i]['p'] = s.V[i]['p'] + np.array([0.0, h, 0.0])
         s.rings['trunk.shoulder']['lifted'] = [round(h, 1) for h in lift]
+        if N['crest']:
+            top = [k for k in range(1, (n + 1) // 2) if lift[k] > 0]
+            if top: s.on_crest(ids, max(top, key=lambda k: s.V[ids[k]]['p'][0]), float(N['crest']))
+
+    def on_crest(s, ids, k, most):
+        """Vertex k of a ring laid on DR's trapezius, and its mirror, slide forward or back to its crest, `most` mm at most: on
+        the skin but on either side of the crest, two neighbours draw a line that passes under it, a hollow between neck
+        and shoulder on a slender body."""
+        best = None
+        for m in (k, len(ids) - k):
+            p = s.V[ids[m]]['p']; row = []
+            for dz in np.arange(-most, most + 0.1, 2.0):
+                t = s.skin_out(s.trunk_skin, np.array([p[0], p[1] + 400.0, p[2] + dz]), np.array([0.0, -1.0, 0.0])); row.append(-np.inf if t is None else p[1] + 400.0 - t)
+            best = np.array(row) if best is None else (best + np.array(row)) / 2
+        i = int(best.argmax()); dz = float(np.arange(-most, most + 0.1, 2.0)[i])
+        if not np.isfinite(best[i]): return
+        for m in (k, len(ids) - k): p = s.V[ids[m]]['p']; s.V[ids[m]]['p'] = np.array([p[0], max(p[1], float(best[i])), p[2] + dz])
 
     def nearest_on(s, mask, p):
         """The point of DR's triangles `mask` nearest to p."""
@@ -1408,6 +1971,15 @@ class Body:
                 # grid's vertex made the underside of the chin fall to a point (9 mm under DR's)
                 throat = min(mids, key=lambda i: D[i][0]); pts[throat][0] = 0.0; s.V[top['v'][0]]['p'] = pts[throat].copy()
         ids = s.ring('head.mask', pts, ('head',), kind='mask', girth=0.0, dr_girth=0.0, centre=centre.tolist(), y=round(float(Mk['eyes_y']), 1))
+        if Mk['sew_neck'] and throat is not None:
+            # the underside of the jaw runs from the throat out to the vertex behind the jaw's angle, along the neck's top
+            # ring: that vertex and the ring's nearest one become one on each side, and no slit is left between them
+            ids = list(ids)
+            for side in (1, -1):
+                near = {i for p in d['polygons'] if throat in p['v'] for i in p['v'] if pts[i][0] * side > 1.0}
+                if not near: continue
+                j = min(near, key=lambda i: pts[i][2]); r = min((i for i in top['v'] if s.V[i]['p'][0] * side > 1.0), key=lambda i: float(np.linalg.norm(s.V[i]['p'] - pts[j])))
+                s.V[r]['p'] = pts[j].copy(); ids[j] = r
         k0 = len(s.F); s.mask_uv = {}
         s.mask_read = {} if read is None else {(top['v'][0] if i == throat else ids[i]): read[i] for i in range(len(ids))}
         for p in d['polygons']:
@@ -1514,9 +2086,29 @@ class Body:
                     jaw = min((i for i in mine if s.V[i]['ring'] == 'head.mask'), key=lambda i: P_(i)[1], default=None)              # the mask's vertex under it
                     if len(on_head) < 2 or None in (plate, jaw): continue
                     behind = min(on_head, key=lambda i: P_(i)[2]); lobe = max((i for i in on_head if i != behind), key=lambda i: P_(i)[1])
-                    for v in ([jaw, front_, mid_, plate], [plate, lobe, behind, mid_], [behind, mid_, back_]):
+                    # sewn to the neck, the first of them is too warped for a quad (the engine dropped it): two triangles
+                    first = ([jaw, front_, plate], [front_, mid_, plate]) if Mk['sew_neck'] else ([jaw, front_, mid_, plate],)
+                    for v in (*first, [plate, lobe, behind, mid_], [behind, mid_, back_]):
                         n0 = len(s.F); s.face(v, centre, flat=False); s.F[n0]['free'] = True
                 s.head_pieces['joint'] = list(range(k3, len(s.F))); s.head_pieces['side'] += s.head_pieces['joint']
+        if Mk['cheek']:
+            # The side of the face written in the recipe, for a donor whose mask has none (its hair hides it): polygons
+            # between the mask, the neck's top ring and points laid on DR's skin. Given on the fighter's left, mirrored.
+            G = Mk['cheek']; top = s.rings.get('head.necktop'); have = {}; k4 = len(s.F)
+            twin = lambda i: int(np.linalg.norm(D * np.array([1.0, -1.0, 1.0]) - D[i], axis=1).argmin())
+            left = {n: s.nearest_on(skin, np.array(p, float))[0] for n, p in G.get('points', {}).items()}
+            for sx in (1.0, -1.0):
+                pid = s.ring('head.side' + ('' if sx > 0 else '.r'), [q * np.array([sx, 1.0, 1.0]) for q in left.values()], ('head',), kind='side', girth=0.0, dr_girth=0.0, centre=centre.tolist(), y=round(float(np.mean([q[1] for q in left.values()])), 1)) if left else []
+                have = dict(zip(left, pid))
+                def at_(n):
+                    if n in have: return have[n]
+                    i = int(n[1:])
+                    if n[0] == 'm': return ids[i if sx > 0 else twin(i)]
+                    if n[0] == 'n' and top is not None: return top['v'][i if sx > 0 else -i % len(top['v'])]
+                    raise SystemExit(f'head.mask.cheek: no vertex {n}')
+                for v, two in [(v, False) for v in G.get('polygons', ())] + [(v, True) for v in G.get('ear', ())]:
+                    n0 = len(s.F); s.face([at_(n) for n in v], centre, flat=False, two=two, bias=int(G.get('ear_bias', 0)) if two else 0); s.F[n0]['free'] = True
+            s.head_pieces['side'] = s.head_pieces.get('side', []) + list(range(k4, len(s.F)))
         s.mask_info = dict(donor=d['name'], slot=d['slot'], image=d['image'], triangles=d['triangles'], vertices=len(pts), chin_y=round(chin_y, 1),
                            heights=dict(zip(('chin', 'mouth', 'nose', 'eyes', 'top'), (round(float(y), 1) for y in (ys[:2] + ys[-3:])))),
                            carried_to_skin=dict(mean=round(float(np.mean(off)), 1), worst=round(float(np.max(off)), 1)))
@@ -1641,6 +2233,7 @@ class Body:
         for k in range(1, (n + 1) // 2):                         # left and right mirror each other
             j = n - k; p = (mid[k] + mid[j] * np.array([-1.0, 1.0, 1.0])) / 2; mid[k] = p; mid[j] = p * np.array([-1.0, 1.0, 1.0])
         for i, p in zip(ids, mid): s.V[i]['p'] = p
+        if N['crest']: s.on_crest(ids, max(range(1, (n + 1) // 2), key=lambda k: mid[k][0]), float(N['crest']))
         if N['ridge_weld']:
             # the trapezius runs from the neck to the shoulder: Namco welds the vertices of its collar that lie over
             # the shoulders half to the torso and half to the shoulder's bone (Jin: 0.5 / 0.5, 0.25 / 0.75 at the
@@ -1653,7 +2246,7 @@ class Body:
         cm = mid.mean(0)
         s.rings['trunk.neck'].update(y=round(float(cm[1]), 1), ys=[round(float(p[1]), 1) for p in mid], girth=round(around(mid), 1), dr_girth=round(around(mid), 1),
                                      centre=[0.0, float(cm[1]), float(c.o[2])], lifted=lifted, kind='trapezius')
-        c2, top = ring_at(N['top'], int(N['sides']), solid)
+        c2, top = ring_at(N['top'], int(N['sides']), skin if N['top_on_skin'] else solid)
         tid = s.ring('head.necktop', top, ('head',), kind='necktop', y=round(float(N['top'][0]), 1), girth=round(around(top), 1), dr_girth=round(c2.girth, 1),
                      centre=c2.o.tolist(), tilt=N['top'][2])
         k0 = len(s.F); s.band(ids, wid, (cm + c.o) / 2); s.head_pieces['collar'] = list(range(k0, len(s.F)))
@@ -1686,12 +2279,22 @@ class Body:
     def limb_seams(s, limb, side, frames):
         """Where the seams between the images of the limb's garment run (a trouser leg is painted with an image for
         its front and one for its back): {bone: [(places along the bone in mm, angles around it in degrees)]}, one
-        entry per seam. A seam is the line of the points two objects of the garment share."""
+        entry per seam. A seam is the line of the points two objects of the garment share ; with seams: 'image', the
+        points one object reads at two places of its image too (an image wound round the leg)."""
+        wound = {**RU.LIMB_DEFAULTS[limb], **s.recipe.get(limb, {})}['seams'] == 'image'
         src = s.src; L = RU.LIMBS[limb]; own = src.mask(L['hem'], side) & (src.tside == side)
         objs, cnt = np.unique(src.tobj[own], return_counts=True); objs = objs[cnt >= 0.2 * cnt.max()]
         x0 = src.joint(1)[0]; sgn = -1.0 if side == 'D' else 1.0; at = {}
+        leg = np.isin(src.tobj, objs) & ((src.P.mean(1)[:, 0] - x0) * sgn > 0); shaft = getattr(s, 'shafts', {}).get(side)
+        if shaft is not None: leg |= shaft; objs = np.unique(src.tobj[leg])
         for o in objs:
-            for p in src.P[(src.tobj == o) & ((src.P.mean(1)[:, 0] - x0) * sgn > 0)].reshape(-1, 3): at.setdefault(tuple(np.round(p, 0)), set()).add(int(o))
+            k_ = np.nonzero((src.tobj == o) & leg)[0]
+            for p in src.P[k_].reshape(-1, 3): at.setdefault(tuple(np.round(p, 0)), set()).add(int(o))
+            if wound:
+                H, W = src.M.image(src.M.gidx(src.m.objects[int(o)]['tag'], 0)).shape[:2]; seen = {}
+                for p, q in zip(src.P[k_].reshape(-1, 3), (src.m.UV[src.T[k_]] * np.array([W, H])).reshape(-1, 2)): seen.setdefault(tuple(np.round(p, 0)), []).append(q)
+                for p, q in seen.items():
+                    if (np.ptp(np.array(q), 0) > 0.5 * np.array([W, H])).any(): at[p].add(-1 - int(o))
         X = np.array([p for p, os_ in at.items() if len(os_) > 1]); out = {}
         for bone, f in enumerate(frames):
             if not len(X): out[bone] = []; continue
@@ -1741,6 +2344,64 @@ class Body:
             r = np.linalg.norm(SP.on_hull(c.H, np.zeros(2), ang), axis=1)
             if r.min() >= 0.35 * r.mean(): end = float(t)
         return (low if end is None else end), mask
+
+    def tuck(s, limb, side, frames):
+        """A trouser leg gathered over a boot (rules.py, leg.tuck): dict(hem, top: fractions of the lower bone, the edge
+        of the cloth and the top of the shaft ; edge: angle -> (distance from the bone, distance along it) of the
+        fold on that side ; ends: the loops of DR's vertices at the two ends of the shaft ; shaft: mask of the triangles of DR's shaft)."""
+        src = s.src; f = frames[1]; L = RU.LIMBS[limb]; sgn = -1.0 if side == 'D' else 1.0; step = 2.0 * s.scale
+        ts = np.arange(0.4 * f['length'], 0.95 * f['length'], step); g = []
+        for t in ts:
+            c = s.limb_cut(limb, side, 1, float(t / f['length']), frames); g.append(c.girth if c.ok else 0.0)
+        g = np.array(g); k = 5; fall = g[:-k] - g[k:]; i = int(fall.argmax()); low = i + k
+        while low + 1 < len(g) and g[low] - g[low + 1] > 0.01 * g[low]: low += 1
+        top = float(ts[low]); mid = src.P.mean(1); own = src.mask(L['parts'], side) & (src.tside == side)
+        along = (src.P - f['pa']) @ f['a']; boots = np.unique(src.tobj[src.mask(('feet',), side)])
+        shaft = src.mask(L['hem'], side) & (src.tside == side) & (along.mean(1) > top + 10.0 * s.scale) & ~np.isin(src.tobj, boots)
+        near = src.P[own & ~shaft & (along.max(1) > top - 150.0 * s.scale) & (along.min(1) < top + step)]
+        def edge(a):
+            U = s.half_plane(near, f['pa'], sgn * a + 0.01); U = U[U[:, 1] >= f['pa'][1] - top - step]
+            q = U[int((0.6 * U[:, 0] - 0.8 * U[:, 1]).argmax())]; return float(q[0]), float(f['pa'][1] - q[1])
+        # the two ends of the shaft: the loops of its free edges, DR's own corners
+        key = lambda q: tuple(np.round(q / (0.5 * s.scale)).astype(int)); at = {}; count = {}
+        for T in src.P[shaft]:
+            k_ = [key(q) for q in T]; at.update(zip(k_, T))
+            for a, b in ((0, 1), (1, 2), (2, 0)): e = frozenset((k_[a], k_[b])); count[e] = count.get(e, 0) + 1
+        near_ = {}
+        for e in count:
+            if count[e] == 1 and len(e) == 2:
+                a, b = e; near_.setdefault(a, []).append(b); near_.setdefault(b, []).append(a)
+        loops = []
+        while near_:
+            a = next(iter(near_)); loop = [a]
+            while True:
+                nxt = [b for b in near_.pop(loop[-1]) if b in near_]
+                if not nxt: break
+                loop.append(nxt[0])
+            loops.append(np.array([at[k_] for k_ in loop]))
+        if len(loops) != 2 or min(map(len, loops)) < 3: raise SystemExit(f'{src.key}: the shaft under the {limb} {side} has {len(loops)} open ends, not two')
+        loops.sort(key=lambda q: float(((q - f['pa']) @ f['a']).mean()))
+        return dict(hem=float(ts[i]) / f['length'], top=top / f['length'], shaft=shaft, edge=edge, ends=dict(zip(('tuck', 'end'), loops)))
+
+    def bracelets(s, limb, side, frames, P, lower):
+        """The bracelets of the lower bone (rules.py, bracelets): dict(mask: DR's triangles ; before, first, last: where
+        the three rings of the tube go, as fractions of the bone), or None when it wears none."""
+        src = s.src; f = frames[1]
+        mask = (src.tblend == 4) & (src.tpart == RU.PIECES[lower][1]) & (src.tside == side)
+        if not mask.any(): return None
+        t = ((src.P[mask] - f['pa']) @ f['a']) / f['length']; ang = [2 * math.pi * k / 12 for k in range(12)]
+        def round_it(x):
+            c = s.limb_cut(limb, side, 1, x, frames, mask=mask)
+            if not c.ok: return False
+            r = np.linalg.norm(SP.on_hull(c.H, np.zeros(2), ang), axis=1); return bool(r.min() >= 0.6 * r.mean())
+        xs = np.linspace(float(t.min()), float(t.max()), 241); full = [float(x) for x in xs if round_it(float(x))]
+        if not full: return None
+        mm = s.scale / f['length']
+        # the last bracelet's end is a slanted cut too: the ring sits where the outline is still the whole one
+        girth = lambda x: s.limb_cut(limb, side, 1, x, frames, mask=mask).girth
+        first = next(x for x in full if girth(x) >= 0.98 * girth(min(x + 6 * mm, full[-1])))
+        last = next(x for x in full[::-1] if girth(x) >= 0.98 * girth(max(x - 6 * mm, full[0])))
+        return dict(mask=mask, before=float(t.min()) - P['bracelet_out'] * mm, first=first + P['bracelet_in'] * mm, last=last - P['bracelet_in'] * mm)
 
     def cuff(s, limb, side, frames, P, lower):
         """The garment the lower bone wears on its own (rules.py, cuff) : dict(garment, ornament, cloth, horn :
@@ -1865,6 +2526,12 @@ class Body:
             P['post'] = cf['post']; whole = s.src.mask(L['parts'], side)
             cf['masks'] = (whole & ~cf['garment'], cf['cloth'], whole & ~cf['ornament'])     # upper bone and joint, edge ring, beyond
 
+        worn = s.bracelets(limb, side, fr, P, lower) if P['bracelets'] and not hem else None
+        if worn:
+            P['end'] = worn['last']; st = list(P.get('stations') or [None, None]); st[1] = [*(st[1] or []), worn['before'], worn['first']]; P['stations'] = st
+
+        tuck = s.tuck(limb, side, fr) if P['tuck'] else None
+        if tuck: s.shafts = getattr(s, 'shafts', {}); s.shafts[side] = tuck['shaft']
         seams = s.limb_seams(limb, side, fr) if P['seams'] else None
         ang0 = ang
 
@@ -1878,10 +2545,18 @@ class Body:
             # near the hem, the garment alone: the foot inside it is another piece
             mask = hem_mask if hem and bone == 1 and t > hem_from else None
             if cf: mask = cf['masks'][0 if bone == 0 else 1 if kind == 'post' else 2]
-            if P['opaque']: mask = (s.src.mask(L['parts'], side) if mask is None else mask) & (s.src.tblend == 0)
-            c = s.limb_cut(limb, side, bone, t, fr, mask=mask)
+            if worn: mask = worn['mask'] if bone == 1 and t >= worn['first'] else s.src.mask(L['parts'], side) & ~worn['mask']
+            if P['opaque'] and not (worn and mask is worn['mask']): mask = (s.src.mask(L['parts'], side) if mask is None else mask) & (s.src.tblend == 0)
+            if kind == 'start' and P['start_tilt']:
+                f0 = fr[0]; q_ = math.radians(P['start_tilt']); a_, v_ = f0['a'] * math.cos(q_) + f0['v'] * math.sin(q_), f0['v'] * math.cos(q_) - f0['a'] * math.sin(q_)
+                own = s.src.mask(L['hem'], side) & (s.src.tside == side); os_, cnt = np.unique(s.src.tobj[own], return_counts=True)
+                sgn = -1.0 if side == 'D' else 1.0
+                mask = np.isin(s.src.tobj, os_[cnt >= 0.2 * cnt.max()]) & ((s.src.P.mean(1)[:, 0] - s.src.joint(1)[0]) * sgn > 0)
+                c = s.src.cut(mask, f0['pa'] + t * f0['length'] * f0['a'], a_, f0['u'], v_, radius=L['reach'] * s.scale)
+            else: c = s.limb_cut(limb, side, bone, t, fr, mask=mask)
             if not c.ok: raise SystemExit(f'{s.src.key}: no cut of the {limb} {side} at bone {bone}, {t:.2f}')
-            want = c.girth * s.limb_factor(limb, bone, t, ends)
+            # bracelets are rigid: they take the wrist's factor all along, the muscle's would swell them
+            want = c.girth * s.limb_factor(limb, bone, worn['last'] if worn and mask is worn['mask'] else t, ends)
             if (P['outline'] == 'box' and bone == 0 and kind != 'joint') or P['outline'] == 'boxall': return s.boxed(c, ang, want / c.girth), c, want
             return c.ring(ang, want), c, want
 
@@ -1936,7 +2611,8 @@ class Body:
         plan += [(0, P['start'], (root, upper) if root and P['start_weld'] else (upper,), 'start')]
         plan += [(0, t, (upper,), 'mid') for t in mids(0, P['start'], P['pre'], P['mids'][0])]
         plan += [(0, P['pre'], (upper,), 'pre'), (0, P['joint'], (upper, lower), 'joint'), (1, P['post'], (lower,), 'post')]
-        plan += [(1, t, (lower,), 'mid') for t in mids(1, P['post'], P['end'], P['mids'][1])]
+        plan += [(1, t, (lower,), 'mid') for t in mids(1, P['post'], tuck['hem'] if tuck else P['end'], P['mids'][1])]
+        if tuck: plan += [(1, tuck['hem'], (lower,), 'hem'), (1, tuck['top'], (lower,), 'tuck')]
         plan += [(1, P['end'], (lower,), 'end')]
         if hem and P['hem_foot']:
             # the bottom of a trouser leg goes with the foot, as in DR (its cloth under 180 mm is weighed on the
@@ -1952,7 +2628,20 @@ class Body:
             prev = (None, list(attach), np.mean([s.V[i]['p'] for i in attach], 0))
         for k, (bone, t, pieces, kind) in enumerate(plan):
             pts, c, want = ring_at(bone, t, kind)
-            if hem and kind == 'end':
+            if tuck and kind in tuck['ends']: pts = tuck['ends'][kind]
+            if kind == 'hem':
+                f1 = fr[1]; grow = (math.pi / n) / math.sin(math.pi / n); out_ = []
+                for q in pts:
+                    a0 = math.atan2(float((q - f1['pa']) @ f1['v']), float((q - f1['pa']) @ f1['u'])); r_, d_ = tuck['edge'](a0)
+                    out_.append(f1['pa'] + d_ * f1['a'] + r_ * grow * (math.cos(a0) * f1['u'] + math.sin(a0) * f1['v']))
+                pts = np.array(out_)
+            if hem and kind == 'end' and P['hem_loop']:
+                if len(P['hem_loop']) != n: raise SystemExit(f'{s.src.key}: leg.hem_loop has {len(P["hem_loop"])} corners for a limb of {n} sides')
+                f1 = fr[1]; G = s.src.P[hem_mask].reshape(-1, 3); x0 = s.src.joint(1)[0]; sgn = -1.0 if side == 'D' else 1.0
+                pts = np.array([G[int(np.linalg.norm(G - np.array([x0 + sgn * x_, y_, z_]), axis=1).argmin())] for x_, y_, z_ in P['hem_loop']])
+                if max(np.linalg.norm(q - [x0 + sgn * w_[0], *w_[1:]]) for q, w_ in zip(pts, P['hem_loop'])) > 15.0 * s.scale: raise SystemExit(f'{s.src.key}: a corner of leg.hem_loop is far from the garment {side}')
+                r_ = pts - pts.mean(0); pts = pts[np.argsort(np.arctan2(r_ @ f1['v'], r_ @ f1['u']))]
+            elif hem and kind == 'end':
                 # a hem does not hang level: each vertex of the last ring goes down the bone to where the cloth
                 # ends on its side (behind a heel a trouser leg trails lower than on the instep)
                 f1 = fr[1]; G = s.src.P[hem_mask].reshape(-1, 3); c0 = c.world(c.c)
@@ -1982,17 +2671,28 @@ class Body:
                 # shoulder brought forward): drawn from both sides, they leave no hole
                 if P['root_two'] and root and (root in pieces or root in before or kind == 'root'):
                     for f in s.F[n0:]: f['two'] = True
+                # the same for the two bands either side of the joint between the bones: bent far, its inside folds
+                if P['joint_two'] and (kind == 'joint' or s.rings.get(prev[0], {}).get('kind') == 'joint'):
+                    for f in s.F[n0:]: f['two'] = True
+                if kind == 'tuck':                         # the underside of the cloth lies almost flat, and folds over the shaft on one side
+                    for f in s.F[n0:]: f['two'] = True
                 if hem and kind == 'end':                  # the last band of a trouser leg is cloth seen from inside too
                     for f in s.F[n0:]: f['two'] = True
                     if P['hem_lid']:
                         # the leg is closed under its hem (DR closes its trousers inside their waist the same way):
                         # open, a kick seen from below showed the other leg through the tube
                         n1 = len(s.F); up_ = centre - fr[1]['a'] * 40.0
-                        for i_ in range(1, len(ids) - 1): s.face([ids[0], ids[i_], ids[i_ + 1]], up_, flat=True)
+                        if P['hem_lid'] is True:
+                            for i_ in range(1, len(ids) - 1): s.face([ids[0], ids[i_], ids[i_ + 1]], up_, flat=True)
+                        else:
+                            q_ = np.array([s.src.joint(1)[0] + (-1.0 if side == 'D' else 1.0) * P['hem_lid'][0], *P['hem_lid'][1:]], float)
+                            top_ = s.ring(name + '.lid', [q_], (beyond if P['hem_foot'] and beyond else lower,), kind='lid', centre=q_.tolist())[0]
+                            for i_ in range(len(ids)): s.face([top_, ids[i_], ids[(i_ + 1) % len(ids)]], q_ - fr[1]['a'] * 40.0, flat=True)
                         s.hem_lids = getattr(s, 'hem_lids', {}); s.hem_lids[side] = list(range(n1, len(s.F)))
             if cf and kind == 'post':
                 cf.update(s.cuff_relief(limb, side, fr, cf, lower, ids, centre, want / c.girth)); cf['ring'] = name
                 s.cuffs[lower] = cf
+            if worn and bone == 1 and t == worn['before']: worn['ring'] = name; s.worn[lower] = worn
             prev = (name, ids, centre); names.append(name)
         if P['loops']: s.loop(limb, side, fr, upper, ang)
         return names

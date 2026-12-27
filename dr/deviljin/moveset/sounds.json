@@ -1,5 +1,5 @@
 {
- "_doc": "Devil Jin's DR move sounds (tools/psp/dr_move_sounds.py), not measured move by move (2026-11-29): no take of his moves in PPSSPP yet, so `moves` is empty and every move takes the rules. voice: his bank (group +12) at its SAS pitch, the cries by category as voices.json chose them by ear (2026-10-27); `gain` brings their median loudness to the TTT1 guests' cries (dr_sounds.fit, -10.9 dBFS); DR's draw of an attack cry (`pool`, `odds`) is Jin's, measured on Jin (2026-11-10), until his own is measured. sounds, rules, timed: samples of DR's common bank 4991, the same for every character, with the rules measured on Jin (swing by hitting limb, impact by limb and DR's damage).",
+ "_doc": "Devil Jin's DR move sounds (tools/psp/dr_move_sounds.py), not measured move by move (2026-11-29): no take of his moves in PPSSPP yet, so `moves` holds the throw attempts only, silent (DR plays a cry at most), and every other move takes the rules. voice: his bank (group +12) at its SAS pitch, the cries by category as voices.json chose them by ear (2026-10-27); `gain` brings their median loudness to the TTT1 guests' cries (dr_sounds.fit, -10.9 dBFS); DR's draw of an attack cry (`pool`, `odds`) is Jin's, measured on Jin (2026-11-10), until his own is measured. sounds, rules, timed: samples of DR's common bank 4991, the same for every character, with the rules measured on Jin (swing by hitting limb, impact by limb and DR's damage). c19, c24, c33 and c35 at the pitch DR plays them (0x813, 0x59D, 0x400, 0x69A), measured on King (2026-12-09): the bank is common to every character.",
  "radical": "DevilJin",
  "voice": {
   "dr": "Devil Jin",
@@ -74,7 +74,7 @@
    [
     4991,
     19,
-    1486,
+    2067,
     0.125,
     0
    ]
@@ -101,7 +101,7 @@
    [
     4991,
     24,
-    1486,
+    1437,
     0.125,
     0
    ]
@@ -137,7 +137,7 @@
    [
     4991,
     33,
-    1486,
+    1024,
     0.125,
     0
    ]
@@ -146,7 +146,7 @@
    [
     4991,
     35,
-    1486,
+    1690,
     0.125,
     0
    ]
@@ -166,6 +166,15 @@
     20,
     1486,
     0.125,
+    0
+   ]
+  ],
+  "none": [
+   [
+    4991,
+    30,
+    1486,
+    0,
     0
    ]
   ],
@@ -300,7 +309,38 @@
    ]
   ]
  },
- "moves": {},
+ "moves": {
+  "ThrmvBB2_L0": {
+   "swing": "none"
+  },
+  "ThrmvBB2_R0": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00": {
+   "swing": "none"
+  },
+  "ThrmvLB2_00F": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00": {
+   "swing": "none"
+  },
+  "ThrmvRB2_00F": {
+   "swing": "none"
+  },
+  "Thrmv_B1_L0": {
+   "swing": "none"
+  },
+  "Thrmv_B1_R0": {
+   "swing": "none"
+  },
+  "Thrmv_B2_00": {
+   "swing": "none"
+  },
+  "Thrmv_B2_01": {
+   "swing": "none"
+  }
+ },
  "rules": {
   "swing": {
    "punch": "s30.5ce",

@@ -19,34 +19,7 @@ ANDROID_ONLY='--android-only' in sys.argv
 SETUP='--setup' in sys.argv
 
 # Windows owns the worker tree so Cancel also stops the compilers.
-class ProcessJob:
-    def __init__(self):
-        self.handle=None
-        if os.name!='nt':return
-        from ctypes import wintypes as w
-        class Basic(ctypes.Structure):
-            _fields_=[('process_time',ctypes.c_int64),('job_time',ctypes.c_int64),('flags',w.DWORD),
-                      ('min_work',ctypes.c_size_t),('max_work',ctypes.c_size_t),('count',w.DWORD),
-                      ('affinity',ctypes.c_size_t),('priority',w.DWORD),('scheduling',w.DWORD)]
-        class Io(ctypes.Structure):
-            _fields_=[(name,ctypes.c_uint64) for name in ('read_ops','write_ops','other_ops','read_bytes','write_bytes','other_bytes')]
-        class Extended(ctypes.Structure):
-            _fields_=[('basic',Basic),('io',Io),('process_memory',ctypes.c_size_t),('job_memory',ctypes.c_size_t),
-                      ('peak_process',ctypes.c_size_t),('peak_job',ctypes.c_size_t)]
-        k=ctypes.WinDLL('kernel32',use_last_error=True)
-        k.CreateJobObjectW.argtypes=[ctypes.c_void_p,w.LPCWSTR];k.CreateJobObjectW.restype=w.HANDLE
-        k.SetInformationJobObject.argtypes=[w.HANDLE,ctypes.c_int,ctypes.c_void_p,w.DWORD]
-        k.AssignProcessToJobObject.argtypes=[w.HANDLE,w.HANDLE]
-        k.CloseHandle.argtypes=[w.HANDLE]
-        self.kernel=k;self.handle=k.CreateJobObjectW(None,None)
-        info=Extended();info.basic.flags=0x2000
-        if not self.handle or not k.SetInformationJobObject(self.handle,9,ctypes.byref(info),ctypes.sizeof(info)):
-            self.close();raise OSError('Could not create the setup process group.')
-    def assign(self,process):
-        if self.handle and not self.kernel.AssignProcessToJobObject(self.handle,int(process._handle)):
-            raise OSError('Could not manage the setup process group.')
-    def close(self):
-        if self.handle:self.kernel.CloseHandle(self.handle);self.handle=None
+ProcessJob=backend.ProcessJob
 
 FONT='Segoe UI' if os.name=='nt' else 'Helvetica Neue' if sys.platform=='darwin' else 'DejaVu Sans'
 
@@ -219,7 +192,6 @@ class Inputs:
         self.ttt_disc=tk.StringVar(value=saved.get('ttt_disc',''))
         self.dr_iso=tk.StringVar(value=saved.get('dr_iso',''))
         self.dr_content=tk.BooleanVar(value=saved.get('dr_content',bool(saved.get('dr_iso'))))
-        self.ppsspp=tk.StringVar(value=saved.get('ppsspp',''))
     def needs(self):
         """(disc, rom): whether this setup reads the disc and the TTT1 ROM (an update may not)."""
         return backend.needs(self.ttt1.get(),self.tekken3.get() or None,self.cinematics.get())
@@ -230,7 +202,7 @@ class Inputs:
         new=backend.new_files(dict(tekken3=self.tekken3.get(),ttt_disc=self.ttt_disc.get(),dr_iso=self.dr_iso.get()))
         return backend.optional_problems(ttt1,(ttt1 and self.tekken3.get()) or None,(ttt1 and self.ttt_disc.get()) or None,
                                          self.cinematics.get(),pc,(ttt1 and self.dr_content.get() and self.dr_iso.get()) or None,
-                                         ttt1 and self.dr_content.get(),self.ppsspp.get().strip() or None,
+                                         ttt1 and self.dr_content.get(),
                                          ttt1=(ttt1 and self.ttt.get().strip()) or None,new=new)
     def backend_args(self):
         """The backend's options for these files and add-ons (the terminal setup's
@@ -243,17 +215,15 @@ class Inputs:
         if self.dr_content.get():
             args.append('--dr-content')
             if self.dr_iso.get():args+=['--dr-iso',self.dr_iso.get()]
-            if self.ppsspp.get().strip():args+=['--ppsspp',self.ppsspp.get().strip()]
         return args
 
 class SetupPage:
     """The files and add-ons to set up with: a field and Browse per file, and the add-ons'
-    check boxes. The TTT fields work with the TTT content ticked, the DR disc's and
-    PPSSPP's with Tekken 5 DR Content too; none while a setup runs (locked)."""
+    check boxes. The TTT fields work with the TTT content ticked, the DR disc's
+    with Tekken 5 DR Content too; none while a setup runs (locked)."""
     def __init__(self,root,window,inputs,mode):
         self.window=window;self.inputs=inputs;self.locked=False
-        self.ppsspp_note=tk.StringVar(value='');self.ppsspp_check=None
-        self.controls=[];self.ttt1_controls=[];self.dr_controls=[];self.ppsspp_controls=[]
+        self.controls=[];self.ttt1_controls=[];self.dr_controls=[]
         self.file_row(root,'Tekken 3 · PlayStation disc (USA, Europe or Japan)',self.inputs.disc,[('Disc image','*.cue *.bin *.iso')])
         self.ttt1_check=ttk.Checkbutton(root,text='Include Tekken Tag Tournament Content (TTT1 characters, TTT stages and music)',variable=self.inputs.ttt1,command=self.update_fields)
         self.ttt1_check.pack(anchor='w',pady=(18,6));self.controls.append(self.ttt1_check)
@@ -274,32 +244,25 @@ class SetupPage:
         self.cinematics_check.pack(anchor='w',pady=(6,6));self.controls.append(self.cinematics_check);self.ttt1_controls.append(self.cinematics_check)
         # Tekken 5 DR Content (experimental, F34): ticked, the Dark Resurrection content is copied
         # from the player's PSP disc (dr/released.txt). Unticked, none of it.
-        self.dr_check=ttk.Checkbutton(root,text="Add-on: Tekken 5 DR Content (experimental: Jin's, Paul's and King's"
-                                      " Dark Resurrection movesets, and Devil Jin)",variable=self.inputs.dr_content,command=self.update_fields)
+        self.dr_check=ttk.Checkbutton(root,text="Add-on: Tekken 5 DR Content (experimental: Devil Jin, Feng and Lili, and Jin's,"
+                                      " Paul's, King's, Heihachi's and Nina's Dark Resurrection movesets)",variable=self.inputs.dr_content,command=self.update_fields)
         self.dr_check.pack(anchor='w',pady=(6,6));self.controls.append(self.dr_check);self.ttt1_controls.append(self.dr_check)
-        self.file_row(root,"Tekken: Dark Resurrection · USA PSP disc, copied by Tekken 5 DR Content (needs PPSSPP, installed or portable)",
+        self.file_row(root,"Tekken: Dark Resurrection · USA PSP disc, copied by Tekken 5 DR Content",
                           self.inputs.dr_iso,[('Disc image','*.iso')],ttt1=True)
         self.dr_controls.extend(w for w in self.ttt1_controls[-2:])
-        # B162: PPSSPP's folder, searched for; chosen here when the search misses it (a portable
-        # zip, another drive, a Linux package elsewhere). The line under it says which one is used.
-        frame=self.file_row(root,'PPSSPP folder (optional: only if the setup does not find your PPSSPP, installed or portable)',
-                            self.inputs.ppsspp,None,ttt1=True,folder=True)
-        self.ppsspp_controls.extend(self.ttt1_controls[-2:])
-        ttk.Label(frame,textvariable=self.ppsspp_note,style='Muted.TLabel',wraplength=585,justify='left').pack(anchor='w',pady=(4,0))
-        self.inputs.ppsspp.trace_add('write',lambda *_:self.check_ppsspp(later=True))
         ttk.Label(root,text='Use your own game files. Nothing is uploaded.\n'+
                   ('Only the Android game is built, for an arm64 phone.\nThe first time also downloads the Android tools (about 1 GB).\n'
                    if mode.android_setup else '')+('Tools download automatically; ' if os.name=='nt' else 'Needs cmake, ninja and SDL3 (brew install cmake ninja sdl3); '
                       if sys.platform=='darwin' else 'Needs cmake, ninja and a compiler (Setup Tekken 3.sh checks them); ')
                   +'the first setup with the TTT1 characters takes 10 to 15 minutes.',
                   style='Muted.TLabel',justify='left').pack(anchor='w',pady=(12,20))
-    def file_row(self,parent,label,value,types,ttt1=False,folder=False,note=None):
+    def file_row(self,parent,label,value,types,ttt1=False,note=None):
         """note: what the file gives, a muted line under its field."""
         frame=ttk.Frame(parent);frame.pack(fill='x',pady=(0,9))
         ttk.Label(frame,text=label).pack(anchor='w',pady=(0,5))
         row=ttk.Frame(frame);row.pack(fill='x')
         entry=ttk.Entry(row,textvariable=value,width=58);entry.pack(side='left',fill='x',expand=True)
-        button=ttk.Button(row,text='Browse',command=lambda:self.browse_folder(value) if folder else self.browse(value,types))
+        button=ttk.Button(row,text='Browse',command=lambda:self.browse(value,types))
         button.pack(side='right',padx=(9,0))
         if note:ttk.Label(frame,text=note,style='Muted.TLabel',wraplength=585,justify='left').pack(anchor='w',pady=(4,0))
         self.controls.extend((entry,button))
@@ -312,23 +275,11 @@ class SetupPage:
             folder=Path(selected).parent
             if not self.inputs.ttt.get() and (folder/'tektagt.zip').is_file():self.inputs.ttt.set(str(folder/'tektagt.zip'))
             if not self.inputs.tekken3.get() and (folder/'tekken3.zip').is_file():self.inputs.tekken3.set(str(folder/'tekken3.zip'))
-    def browse_folder(self,value):
-        selected=filedialog.askdirectory(parent=self.window,title='Choose your PPSSPP folder',mustexist=True,
-                                         initialdir=value.get() or None)
-        if selected:value.set(str(Path(selected)))
-    def check_ppsspp(self,later=False):
-        """The line under PPSSPP folder (B162), once typing stops (the search takes a moment)."""
-        if self.ppsspp_check:self.window.after_cancel(self.ppsspp_check);self.ppsspp_check=None
-        if later:self.ppsspp_check=self.window.after(400,self.check_ppsspp);return
-        if not (self.inputs.ttt1.get() and self.inputs.dr_content.get()):self.ppsspp_note.set('');return
-        try:self.ppsspp_note.set(backend.ppsspp_note(self.inputs.ppsspp.get().strip())[1])
-        except Exception as error:self.ppsspp_note.set('');backend.log_line(f'PPSSPP search: {error}')
     def update_fields(self):
         for widget in self.ttt1_controls:widget.configure(state='normal' if self.inputs.ttt1.get() and not self.locked else 'disabled')
         # The DR disc's field only with Tekken 5 DR Content ticked.
-        for widget in self.dr_controls+self.ppsspp_controls:
+        for widget in self.dr_controls:
             widget.configure(state='normal' if self.inputs.ttt1.get() and self.inputs.dr_content.get() and not self.locked else 'disabled')
-        self.check_ppsspp(later=True)
     def lock(self,locked):
         """A setup runs (True) or not: every field and box greyed out, or as the boxes allow."""
         self.locked=locked
@@ -498,6 +449,12 @@ class SetupWindow:
         if not problems or self.ask_optional(problems):return True
         names=' and '.join(p['file'] for p in problems)
         self.status.set('Choose another '+names+('' if not self.mode.android_only else ' in Setup Tekken 3'))
+        if not self.mode.android_only and [p['path'] for p in problems if p['key']=='dr_iso']==['Not given']:
+            # Tekken 5 DR Content ticked without its disc: no field to clear, the box to untick.
+            self.status.set('Choose your '+names)
+            self.detail.set('Click Browse, or untick Tekken 5 DR Content to set up without it.'+
+                            ('' if len(problems)==1 else ' Clear the fields of the other files to set up without them.'))
+            return False
         self.detail.set(('Click Browse, or clear the field to set up without it.' if len(problems)==1 else
                          'Click Browse, or clear the fields to set up without them.') if not self.mode.android_only
                         else f'Open Setup Tekken 3 to choose another {names}, then build the APK again.')

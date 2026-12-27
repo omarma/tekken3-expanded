@@ -19,6 +19,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_ttt1_roster.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -424,6 +425,7 @@ void __wrap_func_80040DF4(CPUState *cpu) {
          * Nina, Xiaoyu, Julia and Anna (table 800113F8). */
         if(command==0x604a && guest_move(p) && tekken3_player(p)->moves!=TEKKEN3_MOVES_DR) {
             static uint32_t draw=0x2545f491u;
+            TEKKEN3_KEEP_HERE("sfx.swing.draw",draw);
             draw=draw*1103515245u+12345u;
             if((((draw>>16)&0xff)*3>>8)<2) {
                 SfxSample shorter;
@@ -595,6 +597,25 @@ enum { POSE_HOLD_MAX=420 };
  * mixed the kept pose towards the stance its end names, a different pose on each frame (B225). */
 enum { POSE_BLEND_HOLD=0x800a8d6cu };
 enum { ACTOR_END_POSE=0x48, ACTOR_MOVE_NO=0xa0, ACTOR_HIT_FREEZE=0x76, WIN_POSE_FIRST=0xd67, WIN_POSE_LAST=0xd6a };
+/* R652: the knock-out of a fighter on a DR moveset lasts as in DR. Sub-state 2 shows the fall for 90 frames
+ * after the blow, then the replay starts; DR shows 120 (measured on a round of DR). DR's falls take 80 frames
+ * and go on to a clip of 70, the beaten fighter face down holding his belly, of which 90 frames left ten. The
+ * count of the frames is held KO_MORE frames before its last ones, once per round's end; Tekken Ball and
+ * Tekken Force have an end of their own. */
+enum { ROUND_END_KO=2, KO_HELD_AT=88, KO_MORE=30, ACTOR_LIFE=0x3f4 };
+static int dr_knocked_out(unsigned p) {
+    return tekken3_ttt1_moves(p) && tekken3_player(p)->kept_dr && (int32_t)tekken3_actor_word(p,ACTOR_LIFE)<=0;
+}
+static void dr_knock_out_hold(void) {
+    static unsigned more;
+    TEKKEN3_KEEP_HERE("sfx.knock_out.more",more);
+    unsigned mode=tekken3_mode();
+    if(psx_mod_read_word(ROUND_END)!=ROUND_END_KO){more=0;return;}
+    if(more>=KO_MORE || psx_mod_read_word(ROUND_END_FRAMES)!=KO_HELD_AT)return;
+    if(mode==TEKKEN3_MODE_TEKKEN_BALL || mode==TEKKEN3_MODE_TEKKEN_FORCE)return;
+    if(!dr_knocked_out(0) && !dr_knocked_out(1))return;
+    more++;psx_mod_write_word(ROUND_END_FRAMES,KO_HELD_AT-1);
+}
 static void win_pose_keep(unsigned p,uint32_t *pose,int *kept) {
     uint32_t actor=tekken3_actor(p),record=psx_mod_read_word(actor+TEKKEN3_ACTOR_MOVE);
     unsigned alias=psx_mod_read_half(actor+ACTOR_MOVE_NO);
@@ -612,7 +633,10 @@ void __wrap_func_8003CB84(CPUState *cpu) {
     static unsigned held,posed;
     static uint32_t pose[2];
     static int kept[2];
+    TEKKEN3_KEEP_HERE("sfx.round_end.held",held); TEKKEN3_KEEP_HERE("sfx.round_end.posed",posed);
+    TEKKEN3_KEEP_HERE("sfx.round_end.pose",pose); TEKKEN3_KEEP_HERE("sfx.round_end.kept",kept);
     if(cpu->pc==0 || cpu->pc==0x8003cb84) {
+        dr_knock_out_hold();
         if(psx_mod_read_word(ROUND_END)!=ROUND_END_POSE) {
             posed=0;pose[0]=pose[1]=0;kept[0]=kept[1]=0;
             tekken3_dr_win_pair_reset();
@@ -650,7 +674,9 @@ void __wrap_func_8003CB84(CPUState *cpu) {
  * actor+0x58, as for the beam), whatever the beam type. */
 void tekken3_ttt1_sfx_tick(void) {
     static uint32_t last_record[2];
+    TEKKEN3_KEEP_HERE("sfx.tick.last_record",last_record);
     static unsigned last_frame[2];
+    TEKKEN3_KEEP_HERE("sfx.tick.last_frame",last_frame);
     if(!in_fight())return;
     for(unsigned p=0;p<2;p++) {
         if(!guest_move(p))continue;
@@ -698,4 +724,11 @@ void tekken3_ttt1_sfx_mix(int16_t *out,int frames,int audible,const int16_t main
         }
         if(ch->pos>=ch->frames)memset(ch,0,sizeof *ch);
     }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(sfx,tetsujin_down); TEKKEN3_KEEP(sfx,name_wait); TEKKEN3_KEEP(sfx,name_guest);
+    TEKKEN3_KEEP(sfx,round_frames); TEKKEN3_KEEP(sfx,wins_checked); TEKKEN3_KEEP(sfx,wins_left);
+    TEKKEN3_KEEP(sfx,wins_task);
+    for(unsigned p=0;p<2;p++)tekken3_state_stale(&banks[p].generation);
 }

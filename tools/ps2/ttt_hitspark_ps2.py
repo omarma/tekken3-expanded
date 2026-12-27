@@ -425,7 +425,7 @@ def composed_files(sets, layers, drawn, most=MOST_LONG):
     """(the .hfx, the .hfl) of an effect of several layers, `drawn` its fighter's entry of DRAWN. The pack: the
     images its layers show, the longest animation first, each in its own palette, at most `most` (an animation too
     long drops images evenly, the image before held). The layers: for each frame its place from the hit (x, y up,
-    z ahead of the attacker, the fighters' units), the side of its square, its light (128: the image as it is) and
+    z the way the blow goes, the fighters' units), the side of its square, its light (128: the image as it is) and
     its image in the pack.
 
     .hfl: 'HFL1', u16 version 1, layers, frames of the longest, 0; a layer: u16 frames, 0, then a frame: s16 x, y,

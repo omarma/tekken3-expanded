@@ -12,7 +12,7 @@ on the page, bake.py fills it from DR.
 
 Each part of the body has its function here (the work goes part by part, each one judged alone):
 
-    forearms    per side: the gauntlet from its edge ring to the wrist, in two charts (the plate over the top and
+    forearms    per side: the bare arm and the bracelets it wears, or the gauntlet from its edge ring to the wrist, in two charts (the plate over the top and
                 the sides, the leather underneath), the elbow (the bands either side of the joint ring), the horn,
                 the tongue of the plate
 """
@@ -43,10 +43,12 @@ class Chart:
         s.name, s.piece, s.kind, s.side = name, piece, kind, side
         s.faces = {}; s.axis = None; s.centres = None; s.inner = None; s.width = s.height = 0.0; s.twin = None
         s.parts = None; s.reach = 1e9; s.only = None; s.hide = None; s.base = name
+        s.window = None              # (a, b): its own bake.WINDOW, for a surface with other skin of DR close behind it
         s.cutout = False             # its texels are transparent where DR draws nothing (a chain, a fringe)
         s.repeat = None              # mask of DR's triangles whose image is laid as it is, side by side, on every face
         s.decal = None               # a mark laid texel for texel: dict(image, origin, box, size), see `lay_marks`
         s.direct = None              # a chart read on DR's own image, not baked: dict(image, origin, size), see `direct`
+        s.frame = None               # for a tube: the two directions its angles are measured in
         s.span = None                # for a tube: (first place along the axis, last one, cut angle, angle covered)
         s.moved = np.zeros(3)        # how far the builder moved this solid from where DR has it (a horn laid on a wider gauntlet)
 
@@ -98,7 +100,7 @@ def tube(B, name, piece, side, faces, frame, own, cut, span=2 * math.pi, flip=Fa
             s_ = min(1.0, max(0.0, (th - cut) / span)); t_ = (tt[i] - t0) / max(t1 - t0, 1e-9)
             uv.append((1.0 - s_ if reverse else s_, 1.0 - t_ if flip else t_))
         ch.faces[k] = uv
-    ch.span = (t0, t1, cut, span)
+    ch.span = (t0, t1, cut, span); ch.frame = (np.asarray(u, float), np.asarray(v, float))
     girths = [B.rings[n]['girth'] for n in B.rings if own(n) and any(B.V[i]['ring'] == n for i in ids)]
     ch.width = float(np.mean(girths)) * span / (2 * math.pi) if girths else 1.0
     ch.height = t1 - t0
@@ -142,6 +144,8 @@ def forearms(B):
                              by DR at another fineness, so another image and another palette ;
         forearm_*.elbow      the two bands either side of the joint ring, which the forearm draws (skin of the
                              elbow up to the edge of the gauntlet), cut along the underside of the arm ;
+        forearm_*.skin, forearm_*.bracelets    when the forearm wears bracelets and no gauntlet: the arm from the
+                             band over the elbow to the bracelets, and the bracelets with the step they stand on ;
         forearm_*.horn       the horn seen from above, its upper and lower sides on the same texels ;
         forearm_*.tongue     the tongue of the plate, flat."""
     L = RU.LIMBS['arm']; D = drawn(B); out = {}
@@ -150,7 +154,16 @@ def forearms(B):
         if piece not in D: continue
         fr = B.limb_frames('arm', side)[1]; frame = (fr['pa'], fr['a'], fr['u'], fr['v'])
         own = (lambda n, p=f'arm{sx}.': n.startswith(p))
-        cf = B.cuffs.get(piece) or {}
+        cf = B.cuffs.get(piece) or {}; wn = getattr(B, 'worn', {}).get(piece)
+        if wn and not cf:
+            t_on = B.rings[wn['ring']]['t']; other = RU.SIDE_SUFFIX['G' if side == 'D' else 'D']
+            on = [k for k in D[piece] if all(B.rings[B.V[i]['ring']].get('bone') == 1 and B.rings[B.V[i]['ring']]['t'] >= t_on for i in B.F[k]['v'])]
+            for base, fs in (('skin', [k for k in D[piece] if k not in on]), ('bracelets', on)):
+                ch = tube(B, f'{piece}.{base}', piece, side, fs, frame, own, cut=math.pi)
+                ch.base = f'forearm.{base}'; ch.twin = f'forearm{other}.{base}'; out[ch.name] = ch
+                ch.parts = tuple(L['parts']); ch.reach = L['reach'] * B.scale
+                if base == 'skin': ch.hide = wn['mask']
+            continue
         horn = set(cf.get('horn_faces', ())); tongue = set(cf.get('tongue_faces', ()))
         edge = cf.get('ring') or next(n for n, r in B.rings.items() if own(n) and r.get('kind') == 'post')
         t_edge = B.rings[edge]['t']
@@ -327,7 +340,7 @@ def arms(B):
 
 
 UP = np.array([0.0, 1.0, 0.0]); FWD = np.array([0.0, 0.0, 1.0]); LEFT = np.array([1.0, 0.0, 0.0])
-TORSO_RINGS = ('waist', 'navel', 'belly', 'chest', 'armpit', 'pec', 'shoulder', 'neck')
+TORSO_RINGS = ('waist', 'navel', 'belly', 'under', 'chest', 'armpit', 'pec', 'shoulder', 'neck')
 
 
 def direct(B, name, piece, faces, parts):
@@ -412,9 +425,73 @@ def chest(B):
     # the step between the skin and the edge of the garment of the pelvis is skin: the body goes on down inside the
     # garment. Painted as the dark inside of the waistband, it showed as a dark band 30 mm high over the belt as
     # soon as the torso leant away from it.
-    if getattr(B, 'belt', None) and B.belt.get('lid_faces'): faces += B.belt['lid_faces']; B.belt['step_is_skin'] = True
+    # A step that goes down inside cloths wound round the waist is theirs instead (see `wraps`).
+    if getattr(B, 'belt', None) and B.belt.get('lid_faces') and not lining(B): faces += B.belt['lid_faces']; B.belt['step_is_skin'] = True
     ch = direct(B, 'chest.skin', 'chest', faces, ('torso', 'pelvis', 'head')); ch.base = 'chest.skin'
     return {ch.name: ch}
+
+
+def chest_halves(B, spec):
+    """The charts of a torso that wears a garment (paint recipe, parts.chest.halves): DR paints it with an image per cloth, a
+    lace, a zip and a fringe laid over them, so nothing can be read as it is and the torso is baked. A chart a quarter turn
+    wide for the front and the back of each side ; the two sides are twins, laid out from the middle line outwards, and share
+    one image when the garment is the same on both. The garment of the pelvis is not read: its belt stands over the edge.
+        chest.front, chest.back             with `cut` ({front, back: the name of a ring of the trunk}) each is two, .low under that ring and
+                                            .up over it: 16 colours for the garment and 16 for its edge and the skin ;
+                                            "edge" for a ring: the edge of the garment itself (dr_body recipe, trunk.follow)
+    spec: hide: numbers of DR's objects the images do not show (drawn as polygons laid over the garment) ; cut ; middle: {chart: [degrees, share]}: the first `degrees` from the middle line take that share of the image's
+    width (a lace down the front is drawn finer than the cloth beside it) ; strip: {chart: degrees}: the faces within that many
+    degrees of the middle line have an image of their own, <chart>.mid, with more lines than the cloth beside them."""
+    top = {f'trunk.{k}' for k in TORSO_RINGS} | {'head.collar', 'trunk.edge', 'trunk.notch'}; cutting = ('trunk.edge', 'trunk.notch'); src = B.src; cuts = spec.get('cut', {})
+    faces = [k for k, f in enumerate(B.F) if not f['free'] and all(B.V[i]['ring'] in top for i in f['v'])]
+    # the step over the edge of the garment of the pelvis: the torso's garment goes on down inside it (see `chest`)
+    if getattr(B, 'belt', None) and B.belt.get('lid_faces') and not lining(B): faces += B.belt['lid_faces']; B.belt['step_is_skin'] = True; top.add('trunk.belt')
+    for r in cuts.values():
+        if r == 'edge' and getattr(B, 'edge', None): continue
+        if f'trunk.{r}' not in B.rings: raise SystemExit(f'paint recipe, chest.halves: no ring {r} on the trunk')
+    frame = (src.joint(1), UP, FWD, LEFT); q = math.pi / 2; out = {}; where = {}
+    level = {face: B.rings[f'trunk.{r}']['y'] if r != 'edge' else 'edge' for face, r in cuts.items()}
+    def high(face, k, y):                                           # over the ring, or over the edge of the garment
+        if level[face] != 'edge': return y > level[face]
+        if B.F[k].get('half'): return B.F[k]['half'] == 'up'
+        e = B.edge(np.mean([B.V[i]['p'] for i in B.F[k]['v']], axis=0)); return e is None or y > e[1]
+    for k in faces:
+        X = [B.V[i]['p'] - np.asarray(B.rings[B.V[i]['ring']]['centre'], float) for i in B.F[k].get('of', B.F[k]['v'])]; c = np.mean(X, axis=0)
+        y = float(np.mean([B.V[i]['p'][1] for i in B.F[k]['v']]))
+        face = 'front' if c @ FWD > 0 else 'back'
+        half = '' if face not in level else '.up' if high(face, k, y) else '.low'
+        if B.F[k].get('notch'): where.setdefault(('notch', '', 'G' if c @ LEFT > 0 else 'D'), []).append(k); continue
+        if abs(math.atan2(c @ LEFT, abs(c @ FWD))) < math.radians(spec.get('strip', {}).get(f'chest.{face}{half}', 0)): half += '.mid'
+        where.setdefault((face, half, 'G' if c @ LEFT > 0 else 'D'), []).append(k)
+    notch = (B.recipe.get('trunk') or {}).get('notch')
+    for (face, half, side), fs in sorted(where.items()):
+        if face == 'notch':                                                # the opening in the flank of the garment (dr_body recipe, trunk.notch): the skin alone is read
+            a0, a1 = (math.radians(f_(q_[0] for q_ in notch['path'])) for f_ in (min, max)); sx = RU.SIDE_SUFFIX[side]
+            ch = tube(B, f'chest.notch{sx}', 'chest', side, fs, frame, lambda n: n == 'trunk.belly', cut=a0 if side == 'G' else -a1, span=a1 - a0, flip=True, reverse=side == 'D')
+            ch.base = 'chest.notch'; ch.twin = f"chest.notch{RU.SIDE_SUFFIX['G' if side == 'D' else 'D']}"; ch.width = 2.0 * math.degrees(a1 - a0)
+            ch.parts = ('torso', 'pelvis'); ch.only = np.isin(src.tobj, notch['skin']); out[ch.name] = ch; continue
+        cut = {('front', 'G'): 0.0, ('front', 'D'): -q, ('back', 'G'): q, ('back', 'D'): -2 * q}[(face, side)]; sx = RU.SIDE_SUFFIX[side]
+        ch = tube(B, f'chest.{face}{half}{sx}', 'chest', side, fs, frame, lambda n: n in top and n not in cutting, cut=cut, span=q, flip=True, reverse=side == 'D')
+        ch.base = f'chest.{face}{half}'; ch.twin = f"chest.{face}{half}{RU.SIDE_SUFFIX['G' if side == 'D' else 'D']}"
+        ch.parts = ('torso', 'pelvis', 'shoulders', 'head'); ch.hide = getattr(B, 'pelvis_garment', None)
+        if spec.get('hide'): ch.hide = np.isin(src.tobj, spec['hide']) | (ch.hide if ch.hide is not None else False)
+        if level.get(face) == 'edge':                                      # the garment's edge is one line of the image: the first under it, the last over it
+            ch.faces = {k: [(s_, t_) if B.V[i]['ring'] != 'trunk.edge' else (s_, float(half.startswith('.up'))) for i, (s_, t_) in zip(B.F[k]['v'], uv)] for k, uv in ch.faces.items()}
+        if notch:                                                          # a vertex of the opening lies between the lines of the two ends of its side
+            ch.hide = np.isin(src.tobj, notch['skin']) | (ch.hide if ch.hide is not None else False)
+            def line(i):
+                n = B.V[i]['ring']; return float(half.startswith('.up')) if n == 'trunk.edge' else 1 - ((np.array(B.rings[n]['centre']) - frame[0]) @ UP - ch.span[0]) / (ch.span[1] - ch.span[0])
+            def between(i, t_): m = B.V[i].get('mix'); return t_ if m is None else float(np.clip(line(m[0]) + m[2] * (line(m[1]) - line(m[0])), 0, 1))
+            ch.faces = {k: [(s_, between(i, t_)) for i, (s_, t_) in zip(B.F[k]['v'], uv)] for k, uv in ch.faces.items()}
+        if ch.base.removesuffix('.mid') in spec.get('strip', {}):         # the strip and what is left beside it fill their own images
+            a = [s_ for uv in ch.faces.values() for s_, _ in uv]; lo, hi = min(a), max(a); ch.width *= hi - lo
+            ch.faces = {k: [((s_ - lo) / (hi - lo), t_) for s_, t_ in uv] for k, uv in ch.faces.items()}
+        if ch.base in spec.get('middle', {}):
+            deg, share = spec['middle'][ch.base]; at = [0.0, deg / 90.0, 1.0]; to = [0.0, share, 1.0]
+            if face == 'back': at, to = [0.0, 1 - deg / 90.0, 1.0], [0.0, 1 - share, 1.0]
+            ch.faces = {k: [(float(np.interp(s_, at, to)), t_) for s_, t_ in uv] for k, uv in ch.faces.items()}
+        out[ch.name] = ch
+    return out
 
 
 def shoulders(B):
@@ -460,7 +537,9 @@ def pelvis(B):
         pelvis.buckle               the plate DR lays over the belt, with its own image as it is, cut out where
                     that image is clear."""
     import handpaint as HP
+    if getattr(B, 'wraps', None): return wraps(B)
     det = B.belt; src = B.src
+    if det and not det.get('loops') and (B.recipe.get('trunk') or {}).get('worn'): return trousers(B)
     if not det or not det.get('loops'): raise SystemExit('pelvis: this garment has no recipe for its waist (dr_body recipe, trunk.waistband)')
     names = {f'trunk.{k}' for k in PELVIS_RINGS}
     mine = lambda r: r in names or r.startswith('relief.pelvis.stud')
@@ -537,14 +616,116 @@ def pelvis(B):
     return out
 
 
-def read_images(B, idx, faces):
+def turns(B): return bool(B.recipe.get('leg', {}).get('turns'))          # rules.py, leg.turns
+
+
+def trousers(B):
+    """Charts of a pelvis in plain trousers whose belt is a thing of its own (dr_body recipe, trunk.worn): every face from the
+    crotch to the edge of the garment reads, as it is, DR's image of the leg it lies on (one image a leg, from the waist to the hem).
+        pelvis.0, pelvis.1, ..."""
+    src = B.src; names = {f'trunk.{k}' for k in PELVIS_RINGS}; out = {}
+    faces = [k for k, f in enumerate(B.F) if not f['free'] and all(B.V[i]['ring'] in names for i in f['v'])]
+    idx = np.nonzero(B.belt['cloth'] & ~np.isin(src.tobj, B.recipe['trunk']['worn']))[0]; place, obj_of, img = read_images(B, idx, faces, turns=turns(B))
+    for n, o in enumerate(sorted(set(obj_of.values()))):
+        fs = [k for k in faces if obj_of[k] == o]; H, W = img[o].shape[:2]; A = np.concatenate([place[k] for k in fs])
+        x0, y0 = int(np.floor(A[:, 0].min())), int(np.floor(A[:, 1].min())); x1, y1 = int(np.ceil(A[:, 0].max())) + 1, int(np.ceil(A[:, 1].max())) + 1
+        x0 -= x0 % 4; x1 = min(x1 - (x1 - x0) % -4, W); w, h = x1 - x0, y1 - y0
+        ch = Chart(f'pelvis.{n}', 'pelvis', 'direct'); ch.direct = dict(image=src.M.gidx(src.m.objects[o]['tag'], 0), origin=(x0, y0), size=(w, h), objects=[o])
+        for k in fs: ch.faces[k] = [(float(np.clip(u_ - x0, 0, w - 1)) / (w - 1), float(np.clip(v_ - y0, 0, h - 1)) / (h - 1)) for u_, v_ in place[k]]
+        X = np.array([B.V[i]['p'] for k in fs for i in B.F[k]['v']]); ch.width = float(np.ptp(X[:, 0])); ch.height = float(np.ptp(X[:, 1])); out[ch.name] = ch
+    return out
+
+
+def lining(B):
+    """The faces between the skin and the edge of cloths wound round the waist, when the skin goes down behind that edge
+    (dr_body recipe, trunk.rim_over under zero): the inside of the cloth. [] when they stand over the edge."""
+    if not getattr(B, 'wraps', None): return []
+    y = {k: np.mean([B.V[i]['p'][1] for i in B.rings[f'trunk.{k}']['v']]) for k in ('waist', 'belt')}
+    return list(B.belt.get('lid_faces', ())) if y['waist'] < y['belt'] else []
+
+
+def wraps(B):
+    """Charts of a pelvis with cloths wound round it (body.wrap): each face reads, as it is, DR's image of what it stands
+    for: the upper cloth, the lower one (its underside included), or the garment of the legs under them. One chart per image.
+        pelvis.0, pelvis.1, ..."""
+    import types
+    W = B.wraps; src = B.src; out = {}; place = {}; obj_of = {}; img = {}
+    cloths = types.SimpleNamespace(M=src.M, m=src.m, P=W['P'], T=W['T'], tobj=W['obj'])       # with the triangles DR weighs on what hangs from the cloths
+    legs = np.nonzero(src.mask(RU._LOW) & np.isin(src.tobj, B.belt['objs']) & ~np.isin(src.tobj, W['objs']))[0]
+    of = {'full': W['obj'] == W['upper'], 'join': W['obj'] == W['upper']}
+    for (a, b), faces in [*W['faces'].items(), (('lining', 'full'), lining(B))]:
+        if not faces: continue
+        p, o, i = read_images(B, legs, faces) if b == 'crotch' else read_images(B, np.nonzero(of.get(b, W['obj'] != W['upper']))[0], faces, cloths)
+        place.update(p); obj_of.update(o); img.update(i)
+    g_of = {o: src.M.gidx(src.m.objects[o]['tag'], 0) for o in img}
+    for n, g in enumerate(sorted(set(g_of[o] for o in obj_of.values()))):
+        fs = [k for k in place if g_of[obj_of[k]] == g]; H, W_ = next(img[o] for o in img if g_of[o] == g).shape[:2]
+        A = np.concatenate([place[k] for k in fs]); x0, y0 = int(np.floor(A[:, 0].min())), int(np.floor(A[:, 1].min()))
+        x1, y1 = int(np.ceil(A[:, 0].max())) + 1, int(np.ceil(A[:, 1].max())) + 1
+        x0 -= x0 % 4; x1 += -(x1 - x0) % 4; x1 = min(x1, W_); w, h = x1 - x0, y1 - y0
+        ch = Chart(f'pelvis.{n}', 'pelvis', 'direct'); ch.direct = dict(image=g, origin=(x0, y0), size=(w, h), objects=sorted(o for o in g_of if g_of[o] == g))
+        for k in fs: ch.faces[k] = [(float(np.clip(u_ - x0, 0, w - 1)) / (w - 1), float(np.clip(v_ - y0, 0, h - 1)) / (h - 1)) for u_, v_ in place[k]]
+        X = np.array([B.V[i]['p'] for k in fs for i in B.F[k]['v']]); ch.width = float(np.ptp(X[:, 0])); ch.height = float(np.ptp(X[:, 1])); out[ch.name] = ch
+    return out
+
+
+def cut_image(charts, part_of, name, column, first=None):
+    """The image the chart `name` reads, cut at a column: every chart that reads it as it is gives the faces left of the column
+    to a chart of its own (<chart>.left), so that each half is a tile with a palette of its own. An image of DR may hold two
+    materials side by side, one bright and one dark: sixteen colours for both blotch the darker one.
+    first: the first column of the right half's tile (default: the cut), when faces of that half read on past the cut."""
+    import copy
+    g = charts[name].direct['image']
+    for n, c in list(charts.items()):
+        d = c.direct
+        if not d or d['image'] != g: continue
+        (ox, oy), (w, h) = d['origin'], d['size']; at = {k: ox + np.array([s_ for s_, _ in uv]) * (w - 1) for k, uv in c.faces.items()}
+        left = {k for k, x in at.items() if x.mean() < column}
+        for low in (True, False):
+            fs = [k for k in c.faces if (k in left) == low]
+            if not fs: continue
+            x0 = int(np.floor(min(at[k].min() for k in fs))); x1 = int(np.ceil(max(at[k].max() for k in fs))) + 1
+            if not low: x0 = max(x0, int(column) - 1 if first is None else int(first))
+            x1 += -(x1 - x0) % 4; new = copy.copy(c); wn = x1 - x0
+            new.faces = {k: [(float(np.clip(x - x0, 0, wn - 1)) / (wn - 1), t_) for x, (_, t_) in zip(at[k], c.faces[k])] for k in fs}
+            new.direct = dict(d, origin=(x0, oy), size=(wn, h), half=low)
+            if low and len(left) < len(c.faces): new.name = new.base = f'{n}.left'
+            charts[new.name] = new; part_of[new.name] = part_of[n]
+
+
+def pool(charts, order):
+    """One tile for all the charts that read the same image of DR as it is, whatever their part: a cloth DR paints with one
+    image from the waist to the hem costs its words once. order: the parts, the first one of a pool pays for it. charts:
+    {name: (chart, part)}. The charts are changed (origin, size, faces, base) ; returns {name of the pool: [chart names]}."""
+    by = {}; out = {}
+    for n, (c, part) in charts.items():
+        d = c.direct
+        if d and not any(d.get(k) for k in ('cutout', 'mix', 'soft', 'shrink')): by.setdefault((d['image'], d.get('half')), []).append(n)
+    for g, names in by.items():
+        if len(names) < 2: continue
+        names.sort(key=lambda n: order.index(charts[n][1])); ds = [charts[n][0].direct for n in names]
+        x0 = min(d['origin'][0] for d in ds); y0 = min(d['origin'][1] for d in ds)
+        x1 = max(d['origin'][0] + d['size'][0] for d in ds); y1 = max(d['origin'][1] + d['size'][1] for d in ds)
+        x0 -= x0 % 4; x1 += -x1 % 4; w, h = x1 - x0, y1 - y0; name = charts[names[0]][0].base
+        for n, d in zip(names, ds):
+            c = charts[n][0]; (ox, oy), (cw, ch_) = d['origin'], d['size']
+            for k, uv in c.faces.items(): c.faces[k] = [((ox - x0 + s_ * (cw - 1)) / (w - 1), (oy - y0 + t_ * (ch_ - 1)) / (h - 1)) for s_, t_ in uv]
+            c.direct = dict(d, origin=(x0, y0), size=(w, h)); c.base = name
+        out[name] = names
+    return out
+
+
+def read_images(B, idx, faces, src=None, wound=False, turns=False):
     """Where the faces `faces` read the images of DR's triangles `idx` (numbers in B.src.P), each face on the image
     of the object it lies on, one island of that image per face, the mapping carried on beside the island (see
-    `direct`, `pelvis`): ({face: (n, 2) texel coordinates}, {face: object}, {object: image})."""
+    `direct`, `pelvis` ; src: what holds the triangles, B.src by default ; wound: the image goes round a limb and its two
+    edges meet on a line of the body: a corner on that line is read on the edge its face lies by ;
+    turns: DR's mapping runs past the edge of an image that repeats, its triangles are brought back whole turns): ({face: (n, 2) texel coordinates}, {face: object}, {object: image})."""
     import handpaint as HP
-    src = B.src; Pm = src.P[idx]; ob = src.tobj[idx]
+    src = src or B.src; Pm = src.P[idx]; ob = src.tobj[idx]
     img = {int(o): src.M.image(src.M.gidx(src.m.objects[int(o)]['tag'], 0)) for o in set(ob.tolist())}
     wh = np.array([[img[int(o)].shape[1], img[int(o)].shape[0]] for o in ob], float); UV = src.m.UV[src.T[idx]] * wh[:, None, :]
+    if turns: UV = UV - (np.floor(UV.mean(1) / wh) * wh)[:, None, :]
     n3 = len(Pm) * 3; parent = list(range(n3)); at = {}
     def find(a_):
         while parent[a_] != a_: parent[a_] = parent[parent[a_]]; a_ = parent[a_]
@@ -562,6 +743,7 @@ def read_images(B, idx, faces):
     for k in faces:
         c = np.mean([B.V[i]['p'] for i in B.F[k]['v']], 0); n = int(HP.closest_all(Pm, c)[0].argmin())
         sel = np.nonzero(isl == isl[n])[0]; uv = []
+        if wound: sel = sel[(np.abs(UV[sel].mean(1) - UV[n].mean(0)) < 0.5 * wh[n]).all(1)]
         for v_ in B.F[k]['v']:
             d, Wt = HP.closest_all(Pm[sel], B.V[v_]['p']); m = int(d.argmin())
             uv.append(HP.beyond(Pm[sel[m]], UV[sel[m]], B.V[v_]['p'], Wt[m], most=2.0) - 0.5)
@@ -574,7 +756,7 @@ def thighs(B, bone=0, word='thigh'):
     """Charts of the two thigh pieces (a trouser leg): per side, the faces the piece draws, each reading the image
     of the object of DR's garment it lies on, as it is (a front and a back image per leg ; DR paints the two legs
     apart: flames on one, plain cloth on the other). Nothing is baked.
-        thigh_*.front, thigh_*.back
+        thigh_*.front, thigh_*.back ; shin_*.boot: the shaft of the boot under a gathered leg
     chart.direct['shrink'] : (across, down), whole numbers the recipe gives (tiles: {chart: [across, down]}): the
     tile is DR's image with that many texels made one. The page does not hold four images at DR's size."""
     det = B.belt; src = B.src; hips = src.joint(1); D = drawn(B); out = {}
@@ -584,23 +766,33 @@ def thighs(B, bone=0, word='thigh'):
         if piece not in D: continue
         sgn = -1.0 if side == 'D' else 1.0; fr = B.limb_frames('leg', side)[bone]
         idx = np.nonzero(det['cloth'] & ((src.P.mean(1)[:, 0] - hips[0]) * sgn > 0))[0]
-        os_, cnt = np.unique(src.tobj[idx], return_counts=True)          # the leg's own objects: a triangle of the other leg may reach over the middle
+        own = idx[src.mask(('thighs', 'tibias'), side)[idx]]             # the leg's own objects: the other leg may reach over the middle
+        os_, cnt = np.unique(src.tobj[own], return_counts=True)
         idx = idx[np.isin(src.tobj[idx], os_[cnt >= 0.2 * cnt.max()])]
         faces = [k for k in D[piece] if not B.F[k]['free']]
         # the bottom of a trouser leg may be drawn by the foot's piece (body: hem_foot): it is cloth of the leg all the same
         lids = set(getattr(B, 'hem_lids', {}).get(side, ()))
         if bone == 1: faces += [k for k in D.get('foot' + sx, ()) if not B.F[k]['free'] and all(B.V[i]['ring'].startswith(f'leg{sx}.') for i in B.F[k]['v'])]
-        place, obj_of, img = read_images(B, idx, [k for k in faces if k not in lids])
+        # the shaft of a boot under a gathered trouser leg (body: tuck) reads DR's shaft and nothing else
+        wound = B.recipe.get('leg', {}).get('seams') == 'image'; shaft = getattr(B, 'shafts', {}).get(side); boot = []
+        if shaft is not None and bone == 1:
+            boot = [k for k in faces if {B.rings[B.V[i]['ring']]['kind'] for i in B.F[k]['v']} == {'tuck', 'end'}]; idx = idx[~shaft[idx]]
+        place, obj_of, img = read_images(B, idx, [k for k in faces if k not in lids and k not in boot], wound=wound, turns=turns(B))
         if lids & set(faces):
-            # the lid under the hem: the darkest texel the leg reads on its back image (the inside of a trouser leg)
+            # the lid under the hem: the darkest texel the leg reads on its back image (the inside of a trouser leg), or the
+            # one nearest to the colour the recipe gives (leg.hem_shade)
             o_ = max(set(obj_of.values()), key=lambda q: sum(1 for k in obj_of if obj_of[k] == q and np.mean([(B.V[i]['p'] - fr['pa']) @ fr['u'] for i in B.F[k]['v']]) < 0))
             A_ = np.rint(np.concatenate([place[k] for k in place if obj_of[k] == o_])).astype(int); x0_, y0_, x1_, y1_ = A_[:, 0].min(), A_[:, 1].min(), A_[:, 0].max(), A_[:, 1].max()
-            crop = img[o_][y0_:y1_ + 1, x0_:x1_ + 1, :3].astype(float).sum(-1); yy, xx = np.unravel_index(int(crop.argmin()), crop.shape)
+            crop = img[o_][y0_:y1_ + 1, x0_:x1_ + 1, :3].astype(float); shade = B.recipe['leg'].get('hem_shade')
+            crop = np.abs(crop - np.array(shade, float)).sum(-1) if shade else crop.sum(-1); yy, xx = np.unravel_index(int(crop.argmin()), crop.shape)
             for k in lids & set(faces): place[k] = np.tile(np.array([x0_ + xx, y0_ + yy], float), (len(B.F[k]['v']), 1)); obj_of[k] = o_
-        for o in sorted(set(obj_of.values())):
-            fs = [k for k in faces if obj_of[k] == o]
+        groups = [([k for k in faces if k not in boot and obj_of[k] == o], o, None) for o in sorted(set(obj_of.values()))]
+        if boot:
+            p2, o2, i2 = read_images(B, np.nonzero(shaft)[0], boot, wound=wound); place.update(p2); obj_of.update(o2); img.update(i2)
+            groups += [([k for k in boot if o2[k] == o], o, 'boot') for o in sorted(set(o2.values()))]
+        for fs, o, word_ in groups:
             fwd = np.mean([(B.V[i]['p'] - fr['pa']) @ fr['u'] for k in fs for i in B.F[k]['v']])
-            name = f"{piece}.{'front' if fwd > 0 else 'back'}"; H, W = img[o].shape[:2]
+            name = f"{piece}.{word_ or ('front' if fwd > 0 else 'back')}"; H, W = img[o].shape[:2]
             A = np.concatenate([place[k] for k in fs]); x0, y0 = int(np.floor(A[:, 0].min())), int(np.floor(A[:, 1].min()))
             x1, y1 = int(np.ceil(A[:, 0].max())) + 1, int(np.ceil(A[:, 1].max())) + 1
             x0 -= x0 % 8; x1 += -(x1 - x0) % 8; x1 = min(x1, W); y0 -= y0 % 2; y1 += (y1 - y0) % 2
@@ -620,7 +812,8 @@ def feet(B):
     tiles: {chart: ...} names without their side when `share` is set).
         foot_*.0, foot_*.1, ..."""
     src = B.src; D = drawn(B); out = {}
-    if not getattr(B, 'shoes', None): raise SystemExit('feet: the feet of this body are not shoes (dr_body recipe, foot.shoe)')
+    if not getattr(B, 'shoes', None): raise SystemExit('feet: the feet of this body are not shoes (dr_body recipe, foot.shoe, foot.loops or foot.own)')
+    boot = bool(B.recipe.get('foot', {}).get('loops'))
     for side, sx in RU.SIDE_SUFFIX.items():
         piece = 'foot' + sx
         if piece not in D: continue
@@ -633,9 +826,15 @@ def feet(B):
         def looks_down(k):
             X = [B.V[i]['p'] for i in B.F[k]['v']]; n_ = np.cross(X[1] - X[0], X[2] - X[0]); return n_[1] / max(np.linalg.norm(n_), 1e-9) < -0.7
         under = [k for k in faces if sole_obj is not None and looks_down(k)]; rest = [k for k in faces if k not in under]
-        place, obj_of, img = read_images(B, idx[src.tobj[idx] != sole_obj] if sole_obj is not None else idx, rest)
+        place, obj_of, img = read_images(B, idx[src.tobj[idx] != sole_obj] if sole_obj is not None else idx, rest, wound=boot, turns=boot)
         if under:
             p2, o2, i2 = read_images(B, idx[src.tobj[idx] == sole_obj], under); place.update(p2); obj_of.update(o2); img.update(i2)
+        if boot:
+            # the band of the ankle ends on a line one texel high: its lower edge reads to the far side of that texel (the
+            # engine drops the fraction: an edge laid on the texel's near side never shows it)
+            for k in rest:
+                low = [i for i, v_ in enumerate(B.F[k]['v']) if not B.V[v_]['ring'].startswith(f'leg{sx}.')]
+                if len(low) < len(B.F[k]['v']): place[k][low, 1] = np.ceil(place[k][low, 1])
         for n, o in enumerate(sorted(set(obj_of.values()))):
             fs = [k for k in faces if obj_of[k] == o]; name = f'{piece}.{n}'; H, W = img[o].shape[:2]
             A = np.concatenate([place[k] for k in fs]); x0, y0 = int(np.floor(A[:, 0].min())), int(np.floor(A[:, 1].min()))
@@ -648,6 +847,21 @@ def feet(B):
     return out
 
 
+def head_hidden(B, seen=None):
+    """The triangles of DR a chart of the head does not read: what the recipe leaves out, every layer DR blends over the
+    skin (locks, veils) and, when `seen` is given, all but that. The layers the recipe names (head.painted) are read:
+    they come into the paint of the skin under them."""
+    src = B.src; none = np.zeros(len(src.tblend), bool)
+    hide = B.head_leave | (src.tblend != 0) | getattr(B, 'head_locks', none)
+    if seen is not None: hide = hide | ~seen
+    return hide & ~getattr(B, 'head_painted', none)
+
+
+def under_hair(B):
+    """The hair DR lays over the front and the side of the face, when they are to be painted with it (recipe head.under_hair)."""
+    return B.head_shell if B.recipe['head'].get('under_hair') else np.zeros(len(B.src.tblend), bool)
+
+
 def neck(B):
     """Charts of the neck (body.neck): the tube between the ring welded to the chest and the ring rigid with the head,
     unwrapped about the upright line through its two rings, one half each, the right half laid as the mirror image
@@ -658,7 +872,7 @@ def neck(B):
     faces = getattr(B, 'head_pieces', {}).get('neck')
     if not faces: raise SystemExit('neck: this body has no neck (dr_body recipe, head.neck)')
     frame = (np.zeros(3), UP, FWD, LEFT); own = lambda n: n in ('head.collar', 'head.necktop')
-    hide = B.head_leave | (src.tblend != 0) | getattr(B, 'head_locks', np.zeros(len(src.tblend), bool))
+    hide = head_hidden(B)
     for side in 'GD':
         fs = [k for k in faces if (float(np.mean([B.V[i]['p'][0] for i in B.F[k]['v']])) >= 0) == (side == 'G')]
         sx = RU.SIDE_SUFFIX[side]; other = RU.SIDE_SUFFIX['G' if side == 'D' else 'D']
@@ -705,7 +919,7 @@ def mask(B):
     X = np.array([B.V[i]['p'] for k in faces for i in B.F[k]['v']])
     ch.width = float(np.ptp(X[:, 0])) / 2; ch.height = float(np.ptp(X[:, 1])); ch.base = 'mask.skin'
     ch.parts = ('head',); ch.reach = 260.0 * B.scale
-    ch.hide = B.head_leave | (src.tblend != 0) | getattr(B, 'head_locks', np.zeros(len(src.tblend), bool)) | ~(B.mask_own | B.trunk_skin)
+    ch.hide = head_hidden(B, B.mask_own | B.trunk_skin)
     for c in out.values(): c.parts, c.reach, c.hide = ch.parts, ch.reach, ch.hide
     # where each vertex reads DR's paint, when the mask keeps the arcade model's shape (body.mask, shape 'donor')
     for c in out.values(): c.read = getattr(B, 'mask_read', {})
@@ -737,7 +951,7 @@ def front(B):
                             float(y.max() - B.V[i]['p'][1]) / max(float(y.max() - y.min()), 1e-9)) for i in B.F[k]['v']]
         ch.width = float(ax.max() - ax.min()); ch.height = float(y.max() - y.min())
         ch.parts = ('head',); ch.reach = 260.0 * B.scale; ch.read = getattr(B, 'mask_read', {})
-        ch.hide = B.head_leave | (src.tblend != 0) | getattr(B, 'head_locks', np.zeros(len(src.tblend), bool)) | ~(B.mask_own | B.trunk_skin)
+        ch.hide = head_hidden(B, B.mask_own | B.trunk_skin | under_hair(B))
         out[name] = ch
     return out
 
@@ -788,6 +1002,27 @@ def hair_strands(B, faces):
     return {cs.name: cs}
 
 
+def hair_thin(B):
+    """The hair on DR's own cap thinned (body.thin_hair): its corners read DR's images where DR reads them, so the locks
+    are drawn as DR draws them. An image that repeats is read in its first turn.
+        hair.locks<n>  DR's images, one chart each
+        hair.notch     the bare skin of the temples between the corners of the cap, baked from all DR shows there"""
+    src = B.src; out = {}
+    for n, g in enumerate(sorted({g for g, _ in B.hair_read.values()})):
+        H, W = src.M.image(g).shape[:2]; cs = Chart(f'hair.locks{n}', 'head', 'direct', ''); cs.direct = dict(image=g, origin=(0, 0), size=(W, H), cutout=FIN_CUTOUT if B.hair_cut else False, patch=[q[1:] for q in B.hair_patch if q[0] == n]); cs.base = cs.name; cs.cutout = B.hair_cut
+        for k, (g_, uv) in B.hair_read.items():
+            if g_ != g: continue
+            A = np.array(uv) - 0.5; A -= np.floor((A.min(0) + 1.0) / [W, H]) * [W, H]
+            cs.faces[k] = [(float(np.clip(u, 0, W - 1)) / (W - 1), float(np.clip(v, 0, H - 1)) / (H - 1)) for u, v in A]
+        X = np.array([B.V[i]['p'] for k in cs.faces for i in B.F[k]['v']]); cs.width = float(np.ptp(X[:, 0])); cs.height = float(np.ptp(X[:, 1])); out[cs.name] = cs
+    if B.hair_notch:
+        ch = Chart('hair.notch', 'head', 'cap', ''); ch.inner = np.array(B.hair_info['centre'], float); ch.across, ch.down = -FWD, -UP; ch.base = 'hair.notch'
+        X = np.array([B.V[i]['p'] for k in B.hair_notch for i in B.F[k]['v']], float); lo, hi = X.min(0), X.max(0); d = np.maximum(hi - lo, 1e-9)
+        for k in B.hair_notch: ch.faces[k] = [(float((hi[2] - B.V[i]['p'][2]) / d[2]), float((hi[1] - B.V[i]['p'][1]) / d[1])) for i in B.F[k]['v']]
+        ch.width, ch.height = float(d[2]), float(d[1]); ch.parts = ('head',); ch.reach = 320.0 * B.scale; ch.hide = head_hidden(B); out[ch.name] = ch
+    return out
+
+
 def hair(B):
     """The charts of the hair (body.hair).
         hair.cap     the cap and its spikes unrolled about the centre (across: the angle from the front, the two halves
@@ -797,11 +1032,12 @@ def hair(B):
     src = B.src; faces = getattr(B, 'head_pieces', {}).get('hair')
     if not faces: raise SystemExit('hair: this body has no hair (dr_body recipe, head.hair)')
     if getattr(B, 'hair_strands', None): return hair_strands(B, faces)
+    if getattr(B, 'hair_read', None): return hair_thin(B)
     ch = Chart('hair.cap', 'head', 'cap', ''); ch.inner = np.array(B.hair_info['centre'], float); ch.across, ch.down = LEFT, -UP; ch.base = 'hair.cap'
     for k in faces:
         if k not in B.hair_fins: ch.faces[k] = [B.hair_uv[i] for i in B.F[k]['v']]
     X = np.array([B.V[i]['p'] for k in ch.faces for i in B.F[k]['v']]); ch.width = float(np.ptp(X[:, 0])) * 1.5; ch.height = float(np.ptp(X[:, 1])) * 1.5
-    ch.parts = ('head',); ch.reach = 320.0 * B.scale; ch.hide = ~B.head_shell
+    ch.parts = ('head',); ch.reach = 320.0 * B.scale; ch.hide = ~B.head_shell | (src.tblend != 0)
     out = {ch.name: ch}
     for n, g in enumerate(sorted(set(B.hair_fin_image.values()))):
         fs = [k for k in B.hair_fins if B.hair_fin_image[k] == g]; im = src.M.image(g); H, W = im.shape[:2]
@@ -862,7 +1098,7 @@ def side(B):
         ch.faces[k] = [(min(max(float(B.V[i]['p'][2] - z.min()) / max(float(z.max() - z.min()), 1e-9), 0.0), 1.0),
                         min(max(float(y.max() - B.V[i]['p'][1]) / max(float(y.max() - y.min()), 1e-9), 0.0), 1.0)) for i in B.F[k]['v']]
     ch.width = float(z.max() - z.min()); ch.height = float(y.max() - y.min()); ch.parts = ('head',); ch.reach = 260.0 * B.scale; ch.read = getattr(B, 'mask_read', {})
-    ch.hide = B.head_leave | (src.tblend != 0) | getattr(B, 'head_locks', np.zeros(len(src.tblend), bool)) | ~(B.mask_own | B.trunk_skin)
+    ch.hide = head_hidden(B, B.mask_own | B.trunk_skin | under_hair(B))
     return {ch.name: ch}
 
 

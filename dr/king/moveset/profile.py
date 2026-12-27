@@ -15,6 +15,21 @@ DR_PACK = dict(
     # The ids of his moves' event scripts (timed sounds): 1700 on, below Devil Jin's (2400 on) and clear of the
     # 3700 of Jin and Paul, the three DR packs that can meet him in a fight.
     MOVE_SCRIPTS=1700,
+    # 1+2+3+4: DR's own charge, the wrestler's pose with the arms spread (R515), in the place of the base's gesture. It
+    # answers his other moves from its frame 60, as the base's shorter one.
+    OWN_CHARGE=True,
+    # The second kick of d/f+3, 4 strikes with the toe: on his foot (R504), not the knee alone.
+    TOES=True,
+    # A reach for every DR move, as Jin, Paul and Devil Jin (design choice, 2026-12-24): his foot is shorter than DR's toe,
+    # and the second hits of d/f+3, 4 and f+2, 2, 1 missed a standing opponent where DR's land. Measured by distance, it
+    # brings most of his strikes nearer DR's own limit (f+2 2228 for DR's 2254, d/f+2 2226 for 2220).
+    REACH=60,
+    # The opponent answers the tackle and the rope throw's hold (b+1+2), as in DR (R505).
+    VICTIM_ANSWERS=True,
+    # His two entrances (173 and 158 frames) kept him still into the fight: their last 150 frames (R507).
+    ENTRANCES_IN_TIME=True,
+    # Both end off his place: moved whole onto it, else his planted feet slid sideways into his stance (R511).
+    ENTRANCE_OFF_PLACE=100,
 )
 
 # The animation fit (tools/psp/dr_convert.py calibrate): on the common pairs, not on his sheet's identical moves.

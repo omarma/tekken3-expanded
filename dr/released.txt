@@ -6,3 +6,7 @@ jin moveset
 deviljin moveset model
 paul moveset
 king moveset
+feng moveset model
+heihachi moveset
+nina moveset
+lili moveset model

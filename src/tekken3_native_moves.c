@@ -33,6 +33,7 @@
 #include "tekken3_ttt1_mod.h"
 #include "tekken3_dr_content.h"
 #include "tekken3_cine.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -419,6 +420,8 @@ static void anna_third_costume(void) {
 }
 uint16_t tekken3_native_moves_input(int player,uint16_t buttons) {
     static uint16_t previous[2]={0xffff,0xffff},raw_previous[2]={0xffff,0xffff};
+    TEKKEN3_KEEP_HERE("native_moves.card.previous",previous);
+    TEKKEN3_KEEP_HERE("native_moves.card.raw_previous",raw_previous);
     if(player<0 || player>1)return buttons;
     if(player==0)anna_third_costume();
     unsigned p=(unsigned)player;
@@ -967,6 +970,7 @@ void tekken3_native_moves_tick(void) {
     unsigned screen=tekken3_screen();
     /* A new visit of a selector starts without picks. */
     static int was_open;
+    TEKKEN3_KEEP_HERE("native_moves.tick.was_open",was_open);
     int open=selector_open();
     /* A guest's costume holds through a Continue's selector (CHARACTER CHANGE AT CONTINUE: YES). */
     if(open && !was_open){forget_picks();if(!tekken3_context()->continuing)memset(cpu_guest,0,sizeof cpu_guest);}
@@ -978,6 +982,7 @@ void tekken3_native_moves_tick(void) {
      * opponent. Any other screen (Game Over's ranking, the intro, the menu)
      * ends the match. */
     static int loading_seen;
+    TEKKEN3_KEEP_HERE("native_moves.tick.loading_seen",loading_seen);
     if(screen==TEKKEN3_SCREEN_FIGHT && !fight_set_up)costume_fight_seen=1;
     costume_new_fight();
     if(screen==TEKKEN3_SCREEN_LOADING)fight_set_up=0;
@@ -1235,6 +1240,9 @@ static uint32_t list_tail(uint32_t at) {
 }
 void __wrap_func_8007E0B8(CPUState *cpu) {
     static unsigned flip,frame,linked;
+    TEKKEN3_KEEP_HERE("native_moves.list.flip",flip);
+    TEKKEN3_KEEP_HERE("native_moves.list.frame",frame);
+    TEKKEN3_KEEP_HERE("native_moves.list.linked",linked);
     int state[2]={card_state(0),card_state(1)},page=page_state(),options=tekken3_game_options_scrolls();
     const char *stage_label=NULL,*stage_name=NULL;
     int stage_arrows=-1,stage=tekken3_stage_select_line(&stage_label,&stage_name,&stage_arrows);
@@ -1281,4 +1289,16 @@ void tekken3_native_moves_player_inputs(unsigned player,Tekken3NativeMovesInputs
         in->mokujin_ttt=mokujin_ttt[player]!=0;
         in->want=(int8_t)wants(player);
     }
+}
+/* What this module keeps in save states (tekken3_state.h): the moves each player chose, what was drawn for the CPU, the card's state. Not the settings, the catalogue of the files, nor the draws to come. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(native_moves,want); TEKKEN3_KEEP(native_moves,card); TEKKEN3_KEEP(native_moves,injecting);
+    TEKKEN3_KEEP(native_moves,hold); TEKKEN3_KEEP(native_moves,inject); TEKKEN3_KEEP(native_moves,picked);
+    TEKKEN3_KEEP(native_moves,pick_key); TEKKEN3_KEEP(native_moves,cpu_variant);
+    TEKKEN3_KEEP(native_moves,cpu_guest); TEKKEN3_KEEP(native_moves,random_variant);
+    TEKKEN3_KEEP(native_moves,taken); TEKKEN3_KEEP(native_moves,costume_fight_seen);
+    TEKKEN3_KEEP(native_moves,fight_set_up); TEKKEN3_KEEP(native_moves,drawn_id);
+    TEKKEN3_KEEP(native_moves,drawn_alt); TEKKEN3_KEEP(native_moves,chosen_id);
+    TEKKEN3_KEEP(native_moves,mokujin_ttt); TEKKEN3_KEEP_BLOCK(native_moves,buffers[0]);
+    TEKKEN3_KEEP_BLOCK(native_moves,buffers[1]);
 }

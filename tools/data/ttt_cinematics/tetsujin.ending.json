@@ -1,0 +1,19 @@
+{
+ "about": "Tetsujin's Tekken Tag Tournament (PS2) ending (scene 36): Tetsujin performs a kata among rows of wooden Mokujin doing it with him. Converted by tools/ps2/ttt_to_cine.py.",
+ "scene": "tetsujin",
+ "arena": 4,
+ "dark": 0,
+ "trigger": "arcade-end p1=tetsujin",
+ "actors": [
+  {"cast": "tetsujin", "costume": 0, "skeleton": "tetsujin",
+   "retarget": ["--basis", "canonical", "--twists", "--collars", "--world"],
+   "why": "TTT costume -1 (the player's): T3 costume 0"}
+ ],
+ "ttt_stage": {"stage": 4, "courtyard": 12350,
+               "why": "the PS2 script's stage 21 (scene table 0x51B388) is none of the PS2 executable's stages (0x440670: 0 to 20, RANDOM): a set of this scene's own; tools/ps2/ttt_endings.json gives Hwoarang's (arena 4), kept (2026-12-21, no other choice given): TTT arcade's stage 4, Hwoarang's temple, the courtyard as Baek's; no cmd 7 in the script: no lightning; every TTT cinematic on its TTT stage (2026-10-21); without TTT Stages, the T3 arena 4 above"},
+ "variants": [{"suffix": "gold", "actor": 0, "costume": 2,
+               "why": "golden Tetsujin (Start at the select screen, TTT1 model 107): the same ending with his model swapped (asked 2026-12-21)"}],
+ "figurants": {"cast": "mokujin", "costume": 0,
+               "why": "the 28 wooden Mokujin of the scene (the capture's figurants, group B), drawn as clones of a hidden Tekken 3 Mokujin"},
+ "ignore": []
+}

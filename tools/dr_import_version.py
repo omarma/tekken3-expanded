@@ -17,7 +17,7 @@ Kept free of other imports than the standard library, like tools/ttt1_import_ver
 import ast
 from pathlib import Path
 
-DR_IMPORT_VERSION = 38            # 2: <Name>-DR-camera.txt (DR's move cameras)
+DR_IMPORT_VERSION = 64            # 2: <Name>-DR-camera.txt (DR's move cameras)
                                    # 3: DR's strong-hit effect on each attack record (byte 47)
                                    # 4: <Name>-DR-movelist.bin (COMMAND LIST from the Tekken wiki's DR page)
                                    # 5: dr-characters.txt, the DR characters' catalogue (tools/dr_catalog.py)
@@ -97,6 +97,61 @@ DR_IMPORT_VERSION = 38            # 2: <Name>-DR-camera.txt (DR's move cameras)
                                    #     shows one of the costume's (dr/<key>/moveset/faces.tsv); the other files as 36
                                    # 38: a win pose's eye moved back where the profile asks (WIN_CAMERA BACK: Win D of Paul,
                                    #     whose opening shot was his shoulder); the other files as 37
+                                   # 39: the name plates' drawn glyphs outlined as the font's letters, not a block the
+                                   #     size of their cell (tools/ttt1/glyphs.py, B254: the V of DEVIL JIN); the other
+                                   #     files as 38
+                                   # 40: a push curve of more than eight unequal values resampled into eight of the same
+                                   #     travel over the same frames, not cut (Devil Jin's -tables.jst: one curve); the
+                                   #     other files as 39
+                                   # 41 (dev): the DR moveset of a character in development (dr/dev.txt); the released
+                                   #     files as 40
+                                   # 42: an entry on held buttons left out for its pressed twin only when the twin is one the
+                                   #     character can take, and one with a test of its own kept, both in a list of tests
+                                   #     (Paul's tackle, 2, 1, 2, 1+2 held: the arm breaker; Jin's u/f+1+2, u/b+3+4 held:
+                                   #     its 42 damage form); Jin's and Paul's packs, the other files as 41
+                                   # 45: <Name>-DR-hands-P1.bin to -P4.bin, DR's fingers on a fighter's TTT1 models, frame
+                                   #     by frame, on his entrances and win poses (dr/<key>/moveset/hands.json, Paul the
+                                   #     first; tools/psp/dr_v2/hand_shapes.py); the other files as 42
+                                   # 47: the knock-out is DR's to its end (R650, R651): the beaten fighter goes on, face down, to
+                                   #     holding his belly; the five characters' packs, the other files as 45
+                                   # 48: <Name>-DR-hands-P<n>.bin for every fighter with a hands.json, no longer the first alone; the others as 47
+                                   # 50: <Name>-DR-hands-P<n>.bin for a model built with DR's hands (Devil Jin): its fingers through
+                                   #     DR's hand animations; the other files as 48
+                                   # 51: a parry that puts the attacker in a move of its own (the OPMV fragment of
+                                   #     <Name>-DR-tables.jst: Jin's b+1, 2 and b+1, 4, Paul's d/b+2); the released packs that
+                                   #     change: Jin's and Paul's -combat.jmv and -tables.jst; Paul's -camera.txt, -win-camera.txt
+                                   #     and -balance.txt (record numbers)
+                                   # 52: on a TTT1 body taller than DR's, or with longer clavicles, the poses of DR's moves at the
+                                   #     fighter's TTT1 height and with the shoulders' rise in the length of DR's clavicle; the
+                                   #     released packs that change: King's -combat.jmv and -idle.poses
+                                   # 53: the start of the next rounds at the stance's own height, for a character whose profile
+                                   #     says HEIGHTS; no released pack changes
+                                   # 54: a profile's ENTRANCE_OFF_PLACE brings an entrance that ends off its place back in a straight line
+                                   #     (R511), a command list may keep Tekken 3's words and number its chain throws, a profile may
+                                   #     ask for the win poses' shoulders under the collar (R512); the released
+                                   #     packs as 52
+                                   # 56: the F of the name plates drawn with the font's shades; a move's own speed for a victim hit
+                                   #     in the air (R315, a key of the profile); no released pack changes
+                                   # 57: a profile may arm the charge from the gesture's first frame, for DR's length (R513); no
+                                   #     released pack changes
+                                   # 58: a hit in the air ends what is left of the launcher's push, for a profile that asks for it
+                                   #     (R514, a bit of the DRV2 fragment); the released pack that changes: Paul's -tables.jst
+                                   # 59: the profile keys of 54 and 57 and the silent throw attempts asked for by the released movesets: 1+2+3+4
+                                   #     charges, and from its first frame; the opponent answers a tackle; entrances over in time; King's
+                                   #     d/f+3, 4 strikes with the toe. The -combat.jmv, -tables.jst, -sfx.jus and hands files of all four change
+                                   # 60: one more character in development (dr/dev.txt); no released pack changes
+                                   # 61: King's strikes with the wider reach of Jin, Paul and Devil Jin (King-DR-reach.txt);
+                                   #     the other files as 60
+                                   # 62: a win pose's camera read in DR's own range (win_cameras.py folded): Devil Jin's fourth
+                                   #     pose without its jump 14 frames after the cut (DevilJin-DR-win-camera.txt); the other
+                                   #     released files as 61
+                                   # 63: one timed sound of a character in development at the level of his cries; no released
+                                   #     pack changes
+                                   # 64: the announced name and the voice lines under half of full scale (dr_sounds.CEILING: the engine
+                                   #     doubles them, DevilJin-DR-sfx.jus's name went out clipped), the name 5 dB lower, between
+                                   #     Tekken 3's announcer and TTT1's; four common sounds of Jin, Paul
+                                   #     and Devil Jin at DR's pitch (a running tackle's throw, the hits to the belly): their
+                                   #     -sfx.jus; the other released files as 62
 STAMP = 'dr-import-version.txt'
 CATALOG = 'dr-characters.txt'
 DR = Path(__file__).resolve().parents[1] / 'dr'

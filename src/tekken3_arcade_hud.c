@@ -101,6 +101,7 @@
 #include "tekken3_ttt1_roster.h"
 #include "tekken3_ttt1_ps2_laser.h"
 #include "tekken3_cine_props.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -860,3 +861,11 @@ void tekken3_arcade_hud_tick(void) {
     if (!registered) LOG_INFO("%u PS1 cells drawn with the board's art", cells);
     registered = 1;
 }
+/* A loaded state brings its own upper VRAM half and none of the renderer's cells: the art is
+ * placed and declared again on the next frame. */
+static void after_state_load(Tekken3StateLoad load) {
+    (void)load;
+    if (registered) clear_slots();
+    place.chosen = 0;
+}
+PSX_MOD_CONSTRUCTOR(keep_in_states) { tekken3_state_after(after_state_load); }

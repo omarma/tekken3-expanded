@@ -1,0 +1,232 @@
+{
+ "about": "Tekken Tag Tournament's (PS2) second Embu, the animals (Theater; the first Embu's script 0x519A90 over the list 0x437BF8): Panda, Roger, Kuma and Alex in the places of Jin, Xiaoyu, Paul, Hwoarang, Eddy and Jun, on the beach by day. A turn of its own in the attract's rotation, after the TTT Embu; R2 held on the way back to the title. Converted by tools/ps2/ttt_to_cine.py.",
+ "scene": "embu2",
+ "arena": 13,
+ "dark": 0,
+ "trigger": "attract rotation=animals",
+ "then": "attract",
+ "camera": {
+  "view": "embu2/camera.json",
+  "focal": 870,
+  "min_height": 100,
+  "empty_reach": [
+   2500,
+   5000
+  ],
+  "min_gap": 700,
+  "why": "as the first Embu's: every frame's own camera (the capture's `view`), the eye moved for the shot's focal"
+ },
+ "ttt_stage": {
+  "stage": 13,
+  "storm": false,
+  "storm_why": "the script's storm (cmd 7) only runs on the first Embu's stage 4",
+  "why": "TTT arcade's stage 13, the PS2's (Eddy-A in tools/data/ttt1_stages.json), as Michelle's ending"
+ },
+ "hide_idle": true,
+ "hide_why": "as the first Embu's: an actor is drawn only while it plays a clip",
+ "music_packet": "45804001",
+ "music": {
+  "sectors": [
+   111953,
+   112875
+  ],
+  "sha256": "41e8f65f2162f17f09d42efa0a140f957f4483f3a9f2bf7715cab94a69e4f578",
+  "file": "embu-music.pcm",
+  "fallback_xa": 3,
+  "fallback_from": 0,
+  "fallback_file": "t3-embu-music.pcm",
+  "why": "the first Embu's piece: the PS2 plays the same one"
+ },
+ "spark_bones": "t3",
+ "spark_why": "as the first Embu's: cmd 10 numbers Tekken 3's bones",
+ "actors": [
+  {
+   "cast": "kuma",
+   "costume": 1,
+   "look": 4,
+   "cast_of": "panda",
+   "skeleton": "kuma",
+   "model": "roster/Kuma-Native-TTT1-arcade-P4.3dm",
+   "idle": "roster/Kuma-TTT1-idle.poses",
+   "retarget": ["--frames", "489-1573", "--basis", "canonical:180", "--world", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+   "why": "Panda, one bracelet with a bell (TTT costume 3): the native's costume 1, his fourth TTT1 model",
+   "retarget_why": "canonical:180: the arcade beach turned half round, as Jack-2's (compared with the PS2: the cliff behind at 300 and 1590, the open side at 700 and 1200, the rock at 1640 and 1735)",
+   "swaps": [
+    {
+     "cast": "kuma",
+     "costume": 0,
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P1.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "1575-1669", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Kuma, the white bear with the blue scarf (TTT costume 0): the native, costume 0"
+    },
+    {
+     "cast": "kuma",
+     "costume": 0,
+     "look": 3,
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P3.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "1671-1847", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Kuma, the brown bear with the red scarf (TTT costume 2): the native, costume 0, his third TTT1 model"
+    },
+    {
+     "cast": "alex",
+     "costume": 0,
+     "skeleton": "alex",
+     "retarget": ["--frames", "1849-2015", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "the TTT1 guest on his own skeleton"
+    },
+    {
+     "cast": "roger",
+     "costume": 0,
+     "skeleton": "roger",
+     "retarget": ["--frames", "2017-2043", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "the TTT1 guest on his own skeleton"
+    },
+    {
+     "cast": "kuma",
+     "costume": 1,
+     "cast_of": "panda",
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P2.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "2045-2063", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Panda, yellow belt and two red bracelets (TTT costume 1): the native's costume 1"
+    },
+    {
+     "cast": "kuma",
+     "costume": 1,
+     "look": 4,
+     "cast_of": "panda",
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P4.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "2065-2289", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Panda, one bracelet with a bell (TTT costume 3): the native's costume 1, his fourth TTT1 model"
+    }
+   ],
+   "nudge": [
+    {
+     "from": 489,
+     "to": 505,
+     "offset": [
+      0,
+      -150,
+      450
+     ],
+     "why": "the 1 944 px close-up under the white flash: the camera stood inside her longer TTT1 muzzle; moved 450 away from it, and up as at 2065"
+    },
+    {
+     "from": 505,
+     "to": 621,
+     "offset": [
+      0,
+      -150,
+      0
+     ],
+     "why": "as at 2065: her TTT1 head lower on her neck than the PS2's; feet never in the shot"
+    },
+    {
+     "from": 1115,
+     "to": 1169,
+     "offset": [
+      0,
+      -150,
+      0
+     ],
+     "why": "as at 2065: her TTT1 head lower on her neck than the PS2's; feet never in the shot"
+    },
+    {
+     "from": 2065,
+     "to": 2290,
+     "offset": [
+      0,
+      -150,
+      0
+     ],
+     "why": "Panda's face close-up (2100-2115): her TTT1 head hangs about 150 lower on her neck than the PS2's, the camera passed over it; feet never in the shot"
+    }
+   ]
+  },
+  {
+   "cast": "roger",
+   "costume": 0,
+   "skeleton": "roger",
+   "retarget": ["--frames", "1169-1616", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+   "why": "the TTT1 guest on his own skeleton; hidden until his first clip at 1168",
+   "swaps": [
+    {
+     "cast": "kuma",
+     "costume": 1,
+     "look": 4,
+     "cast_of": "panda",
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P4.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "1618-1701", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Panda, one bracelet with a bell (TTT costume 3): the native's costume 1, his fourth TTT1 model"
+    },
+    {
+     "cast": "kuma",
+     "costume": 1,
+     "cast_of": "panda",
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P2.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "1703-1775", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Panda, yellow belt and two red bracelets (TTT costume 1): the native's costume 1"
+    },
+    {
+     "cast": "kuma",
+     "costume": 0,
+     "skeleton": "kuma",
+     "model": "roster/Kuma-Native-TTT1-arcade-P1.3dm",
+     "idle": "roster/Kuma-TTT1-idle.poses",
+     "retarget": ["--frames", "1777-2289", "--calib", "{actor0}", "--twists", "--twist-calib", "identity", "--collars", "--hips", "--smooth", "0.5", "--view", "embu2/camera.json", "--focal", "870"],
+     "why": "Kuma, the white bear with the blue scarf (TTT costume 0): the native, costume 0"
+    }
+   ]
+  }
+ ],
+ "ignore": [
+  {
+   "relink": 0,
+   "why": "nobody drawn yet"
+  },
+  {
+   "relink": 489,
+   "why": "actor 0 drawn for the first time, no character change"
+  },
+  {
+   "relink": 1169,
+   "why": "actor 1 drawn for the first time, no character change"
+  },
+  {
+   "task": "0x3a1b40",
+   "why": "the Theater menu's, still listed at frame 1, gone at frame 2"
+  },
+  {
+   "task": "0x3a1bf0",
+   "why": "as 0x3a1b40"
+  },
+  {
+   "music": "45804081",
+   "why": "the packet left from before the scene, read at frame 0 only"
+  },
+  {
+   "cmd": 8,
+   "why": "no operation"
+  },
+  {
+   "cmd": 9,
+   "why": "a flag of the PS2's Embu player (0x008C9BE0), nothing shown"
+  },
+  {
+   "cmd": 12,
+   "t": 2079,
+   "why": "Devil on, Jin's in the first Embu: Panda has no other look, nothing changes on the PS2 (its pictures at 2075, 2090 and 2110)"
+  }
+ ]
+}

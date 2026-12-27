@@ -7,11 +7,13 @@
 #include "tekken3_cine.h"
 #include "tekken3_ttt1_combat.h"
 #include "gpu_render.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define LOG_MODULE "TTT1 faces"
 #include "tekken3_log.h"
+#include "mod_plugins.h"
 
 int tekken3_ttt1_face_variant[2]={-1,-1};     /* expression whose image is in VRAM, -1 unknown */
 FaceState tekken3_ttt1_face_state[2];
@@ -74,6 +76,7 @@ void tekken3_ttt1_face_tick(unsigned player,int advanced,int expression,unsigned
     }
     if(advanced) {
         static uint32_t seed=0x3039;
+        TEKKEN3_KEEP_HERE("faces.tick.seed",seed);
         if(expression>=0)face_set(player,(unsigned)expression,duration);
         if((flag==1 || flag==2) && m->face_flag[flag-1]<=FACE_MAX)face_set(player,m->face_flag[flag-1],2);
         if(tekken3_ttt1_face_state[player].timer)tekken3_ttt1_face_state[player].timer--;
@@ -195,8 +198,11 @@ void tekken3_ttt1_native_face_tick(unsigned player) {
     /* The game advanced if the record or its frame changed (not in a pause); a cinematic holds
      * its record's frame and advances its own. */
     static uint32_t last_record[2];
+    TEKKEN3_KEEP_HERE("faces.native.last_record",last_record);
     static unsigned last_frame[2];
+    TEKKEN3_KEEP_HERE("faces.native.last_frame",last_frame);
     static int last_cine[2]={-1,-1};
+    TEKKEN3_KEEP_HERE("faces.native.last_cine",last_cine);
     uint32_t record=psx_mod_read_word(actor+0x54);
     unsigned frame=psx_mod_read_half(actor+0x58);
     int advanced=record!=last_record[player] || frame!=last_frame[player];
@@ -269,4 +275,10 @@ void __wrap_func_800293BC(CPUState *cpu) {
         }
     }
     __real_func_800293BC(cpu);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(faces,tekken3_ttt1_face_variant); TEKKEN3_KEEP(faces,tekken3_ttt1_face_state);
+    TEKKEN3_KEEP(faces,tekken3_ttt1_shine_shown); TEKKEN3_KEEP(faces,face_cry);
+    TEKKEN3_KEEP(faces,face_cry_frames);
 }

@@ -14,6 +14,7 @@
 #include "gpu_render.h"
 #include "gpu.h"
 #include "tekken3_ttt1_assets.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,10 +143,11 @@ static void install_model(unsigned player) {
           tekken3_ttt1_control,m->memory,tekken3_ttt1_arena[0],tekken3_ttt1_arena[1],m->size);
 }
 static void load_assets(void) {
-    tekken3_ttt1_control=psx_mod_alloc_guest_memory(32,16);
-    tekken3_ttt1_arena[0]=psx_mod_alloc_gpu_dma_memory(262144,16);
-    tekken3_ttt1_arena[1]=psx_mod_alloc_gpu_dma_memory(262144,16);
-    for(unsigned p=0;p<2;p++)tekken3_ttt1_models[p].memory=psx_mod_alloc_guest_memory(sizeof tekken3_ttt1_models[p].file,16);
+    /* Only what is not there: a save state of another launch may have brought these blocks. */
+    if(!tekken3_ttt1_control)tekken3_ttt1_control=psx_mod_alloc_guest_memory(32,16);
+    for(unsigned a=0;a<2;a++)if(!tekken3_ttt1_arena[a])tekken3_ttt1_arena[a]=psx_mod_alloc_gpu_dma_memory(262144,16);
+    for(unsigned p=0;p<2;p++)if(!tekken3_ttt1_models[p].memory)
+        tekken3_ttt1_models[p].memory=psx_mod_alloc_guest_memory(sizeof tekken3_ttt1_models[p].file,16);
     if (!tekken3_ttt1_control || !tekken3_ttt1_arena[0] || !tekken3_ttt1_arena[1] || !tekken3_ttt1_models[0].memory || !tekken3_ttt1_models[1].memory) { tekken3_ttt1_control=0; return; }
     LOG_AS(INFO, "TTT1 characters", "control=%08X, models at %08X and %08X",tekken3_ttt1_control,tekken3_ttt1_models[0].memory,tekken3_ttt1_models[1].memory);
 }
@@ -323,6 +325,7 @@ static void moved_show(void) {
 static void moved_tick(void) {
     unsigned state=tekken3_screen();
     static unsigned away;
+    TEKKEN3_KEEP_HERE("mod.moved_tick.away",away);
     away=state==8 || state==11 || (state==6 && embu_guest_on(1))?0:away+1;
     if(away>=3)tekken3_ttt1_moved_tiles_hide();
     if(!moved_up && moved_count[1] && state==8 && tekken3_phase()>=TEKKEN3_FIGHT_PHASE_READY &&
@@ -406,8 +409,9 @@ void tekken3_ttt1_material_words(unsigned player,unsigned mat,uint32_t *v,unsign
 /* Template packets for the NATIVE renderer, from the PS1 texture block (word 2):
  * u16 offset of the UV table, u16 materials (palette | 0x8000 if 8-bit),
  * UVs already folded into the costume band. The engine writes the vertices,
- * colours and command itself; the model only supplies UV, palette and page. */
-static uint32_t make_packets_native(uint32_t bundle,uint32_t out,unsigned player) {
+ * colours and command itself; the model only supplies UV, palette and page.
+ * Returns the end of the packets, or 0 when they do not fit before `limit`. */
+static uint32_t make_packets_native(uint32_t bundle,uint32_t out,uint32_t limit,unsigned player) {
     uint32_t m=psx_mod_read_word(bundle+16);
     uint32_t uv=m+psx_mod_read_half(m);
     uint32_t src=uv+psx_mod_read_half(uv);
@@ -416,6 +420,7 @@ static uint32_t make_packets_native(uint32_t bundle,uint32_t out,unsigned player
     static const unsigned voff[4][4]={{12,20,28,0},{12,20,28,36},{12,24,36,0},{12,24,36,48}};
     for(unsigned kind=0;kind<4;kind++) {
         unsigned count=psx_mod_read_byte(src++),nv=(kind&1)?4:3;
+        if(count*size[kind]>limit-out)return 0;
         for(unsigned i=0;i<count;i++) {
             unsigned mat=psx_mod_read_half(m+2+psx_mod_read_byte(src++)*2);
             for(unsigned j=0;j<size[kind];j+=4) psx_mod_write_word(out+j,0);
@@ -433,6 +438,14 @@ static uint32_t make_packets_native(uint32_t bundle,uint32_t out,unsigned player
     }
     return out;
 }
+/* The packets of a player's last rebuild, [start, end): the cinematic
+ * engine's extra actors copy them (src/tekken3_cine_actors.c). */
+static uint32_t packets_start[2],packets_end[2];
+int tekken3_ttt1_guest_packets(unsigned player,uint32_t *start,uint32_t *end) {
+    if(player>1 || !packets_end[player]) return 0;
+    *start=packets_start[player]; *end=packets_end[player];
+    return 1;
+}
 void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player) {
     plan_moves(player);
     const uint32_t actor=tekken3_actor(player);
@@ -441,7 +454,9 @@ void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player) {
      * frame being drawn still links. A guest takes about 70 KB. */
     const uint32_t start=tekken3_ttt1_arena[player]+arena_half[player]*131072;
     arena_half[player]^=1;
+    const uint32_t limit=start+131072;
     uint32_t next=start;
+    unsigned dropped=0;
     if(tekken3_ttt1_tracing()) { static int once; if(!once){ once=1;
         for(unsigned i=0;i<24;i++) {
             uint32_t pt=actor+0x4f0+i*40;
@@ -568,8 +583,9 @@ void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player) {
                   psx_mod_read_word(bpos+8));
         }
         if(!psx_mod_read_word(part)) continue;
-        unsigned produced=0;
-        for(unsigned mesh=0;mesh<2;mesh++) {
+        unsigned produced=0,fits=1;
+        const uint32_t part_start=next;
+        for(unsigned mesh=0;mesh<2 && fits;mesh++) {
             uint32_t bundle=psx_mod_read_word(part+8+mesh*4);
             if(!bundle) continue;
             for(unsigned frame=0;frame<2;frame++) {
@@ -580,7 +596,8 @@ void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player) {
                  * Jun never hits this: every active part of hers has primitives.
                  * Kazuya's donor row 1 has counts [0,0,0,0]. */
                 uint32_t before=next;
-                next=make_packets_native(bundle,next,player);
+                next=make_packets_native(bundle,next,limit,player);
+                if(!next) { fits=0; break; }
                 if(next!=before)produced++;
                 TRACE("T8|part=%2u|mesh=%u|frame=%u|bundle=%08X|m=%08X|bytes=%u|"
                       "from=%08X|to=%08X\n",i,mesh,frame,bundle,
@@ -588,6 +605,9 @@ void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player) {
                 psx_mod_write_word(part+24+mesh*8+frame*4,next==before?0:before);
             }
         }
+        /* No room left in this half: the part is not drawn. What follows is the
+         * other half, or another effect's packets. */
+        if(!fits || (!produced && limit-next<4*32)) { next=part_start; psx_mod_write_word(part,0); dropped++; continue; }
         /* A part whose meshes yield no primitive at all must be switched OFF,
          * not merely given a null packet pointer: the engine keeps drawing an
          * enabled part, and whatever pointer it finds - the stale one from the
@@ -634,7 +654,8 @@ void tekken3_ttt1_rebuild_packets(uint32_t base,unsigned player) {
     }
     TRACE("T8total|player=%u|bytes=%u\n",player+1,next-start);
     LOG_INFO("%s, P%u prepared %u packet bytes",tekken3_ttt1_name_for(player),player+1,next-start);
-    if(next-start>131072)LOG_ERROR("%s, P%u packets overflow half the arena",tekken3_ttt1_name_for(player),player+1);
+    packets_start[player]=start; packets_end[player]=next;
+    if(dropped)LOG_ERROR("%s, P%u packets overflow half the arena, %u part(s) not drawn",tekken3_ttt1_name_for(player),player+1,dropped);
     tekken3_ttt1_upload_textures(player);
 }
 /* The stock PS1 model the game loaded for the player, not grafted yet: 27
@@ -661,6 +682,17 @@ static int stock_envelope(uint32_t base,unsigned player) {
         said[player]=base;
         LOG_INFO("%s, P%u stock model at %08X, rows 1 / 19 at +%X / +%X",tekken3_ttt1_name_for(player),player+1,base,
                 psx_mod_read_word(base+24+56)-base,psx_mod_read_word(base+24+19*56)-base);
+    }
+    return 1;
+}
+/* The actor's drawn parts (0x80035CE8) point at rows of this model. A Tekken
+ * Force boss is loaded over several frames into an actor that was an enemy:
+ * until its parts are set up again they still point at the enemy's model,
+ * which the load overwrites. */
+static int parts_of_model(uint32_t base,unsigned player) {
+    for(unsigned i=1;i<22;i++) {
+        const uint32_t part=tekken3_actor(player)+0x4f0+i*40;
+        if(psx_mod_read_word(part) && psx_mod_read_word(part+8)!=base+16+psx_mod_read_byte(TEKKEN3_PART_ROW+i)*56)return 0;
     }
     return 1;
 }
@@ -702,7 +734,7 @@ static void player_tick(unsigned player) {
         } else if(packet && (packet<tekken3_ttt1_arena[player] || packet>=tekken3_ttt1_arena[player]+262144))tekken3_ttt1_rebuild_packets(base,player);
         return;
     }
-    if(!stock_envelope(base,player))return;
+    if(!stock_envelope(base,player) || !parts_of_model(base,player))return;
     /* A Jin mirror may share one model header between both actors: replacing
      * it would redraw the plain Jin too. */
     if((tekken3_ttt1_native_model_player(player) || tekken3_jin_body_player(player)) && !guest_player(1-player) &&
@@ -801,9 +833,9 @@ uint32_t tekken3_ttt1_guest_skeleton(unsigned player) {
     return tekken3_screen()==TEKKEN3_SCREEN_EMBU && tekken3_ttt1_embu_base[player]==psx_mod_read_word(TEKKEN3_EMBU_MODELS+player*4)?tekken3_ttt1_embu_base[player]:0;
 }
 static void guest_tick(void) {
-    if (!psx_mod_game_started()) return;
+    if (!psx_mod_game_started()) { tekken3_state_startup(0); return; }
     if (!attempted) { attempted=1; load_assets(); }
-    if (!tekken3_ttt1_control) return;
+    if (!tekken3_ttt1_control) { tekken3_state_startup(1); return; }
     tekken3_ttt1_face_round_start();
     /* The loading screen names each player's fighter and costume: the
      * request only stands for Jin in his punch costume. */
@@ -826,6 +858,7 @@ static void guest_tick(void) {
     tekken3_ttt1_ball_sword_tick();
     /* The Embu's natives on their TTT1 models blink too (F32 E5): no fight flag there. */
     if(tekken3_screen()==TEKKEN3_SCREEN_EMBU)for(unsigned player=0;player<2;player++)tekken3_ttt1_native_face_tick(player);
+    tekken3_state_startup(1);      /* the roster and the catalogues are up: a state may load */
     if (initializing || !psx_mod_read_byte(tekken3_ttt1_control)) return;
     for(unsigned player=0;player<2;player++)player_tick(player);
     for(unsigned player=0;player<2;player++)tekken3_ttt1_movelist_tick(player);
@@ -861,4 +894,14 @@ void tekken3_mod_player_inputs(unsigned player,Tekken3ModInputs *in) {
     if(tekken3_ttt1_embu_want[player]>=0) {
         in->embu_want=(int8_t)tekken3_ttt1_native_models[tekken3_ttt1_embu_want[player]].id;in->embu_variant=(int8_t)tekken3_ttt1_embu_variant[player];
     }
+}
+/* What this module keeps in save states (tekken3_state.h): the models in place and the graft, and what it moved in video memory. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(mod,tekken3_ttt1_models); TEKKEN3_KEEP(mod,arena_half); TEKKEN3_KEEP(mod,original_header);
+    TEKKEN3_KEEP(mod,tekken3_ttt1_original_base); TEKKEN3_KEEP(mod,initializing); TEKKEN3_KEEP(mod,moved);
+    TEKKEN3_KEEP(mod,moved_count); TEKKEN3_KEEP(mod,move_under); TEKKEN3_KEEP(mod,move_written);
+    TEKKEN3_KEEP(mod,moved_up); TEKKEN3_KEEP(mod,packets_start); TEKKEN3_KEEP(mod,packets_end);
+    TEKKEN3_KEEP_BLOCK(mod,tekken3_ttt1_control); TEKKEN3_KEEP_BLOCK(mod,tekken3_ttt1_arena[0]);
+    TEKKEN3_KEEP_BLOCK(mod,tekken3_ttt1_arena[1]); TEKKEN3_KEEP_BLOCK(mod,tekken3_ttt1_models[0].memory);
+    TEKKEN3_KEEP_BLOCK(mod,tekken3_ttt1_models[1].memory);
 }

@@ -26,11 +26,11 @@ The natives' movesets, the screen images and each DR character run side by side,
 its own (--jobs, one per core by default; install() jobs), then the natives' lines, the catalogue and the
 stamp: the same files as one after the other, in the time of the longest part.
 The catalogue and the stamp are removed first: an import cut short is redone.
-Up to date (same stamp): nothing is done unless --force.
+Up to date (same stamp, nothing missing): nothing is done unless --force. An import that left a moveset or
+a character out (dr_catalog.missing) is made again.
 
-Needs numpy and PPSSPP's VFPU tables (assets/vfpu/*.dat of a PPSSPP, installed or portable:
---ppsspp, PPSSPP_VFPU, else searched for by tools/ppsspp_vfpu.py): DR's pose (tools/psp/dr_pose_fit.py) is computed
-to the bit as the PSP does, sines included. The launcher's setup calls it after
+Needs numpy. DR's pose (tools/psp/dr_pose_fit.py) is computed to the bit as the PSP does, sines
+included (tools/psp/vfpu_exact.py: no PPSSPP needed, B258). The launcher's setup calls it after
 the TTT1 import when the player gives the DR ISO (launcher/setup_backend.py).
 Nothing from the game is written outside the catalogue and workspace/dr-convert.
 """
@@ -47,6 +47,8 @@ import dr_profile as P
 LEFT_OUT = {}
 # a DR character's COMMAND LIST given row by row (titles of the wiki's rows, in order; tools/ttt1/movelist.py);
 MOVELIST = {}
+# the same, written with Tekken 3's word tiles and its numbered chain throws;
+MOVELIST_WORDS = {}
 # a DR character's TTT1 sound bank its DR move sounds start from;
 SFX_BASE = {}
 # a DR character's model: (costume, TTT1 slot its face mask's eyes are measured on), rebuilt from the discs
@@ -69,25 +71,8 @@ def released(key, part):
     return part in V.RELEASE.get(key, ())
 
 
-def vfpu_dir(ppsspp=None):
-    """PPSSPP's assets/vfpu folder: the player's choice (the setup's PPSSPP folder), PPSSPP_VFPU,
-    else a search of this computer (tools/ppsspp_vfpu.py, B162). None when there is none."""
-    import ppsspp_vfpu
-    return ppsspp_vfpu.vfpu_dir(ppsspp)
-
-
-def iso_problem(iso, ppsspp=None):
-    """Why this ISO cannot be used for the DR movesets, or None (the launcher asks before starting).
-    ppsspp: the PPSSPP folder the player chose, if any."""
-    if not Path(iso).is_file(): return 'It is no longer there (moved, renamed or deleted).'
-    if vfpu_dir(ppsspp) is None:
-        import ppsspp_vfpu
-        return ppsspp_vfpu.problem(ppsspp)
-    return disc_problem(iso)
-
-
 def disc_problem(iso):
-    """iso_problem, the disc alone (PPSSPP is not looked for)."""
+    """Why this ISO cannot be used for the DR movesets, or None (the launcher asks before starting)."""
     if not Path(iso).is_file(): return 'It is no longer there (moved, renamed or deleted).'
     import dr_iso
     try:
@@ -119,7 +104,7 @@ FIRST_CHAIN_ONLY = ('air.txt', 'airpush.txt', 'ground.txt', 'hands.bin', 'combos
 def second_chain(roster, key, radical):
     """A DR moveset's pack by the second chain (tools/psp/dr_v2/build.py full): DR's graph on its TTT1 base,
     with <Radical>-DR-combat.jmv, -tables.jst, -idle.poses, -sfx.jus, -voices.juv, -reach.txt, -camera.txt, -win-camera.txt,
-    -hiteffect64.hfx, -hands.bin (a model with DR's hands) and -balance.txt (the balance layer the DR BALANCE
+    -hiteffect64.hfx, -hands.bin (a model with DR's hands), -hands-P1.bin to -P4.bin (DR's fingers on a TTT1 model) and -balance.txt (the balance layer the DR BALANCE
     option applies). Built in a process of
     its own (its modules' names, build, pack, sounds, are common ones that other DR tools use too) into
     workspace/dr-convert/v2/<key>, with its coverage report, then its <Radical>-DR-* files moved into the roster:
@@ -152,7 +137,7 @@ def moveset(roster, key, calibrated=False):
     calibrated: the fit was made by this import already (its model chain ran the same calibration on the same
     catalogue: workspace/dr-convert/calibration-<key>.json, the same bytes), not made twice."""
     import dr_convert
-    radical = dr_convert.fighter(key)[2]
+    radical = P.radical(key)                      # not dr_convert.fighter()'s, the TTT1 pack its sheet compares with
     if calibrated and (dr_convert.WORK / f'calibration-{key}.json').is_file():
         print(f'{key}: the animations fitted by its model chain', flush=True)
     else:
@@ -170,7 +155,7 @@ def moveset(roster, key, calibrated=False):
         text = re.sub(r'\[\[(?:[^|\]]*\|)?([^\]]*)\]\]', r'\1', wiki.read_text(encoding='utf-8'))
         text = '\n|-'.join(row for row in text.split('\n|-')
                            if not any(re.search(rf'^!.*{w}', row, re.M) for w in LEFT_OUT.get(key, ())))
-        data, total, _ = movelist.build(f'dr-{key}', text, pick=MOVELIST.get(key))
+        data, total, _ = movelist.build(f'dr-{key}', text, pick=MOVELIST.get(key), words=bool(MOVELIST_WORDS.get(key)))
         (roster / f'{radical}-DR-movelist.bin').write_bytes(data)
         print(f'{key}: COMMAND LIST of {data[0]} moves', flush=True)
     # Its COMBO TRAINING (Practice): the wiki's 10 hit combos, their timing and the records they play measured in
@@ -215,7 +200,9 @@ def natives(roster):
 def engine(roster, key):
     """<Radical>-DR-engine.txt, what the game reads of a DR character beside its pack, from
     dr/<key>/moveset/engine.json: "tint RRGGBB" (its loading screen), "force <four keys>" (its Tekken Force
-    bosses), "hidden_boss" (it may replace the stage 9 boss), "mokujin never" or "mokujin shares <key>"
+    bosses), "hidden_boss" (it may replace the stage 9 boss), "push <radius>" (how far its elbows keep the
+    opponent, for a guard longer than the stock ones), "bodies <percent>" (the size of both fighters' body separation
+    spheres in its fights: DR's are 120 of the stock ones), "mokujin never" or "mokujin shares <key>"
     (Mokujin's DR draw: never its moves, or one share with that native's), per beam type of its lasers
     "beam <type> <shown> <start> <sound> <n> <n lengths> <n elevations> [<n turns>]" (src/tekken3_ttt1_combat.c;
     the turns from the facing, "az", for a beam that sweeps sideways), and
@@ -230,6 +217,8 @@ def engine(roster, key):
     if 'tint' in e: text.append(f"tint {e['tint']}")
     if 'force' in e: text.append('force ' + ' '.join(e['force']))
     if e.get('hidden_boss'): text.append('hidden_boss')
+    if 'push' in e: text.append(f"push {e['push']}")
+    if 'bodies' in e: text.append(f"bodies {e['bodies']}")
     if 'mokujin' in e: text.append(f"mokujin {e['mokujin']}")
     for b in e.get('beams', ()):
         text.append(' '.join(map(str, ('beam', b['type'], b['shown'], b['start'], b['sound'], len(b['len']),
@@ -311,12 +300,29 @@ def parts():
             + [('character', k) for k in V.CHARACTERS])
 
 
+SHARED_FAILED = 3       # the status of the 'models' part when it has already named the characters left out
+
+
+def shared_models(roster, ttt1=None):
+    """What the DR model chains share in their work folder (tools/psp/dr_model_install.py Chain.common), made once.
+    A failure leaves out every character with a model, named with its cause as part() does; the import's status is
+    then SHARED_FAILED, and apart() starts none of them."""
+    import dr_model_install
+    costume, eyes = MODEL[models()[0]]
+    try: dr_model_install.Chain(costume, roster, eyes_from=eyes, ttt1=ttt1).common()
+    except (Exception, SystemExit) as error:
+        if not isinstance(error, dr_model_install.NoTTT1Zip): error = ModelFailed(f'what the DR models share: {error}')
+        for key in models(): print(f'{key} left out [{cause(error)}]: {error!r}', flush=True)
+        raise SystemExit(SHARED_FAILED)
+
+
 def part(roster, kind, key, ttt1=None):
     """One part (parts()). One character failing leaves it out, not the others nor the natives' movesets: its
     line names the cause, which the setup reads in its log (launcher/setup_backend.py dr_causes). A native's
     moveset or the screen images failing stops the import, as it always has."""
     if kind == 'native': moveset(roster, key)
     elif kind == 'screens': interface(roster)
+    elif kind == 'models': shared_models(roster, ttt1)
     else:
         print(f'{key}: building the pack', flush=True)
         try: character(roster, key, ttt1)
@@ -324,10 +330,9 @@ def part(roster, kind, key, ttt1=None):
 
 
 def part_args(roster, ttt1=None):
-    """dr_setup.py's arguments for its parts run apart (main --part): the ISO and PPSSPP's tables as this
-    process found them."""
+    """dr_setup.py's arguments for its parts run apart (main --part): the ISO as this process found it."""
     import dr_iso
-    return ['--iso', dr_iso.ISO, '--roster', roster, '--ppsspp', os.environ['PPSSPP_VFPU'], *(['--ttt1', ttt1] if ttt1 else [])]
+    return ['--iso', dr_iso.ISO, '--roster', roster, *(['--ttt1', ttt1] if ttt1 else [])]
 
 
 def apart(roster, work, jobs, ttt1=None):
@@ -335,15 +340,26 @@ def apart(roster, work, jobs, ttt1=None):
     ends. The DR import is a single thread of Python (numpy's threads gained nothing, 2026-12-05): its parts
     side by side take the time of the longest, Devil Jin's model chain then his pack, instead of their sum
     (the setup's DR step 457 -> 299 s on a 16-core PC with Devil Jin's fit made once, 2026-12-05; the same
-    bytes). One thread of numpy each, not one per core each."""
+    bytes). One thread of numpy each, not one per core each.
+    Two model chains or more write the same work folder: what they share is a part of its own ('models'), made first,
+    and the characters with a model wait for it."""
     import subprocess, tempfile, time
     env = dict(os.environ, PYTHONUTF8='1', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
     common = [sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), *map(str, part_args(roster, ttt1))]
     # The longest first (a DR character's model chain), for fewer processes than parts.
     waiting, running, failed = sorted(work, key=lambda p: p[0] != 'character'), {}, []
+    total, done = len(waiting), 0
+    built = {('character', k) for k in models()} & set(waiting)
+    shared = ('models', '')
+    if len(built) > 1: waiting.insert(0, shared)
+    else: built = set()
     while waiting or running:
-        while waiting and len(running) < jobs:
-            kind, key = waiting.pop(0)
+        while len(running) < jobs:
+            hold = shared in waiting or shared in running
+            ready = next((p for p in waiting if not (hold and p in built)), None)
+            if ready is None: break
+            waiting.remove(ready)
+            kind, key = ready
             out = tempfile.TemporaryFile()
             running[(kind, key)] = (subprocess.Popen([*common, '--part', f'{kind}:{key}'], cwd=ROOT, env=env,
                                                      stdout=out, stderr=subprocess.STDOUT), out)
@@ -352,7 +368,15 @@ def apart(roster, work, jobs, ttt1=None):
             if proc.poll() is None: continue
             del running[(kind, key)]
             out.seek(0); sys.stdout.write(out.read().decode('utf-8', 'replace')); sys.stdout.flush(); out.close()
+            if (kind, key) != shared:
+                done += 1; print(f'[{done}/{total}] {key or kind}', flush=True)     # the setup shows it as its progress
             if proc.returncode == 0: continue
+            if (kind, key) == shared:
+                # Their chains would stop on the same work, or make it together again: none is started.
+                waiting = [p for p in waiting if p not in built]
+                if proc.returncode != SHARED_FAILED:
+                    for k in models(): print(f'{k} left out [model]: what the DR models share stopped (exit {proc.returncode})', flush=True)
+                continue
             # A character's part catches its own failures: this one stopped before (killed, out of memory).
             if kind == 'character': print(f'{key} left out [pack]: its part stopped (exit {proc.returncode})', flush=True)
             else: failed.append(f'{kind} {key}'.strip())
@@ -386,7 +410,6 @@ def main():
     ap.add_argument('--iso', type=Path, required=True)
     ap.add_argument('--roster', type=Path, default=ROOT / 'workspace/ttt1-import/roster')
     ap.add_argument('--force', action='store_true')
-    ap.add_argument('--ppsspp', help="PPSSPP's folder, program, or assets/vfpu folder (else it is searched for)")
     ap.add_argument('--ttt1', type=Path, help="tektagt.zip, for the DR characters' models (else the TTT1 import's source.json)")
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 1,
                     help='parts of the import at a time, each in a process of its own (default: one per core; 1: one after the other)')
@@ -396,7 +419,6 @@ def main():
     if a.part:
         # One part, for the import that started it (apart): its ISO already checked, its catalogue and stamp
         # its own to write once every part is done.
-        os.environ['PPSSPP_VFPU'] = str(vfpu_dir(a.ppsspp))
         import dr_iso
         dr_iso.ISO = a.iso.resolve()
         kind, key = a.part.split(':', 1)
@@ -405,13 +427,11 @@ def main():
     if not (roster / 'natives.txt').is_file() or not C.ttt1_ready(roster):
         raise SystemExit(f'{roster}: no TTT1 catalogue (run the TTT1 import first)')
     if V.read_stamp(roster) == V.DR_IMPORT_VERSION and not a.force:
-        print(f'DR movesets up to date (version {V.DR_IMPORT_VERSION})'); return
+        gone = C.missing(roster)
+        if not gone:
+            print(f'DR movesets up to date (version {V.DR_IMPORT_VERSION})'); return
+        print(f'DR import made again, left out last time: {", ".join(gone)}')
     if not a.iso.is_file(): raise SystemExit(f'{a.iso}: no such ISO')
-    vfpu = vfpu_dir(a.ppsspp)
-    if vfpu is None:
-        import ppsspp_vfpu
-        raise SystemExit(ppsspp_vfpu.problem(a.ppsspp))
-    os.environ['PPSSPP_VFPU'] = str(vfpu)                    # read by tools/psp/dr_pose_fit.py at import
     import dr_iso
     dr_iso.ISO = a.iso.resolve()
     dr_iso.Disc(dr_iso.ISO).raw(dr_iso.COMMON_ANIM)          # checked against the file table's SHA-1

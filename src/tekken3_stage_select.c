@@ -80,6 +80,7 @@
 #include "mod_plugins.h"
 #include "tekken3_game.h"
 #include "tekken3_ttt1_roster.h"
+#include "tekken3_state.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,6 +361,7 @@ static int inject;
 
 uint16_t tekken3_stage_select_input(int player, uint16_t buttons) {
     static uint16_t previous[2] = { 0xffff, 0xffff };
+    TEKKEN3_KEEP_HERE("stage_select.input.previous",previous);
     if (!on || player < 0 || player > 1 || !psx_mod_game_started()) return buttons;
     unsigned p = (unsigned)player;
     uint16_t edges = previous[p] & (uint16_t)~buttons;
@@ -506,4 +508,14 @@ static void activate(void) {
 PSX_MOD_CONSTRUCTOR(tekken3_register_stage_select) {
     (void)psx_mod_register_activation_plugin("tekken3.stage-select", activate);
     (void)psx_mod_register_vblank_plugin("tekken3.stage-select", tick);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(stage_select,chosen); TEKKEN3_KEEP(stage_select,fight);
+    TEKKEN3_KEEP(stage_select,fight_mode); TEKKEN3_KEEP(stage_select,arena_pending);
+    TEKKEN3_KEEP(stage_select,vblanks); TEKKEN3_KEEP(stage_select,waiting);
+    TEKKEN3_KEEP(stage_select,vs_inject); TEKKEN3_KEEP(stage_select,target); TEKKEN3_KEEP(stage_select,take);
+    TEKKEN3_KEEP(stage_select,vs_hold); TEKKEN3_KEEP(stage_select,passed);
+    TEKKEN3_KEEP(stage_select,on_stage); TEKKEN3_KEEP(stage_select,band);
+    TEKKEN3_KEEP(stage_select,injecting); TEKKEN3_KEEP(stage_select,hold); TEKKEN3_KEEP(stage_select,inject);
 }

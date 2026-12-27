@@ -26,6 +26,7 @@
 #include "tekken3_ttt1_combat.h"
 #include "tekken3_cine.h"
 #include "tekken3_player.h"
+#include "tekken3_state.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,6 +185,7 @@ void tekken3_roster_force_bosses_beaten(unsigned state) {
  * as beaten when the next fight loads. A new run starts at the selector. */
 void tekken3_roster_survival_tick(unsigned state) {
     static int current=-1;
+    TEKKEN3_KEEP_HERE("modes.lift.current",current);
     if(tekken3_mode()!=TEKKEN3_MODE_SURVIVAL){current=-1;return;}
     /* The wins above the health bars (0x800AFACC) is the sum of the counters
      * of IDs 0..21, set when a fight is won (0x800B16A8): a guest's win goes
@@ -224,6 +226,7 @@ enum { NO_GUEST=0xff };
 static int mokujin_unlocked(void){return (psx_mod_read_word(TEKKEN3_UNLOCKED_FIGHTERS)>>TEKKEN3_T3_MOKUJIN&1)!=0;}
 void tekken3_roster_opponents_tick(unsigned state) {
     static unsigned char written[OPPONENT_COUNT*4];
+    TEKKEN3_KEEP_HERE("modes.opponents.written",written);
     static int configured;
     if(!configured) {
         configured=1;
@@ -280,7 +283,9 @@ static unsigned survival_guest_one_in=4,survival_boss_one_in=8;
 extern void __real_func_8004F0E4(CPUState*);
 void __wrap_func_8004F0E4(CPUState *cpu) {
     static int recent[4]={-1,-1,-1,-1},configured;
+    TEKKEN3_KEEP_HERE("modes.survival.recent",recent);
     static unsigned next_recent;
+    TEKKEN3_KEEP_HERE("modes.survival.next_recent",next_recent);
     if(!configured) {
         configured=1;
         const char *e=getenv("TEKKEN3_SURVIVAL_GUESTS");
@@ -352,7 +357,9 @@ enum { TEAM_STRIDE=13, TEAM_EMPTY=88, RANDOM_FILL_POOL=0x1f7fff };
 static unsigned team_one_in=4,team_max=2,team_boss_one_in=12;
 void tekken3_roster_team_tick(unsigned state) {
     static unsigned char written[2][8];
+    TEKKEN3_KEEP_HERE("modes.team.written",written);
     static int built;
+    TEKKEN3_KEEP_HERE("modes.team.built",built);
     static int configured;
     if(!configured) {
         configured=1;
@@ -495,4 +502,12 @@ static void ball_swap(unsigned player) {
     psx_mod_write_half(TEKKEN3_FIGHTER_IDS+player*2,(uint16_t)id);
     tekken3_roster_portrait_reload(player);
     LOG_INFO("%s is the CPU's Tekken Ball opponent (%u extras)",tekken3_roster_fighter_name(id),n);
+}
+/* What this module keeps in save states (tekken3_state.h): the progress of the modes. Not the settings. */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(modes,survival_beaten); TEKKEN3_KEEP(modes,ta_beaten_active);
+    TEKKEN3_KEEP(modes,sv_beaten_active); TEKKEN3_KEEP(modes,fo_beaten_active);
+    TEKKEN3_KEEP(modes,ta_beaten_list); TEKKEN3_KEEP(modes,ta_beaten_costume);
+    TEKKEN3_KEEP(modes,ta_beaten_slot); TEKKEN3_KEEP(modes,sv_lent_to); TEKKEN3_KEEP(modes,sv_guest_wins);
+    TEKKEN3_KEEP(modes,fo_beaten); TEKKEN3_KEEP(modes,fo_slot); TEKKEN3_KEEP(modes,ball_choice);
 }

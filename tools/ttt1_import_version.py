@@ -14,7 +14,7 @@ Kept free of other imports: launcher/setup_backend.py reads it at every start.
 """
 from pathlib import Path
 
-TTT1_IMPORT_VERSION = 37
+TTT1_IMPORT_VERSION = 39
 STAMP = 'import-version.txt'
 
 # Update steps (implemented in tools/ttt1_setup.py, update_step): name ->
@@ -54,6 +54,8 @@ STEPS = {
     'guest-hit-limbs': ('workspace', "Guests' hits with their swinging pieces (Roger's tail)"),
     'tetsujin-donors': ('workspace', "Tetsujin's movesets: Wang's among those he draws"),
     'training-combos': ('roster', "COMBO TRAINING: the 10 hit combos that were missing"),
+    'name-plates': ('roster', "Name plates above the life bars: JACK-2's -2, P.JACK's period, KAZUYA's Z, DEVIL's V"),
+    'native-voices': ('workspace', "Tekken 3's own fighters' Tekken Tag Tournament voices, on their TTT1 moves"),
 }
 
 # What brings a roster from version n - 1 to n: its update steps, in order, or
@@ -249,6 +251,19 @@ UPDATES = {
     # the <Name>-TTT1-combos.bin packs change; a game older than COMBO_MAX 9 leaves out a pack of
     # more than 7.
     37: ['training-combos'],
+    # 38 (B254): the name plates' glyphs that the disc's name font lacks (tools/ttt1/glyphs.py) had
+    # their whole cell in the outline's colour, a dark block from top to bottom behind the "-2" of
+    # JACK-2, the "." of P.JACK, the Z of KAZUYA and the V of DEVIL. Their outline now hugs their
+    # ink as the disc's letters' does; the period is the disc's own (DOCTOR B.'s plate), the dash
+    # and the 2 are drawn again with the font's shades. Only the <Name>-T3-name.4bpp plates change
+    # (Jin-T3-devil-name.4bpp too), from each guest's <Name>-T3-label.txt.
+    38: ['name-plates'],
+    # 39 (F53, GH#300): Tekken 3's own fighters speak with their cabinet voices on their TTT1
+    # moves (tools/ttt1_native_voices.py): one <Name>-TTT1-voices.juv per voice table, Panda's
+    # among them. Tekken 3 lacks some of those recordings (the shout of Jin's d/b+1) and played
+    # another cry of its own for them. Files are added, none changes; a game older than them
+    # does not read them well: Panda and Mokujin would take the voices of the moves' owner.
+    39: ['native-voices'],
 }
 
 

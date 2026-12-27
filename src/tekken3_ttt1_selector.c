@@ -10,6 +10,7 @@
 #include "tekken3_ttt1_mod.h"
 #include "tekken3_ttt1_roster.h"
 #include "tekken3_native_moves.h"
+#include "tekken3_state.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -144,4 +145,11 @@ void __wrap_host_osd_draw_sdl(SDL_Renderer *renderer) {
         SDL_Rect dst={8,rh/30,rw/2-16,(rw/2-16)*h/w};
         SDL_RenderCopy(renderer,texture,NULL,&dst);SDL_DestroyTexture(texture);
     }
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(selector,selecting); TEKKEN3_KEEP(selector,choice); TEKKEN3_KEEP(selector,locked);
+    TEKKEN3_KEEP(selector,was_selecting); TEKKEN3_KEEP(selector,previous);
+    TEKKEN3_KEEP(selector,egg_previous); TEKKEN3_KEEP(selector,egg_window);
+    TEKKEN3_KEEP(selector,egg_in_select);
 }

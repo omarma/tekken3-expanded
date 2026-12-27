@@ -40,6 +40,7 @@
 #include "tekken3_context.h"
 #include "tekken3_moveset_draw.h"
 #include "tekken3_round_music.h"
+#include "tekken3_state.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -226,4 +227,9 @@ void __wrap_func_8006AE14(CPUState *cpu) {
     psx_mod_write_byte(MUSIC_OPTION, (uint8_t)v);
     __real_func_8006AE14(cpu);
     psx_mod_write_byte(MUSIC_OPTION, (uint8_t)own);
+}
+/* What this module keeps in save states (tekken3_state.h). */
+PSX_MOD_CONSTRUCTOR(keep_in_states) {
+    TEKKEN3_KEEP(bgm_select,fights); TEKKEN3_KEEP(bgm_select,events); TEKKEN3_KEEP_BLOCK(bgm_select,mem);
+    TEKKEN3_KEEP_BLOCK(bgm_select,label_list);
 }
